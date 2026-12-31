@@ -16,8 +16,10 @@ static void *usb_class_page(void *owner,unsigned pages){
 }
 static void usb_class_free(void *p){pages_put((UINTN)p);}
 // Only admitted, class-owned slices reach this queue.
-static int usb_class_queue(const UsbPipe *p,UsbTransfer *r){
-    return usb_host_queue(p->owner,p->address,r,1);
+static int usb_class_queue(void *owner,unsigned ep,UsbTransfer *t){
+    XSlot *s=owner;
+    XRing *r=s->extra+ep;
+    return !s->retiring&&r->managed&&usb_host_queue(s,r,t);
 }
 static void usb_class_scan(unsigned id){
     for(unsigned j=0;j<xhost_count;j++){
@@ -34,26 +36,21 @@ static void usb_class_release(XSlot *s){
     usb_jobs_release(b,usb_class_free);
     pages_put((UINTN)b);s->external=NULL;
 }
-// Offset zero opens the defaults. A validated interface offset restricts
-// the walk to that alternate, without rescanning its siblings.
-static int usb_class_open(XSlot *s,UsbBinding *b,unsigned offset){
-    const UINT8 *a=b->config;
-    unsigned n=usb_word(a+2),number=0,alt=0,selected=0,found=0;
-    for(unsigned i=offset?offset:9;i<n;i+=a[i]){
-        const UINT8 *p=a+i;
+// Open every default interface or just the selected alternate.
+static int usb_class_open(XSlot *s,UsbBinding *b,const UINT8 *only){
+    const UINT8 *end=b->config+usb_word(b->config+2),*iface=NULL;
+    int found=0;
+    for(const UINT8 *p=only?only:b->config+9;p<end;p+=p[0]){
         if(p[1]==4){
-            if(offset&&i!=offset)break;
-            number=p[2];alt=p[3];
-            selected=usb_has(&b->available,number)&&(offset||!alt);
-            found|=selected;
-        }else if(selected&&p[1]==5&&usb_word(p+4)){
-            if(!usb_host_open_locked(s,p,n-i,alt))return 0;
+            if(only&&p!=only)break;
+            iface=(only||!p[3])&&usb_has(&b->available,p[2])?p:NULL;
+            found|=iface!=NULL;
+        }else if(iface&&p[1]==5&&usb_word(p+4)){
+            if(!usb_host_open_locked(s,p,end-p,iface[3]))return 0;
             unsigned ep=usb_dci(p[2]);
             XRing *r=s->extra+ep;
             r->managed=1;
-            b->pipe[ep]=(UsbPipe){.owner=s,.address=p[2],.payload=r->payload,.kind=r->kind,
-                                  .queue=usb_class_queue,.stop=usb_host_stop_pipe};
-            b->iface[ep]=number;
+            b->endpoint[ep]=(UsbClassEndpoint){r->payload,r->kind,iface[2]};
             b->mask|=1u<<ep;
         }
     }
@@ -62,26 +59,24 @@ static int usb_class_open(XSlot *s,UsbBinding *b,unsigned offset){
 static int usb_class_close(XSlot *s,UsbBinding *b,unsigned iface){
     for(unsigned mask=b->mask;mask;mask&=mask-1){
         unsigned ep=__builtin_ctz(mask);
-        if(iface!=256&&b->iface[ep]!=iface)continue;
-        if(!usb_host_close_locked(s,b->pipe[ep].address))return 0;
-        b->mask&=~(1u<<ep);b->pipe[ep]=(UsbPipe){0};
+        if(iface!=256&&b->endpoint[ep].iface!=iface)continue;
+        if(!usb_host_close_locked(s,usb_address_from_dci(ep)))return 0;
+        b->mask&=~(1u<<ep);b->endpoint[ep]=(UsbClassEndpoint){0};
     }
     return 1;
 }
 static int usb_class_alternate(XSlot *s,UsbBinding *b,unsigned iface,unsigned alt){
     if(b->alt[iface]==alt)return 1;
-    const UINT8 *a=b->config;
-    unsigned i=9,n=usb_word(a+2);
-    while(i<n&&(a[i+1]!=4||a[i+2]!=iface||a[i+3]!=alt))i+=a[i];
-    if(i>=n)return 0;
+    const UINT8 *p=usb_alt(b->config,iface,alt);
+    if(!p)return 0;
     // Change only idle interfaces. Other interfaces can keep streaming.
     for(unsigned mask=b->mask;mask;mask&=mask-1){
         unsigned ep=__builtin_ctz(mask);
-        if(b->iface[ep]!=iface)continue;
+        if(b->endpoint[ep].iface!=iface)continue;
         XRing *r=s->extra+ep;
         if(r->queue.head||r->queue.first||channel_busy(&r->channel))return 0;
     }
-    if(!usb_class_close(s,b,iface)||!usb_class_open(s,b,i)||
+    if(!usb_class_close(s,b,iface)||!usb_class_open(s,b,p)||
        !usb_host_setup(s,(UsbSetup){1,11,alt,iface,0})){
         // Do not publish a partial configuration or reuse uncertain rings.
         retire_branch(s->host,s->port,s->route);
@@ -97,7 +92,7 @@ static void usb_class_run(XSlot *s,UsbBinding *b){
     unsigned left=0;
     int ok=0;
     if(j->op==USB_ALTERNATE)ok=usb_class_alternate(s,b,q.index,q.value);
-    else if(j->op==USB_CANCEL)ok=usb_pipe_cancel(&b->pipe[usb_dci(q.index)]);
+    else if(j->op==USB_CANCEL)ok=usb_host_cancel(s,q.index);
     else ok=xcontrol(s,q.type|(q.request<<8),q.value,q.index,j->request.data,q.length,&left);
     b->service=NULL;
     // Keep the slice pinned after a timeout until Disable Slot succeeds.
@@ -116,7 +111,7 @@ static int usb_class_probe(XSlot *s){
         for(unsigned m=b->mask;m&&!s->retiring;m&=m-1){
             unsigned ep=__builtin_ctz(m);
             XRing *r=s->extra+ep;
-            if(r->fault||(!b->driver&&r->active))usb_pipe_cancel(b->pipe+ep);
+            if(r->fault||(!b->driver&&r->active))usb_host_cancel(s,usb_address_from_dci(ep));
         }
         if(s->retiring)return 0;
         if(b->driver){
@@ -146,7 +141,7 @@ static int usb_class_probe(XSlot *s){
                         .available=s->available,.shared=!!s->tree,
                         .allocate=usb_class_page,.wake=usb_class_wake};
         if((!s->tree&&!usb_host_setup(s,(UsbSetup){0,9,s->data[5],0,0}))||
-           !usb_class_open(s,b,0)){
+           !usb_class_open(s,b,NULL)){
             if(!s->retiring&&usb_class_close(s,b,256))usb_class_release(s);
             return 0;
         }

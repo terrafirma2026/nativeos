@@ -30,13 +30,13 @@ static const char *module_usb_call(Module *m,unsigned event){
         unsigned in=b->mask&0xaaaaaaaau,out=b->mask&0x55555555u;
         if(in){
             unsigned ep=__builtin_ctz(in);
-            io->in=b->pipe[ep].address;io->in_bytes=usb_class_limit(b->pipe+ep);
-            io->iface=b->iface[ep];
+            io->in=usb_address_from_dci(ep);io->in_bytes=usb_class_limit(b->endpoint+ep);
+            io->iface=b->endpoint[ep].iface;
         }
         if(out){
             unsigned ep=__builtin_ctz(out);
-            io->out=b->pipe[ep].address;io->out_bytes=usb_class_limit(b->pipe+ep);
-            if(!in)io->iface=b->iface[ep];
+            io->out=usb_address_from_dci(ep);io->out_bytes=usb_class_limit(b->endpoint+ep);
+            if(!in)io->iface=b->endpoint[ep].iface;
         }
         if(event==ND_ATTACH){
             __builtin_memcpy(scratch,b->config,io->config_bytes);

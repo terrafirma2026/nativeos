@@ -146,7 +146,7 @@ static void pool_test(void){
         assert(pending[i]);
         memset(pending[i]->request.data,i,64);
     }
-    assert(payload_pages==3&&headers==3);
+    assert(payload_pages==3&&headers==(192-USB_INLINE_JOBS+USB_BLOCK_JOBS-1)/USB_BLOCK_JOBS);
     for(unsigned i=0;i<192;i++){
         unsigned index=(i*17)%192;
         UsbJob *j=pending[index];
@@ -170,8 +170,8 @@ static void pool_test(void){
     assert(freed==blocks);
     b=(UsbBinding){.allocate=pool_page};
     payload_pages=headers=0;
-    for(unsigned i=0;i<16;i++)assert(usb_job_get(&b,4096));
-    assert(payload_pages==16&&!headers);
+    for(unsigned i=0;i<USB_INLINE_JOBS;i++)assert(usb_job_get(&b,4096));
+    assert(payload_pages==USB_INLINE_JOBS&&!headers);
     usb_jobs_release(&b,pool_free);
     assert(freed==blocks);
     puts("PASS all 65537 request lengths, 192 live jobs, growth failures, reuse and teardown");
@@ -214,7 +214,7 @@ static void late_registration(void){
     event(2,(UINTN)commands[1],33,1,0,1u<<24);
     assert(usb_class_probe(&disk)&&class_events[USB_CLASS_ATTACH]==1);
     binding.allocate=test_page;
-    assert(hc.head==3&&disk.extra_mask==24&&d.bound->pipe[4].address==2);
+    assert(hc.head==3&&disk.extra_mask==24&&d.bound->endpoint[4].kind==USB_PIPE_BULK);
     assert(!usb_class_submit(d.bound,129,65537,0,NULL)&&usb_class_submit(d.bound,129,64,1,NULL));
     xinput_event(&hc,extra[3].active,1,3,13,7);
     assert(!usb_dispatch(&host_returns)&&class_events[USB_CLASS_DONE]==1);
@@ -312,6 +312,8 @@ static void mixed(void){
     assert(!usb_class_service(&b,USB_CONTROL,(UsbSetup){0x42,0,0,129,0},1,NULL));
     assert(!usb_class_service(&b,USB_CONTROL,(UsbSetup){0xc0,7,0,0,4},1,NULL));
     assert(!usb_class_submit(&b,129,8,0,NULL));
+    UsbTransfer borrowed={.data=data,.bytes=8,.done=sibling_done};
+    assert(!usb_host_pipe(&disk,131,0,8).queue&&!usb_host_enqueue(&disk,131,&borrowed)&&!borrowed.queued);
     assert(usb_class_submit(&b,130,65536,0,NULL)&&usb_class_submit(&b,131,64,1,NULL));
     UINT64 first=disk.key_pending;
     memset(data+KEY_DATA,0,8);

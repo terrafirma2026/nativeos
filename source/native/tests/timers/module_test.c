@@ -311,7 +311,10 @@ static void usb_install(void){
 }
 static void *module_page(void *unused,unsigned n){(void)unused;return n?aligned_alloc(n*4096,n*4096):calloc(1,4096);}
 static void module_wake(void *unused){(void)unused;}
-static int queue_usb(const UsbPipe *p,UsbTransfer *r){return usb_queue_push(p->owner,r);}
+static int usb_class_queue(void *owner,unsigned ep,UsbTransfer *r){
+    assert(ep==3||ep==4);
+    return usb_queue_push(((UsbQueue **)owner)[ep-3],r);
+}
 static void usb_module(void){
     exact=0;
     load(0,ND_USB,GOOD);clean();
@@ -323,8 +326,8 @@ static void usb_module(void){
     UsbQueue in={0},out={0};
     UsbDispatch returns={0};
     UsbBinding b={.id=exact,.driver=d,.config=cfg,.mask=24,.allocate=module_page,.wake=module_wake,
-        .pipe={[4]={.owner=&out,.kind=USB_PIPE_BULK,.address=2,.queue=queue_usb},
-               [3]={.owner=&in,.kind=USB_PIPE_INTERRUPT,.payload=8,.address=129,.queue=queue_usb}}};
+        .owner=(UsbQueue *[]){&in,&out},
+        .endpoint={[4]={.kind=USB_PIPE_BULK},[3]={.kind=USB_PIPE_INTERRUPT,.payload=8}}};
     d->bound=&b;d->event(d,USB_CLASS_ATTACH);
     assert(in.head&&out.head&&out.head->data[0]==2&&b.pending==2);
     assert(!strcmp(module_run(1),"Invalid USB request."));

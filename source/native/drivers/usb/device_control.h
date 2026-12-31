@@ -37,8 +37,7 @@ static inline int usb_device_accept(UsbFunction *f,unsigned i,UsbTransfer *r,uns
 // Interfaces may share an address only across alternate settings of the same interface.
 static int usb_tree(const UsbDeviceCaps *c,UsbDescriptor tree,int high,uint16_t *need){
     const uint8_t *p=tree.data;
-    if(!p||tree.size<9||p[0]!=9||p[1]!=2||usb_word(p+2)!=tree.size||
-       !p[4]||p[4]>16||!p[5]||!(p[7]&128)||(p[7]&31)||((p[7]&32)&&!c->remote_wake))return 0;
+    if(!usb_config_header(p,tree.size)||p[4]>16||((p[7]&32)&&!c->remote_wake))return 0;
     const uint8_t *end=p+tree.size;
     unsigned interfaces=p[4],iface=16,alt=0,left=0,seen=0,used=0,defaults=0,alts[16]={0};
     uint8_t owner[32];
@@ -86,12 +85,6 @@ static int usb_plan(const UsbDeviceCaps *c,const UsbDeviceProfile *p,uint16_t *n
 static const uint8_t *usb_device_config(const UsbFunction *f,unsigned value){
     const UsbDescriptor *list=f->port.high?f->profile.high:f->profile.full;
     for(unsigned i=0;i<f->profile.count;i++)if(list[i].data[5]==value)return list[i].data;
-    return 0;
-}
-static const uint8_t *usb_alt(const uint8_t *cfg,unsigned iface,unsigned alt){
-    const uint8_t *end=cfg+usb_word(cfg+2);
-    for(const uint8_t *p=cfg+9;p<end;p+=p[0])
-        if(p[1]==4&&p[2]==iface&&p[3]==alt)return p;
     return 0;
 }
 static void usb_select(UsbFunction *f,unsigned iface,unsigned alt){

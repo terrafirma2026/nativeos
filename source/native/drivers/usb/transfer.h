@@ -7,6 +7,22 @@ static inline unsigned usb_dci(unsigned address){return ((address&15)<<1)|(addre
 static inline unsigned usb_address_from_dci(unsigned ep){return (ep>>1)|((ep&1)<<7);}
 static inline unsigned usb_word(const uint8_t *p){return p[0]|((unsigned)p[1]<<8);}
 static inline int usb_valid_ep(unsigned a){return !(a&~0x8fu)&&(a&15);}
+static inline int usb_config_header(const uint8_t *a,unsigned n){
+    return a&&n>=9&&a[0]==9&&a[1]==2&&usb_word(a+2)==n&&a[4]&&a[5]&&(a[7]&0x9f)==0x80;
+}
+// Only walk complete, validated configuration trees.
+static inline const uint8_t *usb_alt(const uint8_t *cfg,unsigned iface,unsigned alt){
+    const uint8_t *end=cfg+usb_word(cfg+2);
+    for(const uint8_t *p=cfg+9;p<end;p+=p[0])
+        if(p[1]==4&&p[2]==iface&&p[3]==alt)return p;
+    return 0;
+}
+// Both callers bound bulk by the DMA window. Periodic IN audio needs
+// the complete service payload, even if the device returns a short packet.
+static inline int usb_host_size(unsigned kind,unsigned payload,unsigned ep,unsigned bytes){
+    if(kind==USB_PIPE_ISO&&(ep&1))return bytes==payload;
+    return kind==USB_PIPE_BULK||bytes<=payload;
+}
 // USB 2.0 table 9-14. The upper bits encode additional transactions, not bytes.
 // Negative means invalid. Zero is a disabled ISO endpoint in alternate zero.
 static inline int usb_payload(const uint8_t *p,int high,unsigned alt,unsigned limit){
@@ -52,12 +68,15 @@ struct UsbQueue {
 };
 typedef struct {UsbQueue *first,*last;} UsbDispatch;
 
-static inline int usb_queue_push(UsbQueue *q,UsbTransfer *r){
-    if(!r||r->queued||!r->done||!r->data)return 0;
+static inline void usb_queue_append(UsbQueue *q,UsbTransfer *r){
     r->queued=1;r->next=0;r->result=USB_DEV_CANCELLED;r->actual=0;
     if(q->tail)q->tail->next=r;
     else q->head=r;
     q->tail=r;
+}
+static inline int usb_queue_push(UsbQueue *q,UsbTransfer *r){
+    if(!r||r->queued||!r->done||!r->data)return 0;
+    usb_queue_append(q,r);
     return 1;
 }
 static inline void usb_ready_append(UsbDispatch *d,UsbQueue *q){

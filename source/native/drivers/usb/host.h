@@ -91,40 +91,33 @@ static inline int usb_host_control(XSlot *s,UsbSetup setup){
     int ok=usb_host_setup(s,setup);
     xunlock(s);return ok;
 }
-static int usb_host_arm(XSlot *s,XRing *r){
-    UsbTransfer *t=r->queue.head;
-    r->active=usb_host_post(r,t->data,t->bytes,0);
-    if(!r->active)return 0;
-    xkick(s,r->ep);
+static inline int usb_host_periodic(const XRing *r){
+    return r->managed&&r->kind!=USB_PIPE_BULK;
+}
+// Both callers supply a ready request with an admitted DMA span.
+// Post periodic TDs immediately. Bulk waits for the previous completion.
+static int usb_host_queue(XSlot *s,XRing *r,UsbTransfer *t){
+    if(!r->kind||r->fault||channel_draining(&r->channel))return 0;
+    int post=!r->active||usb_host_periodic(r);
+    if(post){
+        if(!r->active&&channel_busy(&r->channel))return 0;
+        UINT64 ptr=usb_host_post(r,t->data,t->bytes,0);
+        if(!ptr)return 0;
+        if(!r->active)r->active=ptr;
+    }
+    usb_queue_append(&r->queue,t);
+    if(post)xkick(s,r->ep);
     return 1;
 }
-// Exclusive class-driver API for a configured data endpoint. Keep the request,
-// its context and the controller's DMA allocation alive until done.
-static int usb_host_queue(XSlot *s,unsigned address,UsbTransfer *t,int admitted){
+static inline int usb_host_enqueue(XSlot *s,unsigned address,UsbTransfer *t){
     XRing *r=usb_host_endpoint(s,address);
-    if(!r||!r->kind||r->fault||!r->p||!t||t->queued||!usb_host_span(t->data,t->bytes)||
-       (r->kind==USB_PIPE_ISO&&(r->ep&1)&&t->bytes!=r->payload)||
-       (r->kind!=USB_PIPE_BULK&&t->bytes>r->payload)||
-       channel_draining(&r->channel)||(!r->active&&channel_busy(&r->channel)))return 0;
+    if(!r||r->managed||!t||t->queued||!t->done||!usb_host_span(t->data,t->bytes)||
+       !usb_host_size(r->kind,r->payload,r->ep,t->bytes))return 0;
     // Slot-owned storage was admitted when the slot was created.
     UINTN off=(UINTN)t->data-(UINTN)s->data;
-    if(!admitted&&(off>=4096||t->bytes>4096-off)&&
+    if((off>=4096||t->bytes>4096-off)&&
        (!s->host->dev||!dma_buffer32(s->host->dev->key,t->data,t->bytes?t->bytes:1)))return 0;
-    // Publish each periodic TD immediately. Software-only queuing would
-    // lose service intervals whenever foreground dispatch was delayed.
-    if(r->managed&&r->kind!=USB_PIPE_BULK&&r->active){
-        if(!t->done||!usb_host_post(r,t->data,t->bytes,0))return 0;
-        usb_queue_push(&r->queue,t);
-        xkick(s,r->ep);
-        return 1;
-    }
-    if(!usb_queue_push(&r->queue,t))return 0;
-    if(r->active||usb_host_arm(s,r))return 1;
-    r->queue.head=r->queue.tail=NULL;t->queued=0;
-    return 0;
-}
-static inline int usb_host_enqueue(XSlot *s,unsigned address,UsbTransfer *t){
-    return usb_host_queue(s,address,t,0);
+    return usb_host_queue(s,r,t);
 }
 static int usb_host_event(XSlot *s,UINT64 ptr,unsigned ep,unsigned result,unsigned left){
     XRing *r=usb_host_dci(s,ep);
@@ -145,10 +138,15 @@ static int usb_host_event(XSlot *s,UINT64 ptr,unsigned ep,unsigned result,unsign
     usb_queue_retire(&host_returns,&r->queue,n<0?USB_DEV_ERROR:USB_DEV_COMPLETE,n<0?0:(unsigned)n);
     if(n<0)s->diag=result;
     else if(r->queue.head){
-        if(r->managed&&r->kind!=USB_PIPE_BULK){
+        if(usb_host_periodic(r)){
             unsigned next=(ptr-(UINTN)r->p)/sizeof(XTrb)+1;
             r->active=(UINTN)r->p[next==X_RING_DATA?0:next];
-        }else if(!usb_host_arm(s,r))usb_queue_retire(&host_returns,&r->queue,USB_DEV_ERROR,0);
+        }else{
+            UsbTransfer *t=r->queue.head;
+            r->active=usb_host_post(r,t->data,t->bytes,0);
+            if(r->active)xkick(s,r->ep);
+            else usb_queue_retire(&host_returns,&r->queue,USB_DEV_ERROR,0);
+        }
     }
     usb_more=1;
     return 1;
@@ -234,7 +232,7 @@ static inline int usb_host_stop_pipe(const UsbPipe *p){
 // The class binding assigns non-overlapping slices of the admitted DMA page.
 static inline UsbPipe usb_host_pipe(XSlot *s,unsigned address,unsigned offset,unsigned bytes){
     XRing *r=usb_host_endpoint(s,address);
-    if(!r||!r->kind||!bytes||offset>=4096||bytes>4096-offset)return (UsbPipe){0};
+    if(!r||r->managed||!r->kind||!bytes||offset>=4096||bytes>4096-offset)return (UsbPipe){0};
     return (UsbPipe){s,s->data+offset,bytes,r->payload,address,r->kind,
                      usb_host_queue_pipe,usb_host_stop_pipe};
 }

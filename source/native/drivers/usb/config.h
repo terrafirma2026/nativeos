@@ -145,8 +145,7 @@ static int usb_alternate(UsbWalk *w,UsbConfig *cfg,const uint8_t *a,unsigned n,
 // interfaces available to a registered driver.
 static int usb_parse_config(UsbConfig *cfg,const uint8_t *a,unsigned n,unsigned speed,unsigned route){
     *cfg=(UsbConfig){0};
-    if(!a||!speed||speed>5||n<18||n>4096||a[0]!=9||a[1]!=2||usb_word(a+2)!=n||
-       !a[4]||!a[5]||!(a[7]&128)||(a[7]&31))return 0;
+    if(!speed||speed>5||n<18||n>4096||!usb_config_header(a,n))return 0;
     UsbWalk w={0};
     for(unsigned i=9;i<n;){
         const uint8_t *p=a+i;

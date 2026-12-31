@@ -1,32 +1,36 @@
 // Registration is cold. Data callbacks use the live binding directly.
 // Requests and DMA storage belong to the attachment, even after unload.
 #pragma once
-#include "pipe.h"
+#include "transfer.h"
 #include "interfaces.h"
 typedef struct UsbClass UsbClass;
 typedef struct UsbJob UsbJob;
 typedef struct UsbBinding UsbBinding;
 enum { USB_CLASS_ATTACH,USB_CLASS_DONE,USB_CLASS_DETACH };
 enum { USB_DATA,USB_CONTROL,USB_ALTERNATE,USB_CANCEL };
-enum { USB_JOB_BYTES=65536, USB_BUCKETS=11, USB_INLINE_JOBS=24, USB_BLOCK_JOBS=63 };
+enum { USB_JOB_BYTES=65536, USB_BUCKETS=11, USB_INLINE_JOBS=53 };
 struct UsbJob {
     UsbTransfer request;
     UsbJob *page;
     uint16_t tag;
     uint8_t address,bucket,op;
 };
+enum { USB_BLOCK_JOBS=(4096-sizeof(void *))/sizeof(UsbJob) };
 typedef struct UsbJobBlock {
     struct UsbJobBlock *previous;
     UsbJob jobs[USB_BLOCK_JOBS];
 } UsbJobBlock;
 _Static_assert(sizeof(UsbJobBlock)<=4096,"USB request block");
+// The endpoint index encodes address and direction. The binding owns the
+// DMA pool and transport, so each endpoint needs only its transfer rules.
+typedef struct { uint16_t payload; uint8_t kind,iface; } UsbClassEndpoint;
 struct UsbBinding {
     UsbClass *driver;
     const uint8_t *config;
     UsbInterfaces available;
     unsigned id,speed,mask,pending,alternates,shared;
-    uint8_t iface[32],alt[256];
-    UsbPipe pipe[32];
+    uint8_t alt[256];
+    UsbClassEndpoint endpoint[32];
     UsbJob *pages,*free[USB_BUCKETS],*completed,*service;
     uint8_t *next[USB_BUCKETS];
     UsbJobBlock *overflow;
@@ -125,26 +129,26 @@ static void usb_class_done(UsbTransfer *r,enum UsbDeviceEvent event,unsigned act
     usb_job_put(b,j);
     if(!b->driver&&!b->pending)b->wake(b->owner);
 }
-static inline unsigned usb_class_limit(const UsbPipe *p){
+static int usb_class_queue(void *owner,unsigned ep,UsbTransfer *r);
+static inline unsigned usb_class_limit(const UsbClassEndpoint *p){
     return p->kind==USB_PIPE_BULK?USB_JOB_BYTES:p->payload;
 }
+static inline int usb_class_owns(const UsbBinding *b,unsigned address){
+    return usb_valid_ep(address)&&(b->mask&(1u<<usb_dci(address)));
+}
 static int usb_class_submit(UsbBinding *b,unsigned address,unsigned bytes,unsigned tag,const uint8_t *src){
-    if(!b||!b->driver||!usb_valid_ep(address)||tag>65535)return 0;
+    if(!b||!b->driver||!usb_class_owns(b,address)||tag>65535)return 0;
     unsigned ep=usb_dci(address);
-    if(!(b->mask&(1u<<ep)))return 0;
-    if(b->service&&((b->service->op==USB_ALTERNATE&&b->setup.index==b->iface[ep])||
+    const UsbClassEndpoint *p=b->endpoint+ep;
+    if(b->service&&((b->service->op==USB_ALTERNATE&&b->setup.index==p->iface)||
        (b->service->op==USB_CANCEL&&b->setup.index==address)))return 0;
-    const UsbPipe *p=b->pipe+ep;
-    if(!p->queue||bytes>usb_class_limit(p)||(!(ep&1)&&bytes&&!src)||
-       (p->kind==USB_PIPE_ISO&&(ep&1)&&bytes!=p->payload))return 0;
+    if(!usb_host_size(p->kind,p->payload,ep,bytes)||(!(ep&1)&&bytes&&!src))return 0;
     UsbJob *j=usb_job_get(b,bytes);
     if(!j)return 0;
     j->address=address;j->tag=tag;j->op=USB_DATA;
     j->request.done=usb_class_done;
     if(!(ep&1)&&bytes)__builtin_memcpy(j->request.data,src,bytes);
-    // This slice came from the binding's own DMA pool. Borrowed buffers
-    // still go through usb_pipe_submit and its region checks.
-    if(!p->queue(p,&j->request)){usb_job_put(b,j);return 0;}
+    if(!usb_class_queue(b->owner,ep,&j->request)){usb_job_put(b,j);return 0;}
     b->pending++;
     return 1;
 }
@@ -159,12 +163,11 @@ static int usb_class_service(UsbBinding *b,unsigned op,UsbSetup q,unsigned tag,c
         if(target==1){
             if(!usb_has(&b->available,index))return 0;
         }else if(target==2){
-            if(!usb_valid_ep(index)||!(b->mask&(1u<<usb_dci(index))))return 0;
+            if(!usb_class_owns(b,index))return 0;
         }else if(b->shared)return 0;
     }else if(op==USB_ALTERNATE){
         if(q.length||!usb_has(&b->available,q.index)||q.value>255)return 0;
-    }else if(op!=USB_CANCEL||q.length||!usb_valid_ep(q.index)||
-             !(b->mask&(1u<<usb_dci(q.index))))return 0;
+    }else if(op!=USB_CANCEL||q.length||!usb_class_owns(b,q.index))return 0;
     if(!(q.type&128)&&q.length&&!src)return 0;
     UsbJob *j=usb_job_get(b,q.length);
     if(!j)return 0;
