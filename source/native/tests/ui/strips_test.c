@@ -14,7 +14,8 @@ static unsigned wake,yields,slicing,due,partial;
 
 typedef struct { Damage window,pointer; } Scene;
 static unsigned calls;
-static void draw(const void *scene,unsigned x,unsigned y,unsigned n,uint32_t *p){
+static const uint32_t *draw(const void *scene,unsigned x,unsigned y,unsigned n,uint32_t *p,const uint32_t *bg){
+    seed_row(p,bg,n);
     const Scene *s=scene;
     calls++;
     Damage w=s->window,c=s->pointer;
@@ -29,6 +30,7 @@ static void draw(const void *scene,unsigned x,unsigned y,unsigned n,uint32_t *p)
         for(unsigned j=0;j<n;j++)
             if(x+j-c.x<(unsigned)c.w&&x+j-c.x<=(y-c.y)*3/4)p[j]=0xfffef0;
     }
+    return p;
 }
 static Strips tmp;
 static uint32_t *background;
@@ -94,8 +96,7 @@ static void check(const Scene *a,const Scene *b){
     for(unsigned y=0;y<screen.height;y++){
         uint32_t *row=(screen.pixels+y*screen.pitch);
         uint32_t ref[4096];assert(screen.width<=4096);
-        memcpy(ref,background+y*screen.width,screen.width*4);
-        draw(b,0,y,screen.width,ref);
+        draw(b,0,y,screen.width,ref,background+y*screen.width);
         assert(!memcmp(row,ref,screen.width*4));
         for(unsigned x=screen.width;x<screen.pitch;x++)assert(row[x]==0);
     }

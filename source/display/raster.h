@@ -134,14 +134,13 @@ static void plot_span(const DrawOp *op,const Plot *p,int x,int y,int n,uint32_t 
     }
 }
 static void pointer_span(const DrawOp *op,int x,int y,int n,uint32_t *dst){
-    int j=y-op->y,edge=j*3/4;
-    for(int k=0;k<n;k++){
-        int i=x+k-op->x,head=j<16&&i<=edge;
-        if(head||(j>=12&&i>=j/2-2&&i<=j/2+2)){
-            int rim=head?(!i||i==edge||j==15):(i==j/2-2||i==j/2+2||j==20);
-            dst[k]=rim?display_color(0x020911):op->ink;
-        }
-    }
+    // The shaft lies inside the head until row 16. Each row is one run.
+    int j=y-op->y,head=j<16;
+    int left=op->x+(head?0:j/2-2),right=op->x+(head?j*3/4:j/2+2);
+    int l=x>left?x:left,r=x+n-1<right?x+n-1:right;
+    if(l>r)return;
+    uint32_t edge=display_color(0x020911),ink=j==15||j==20?edge:op->ink;
+    for(int i=l;i<=r;i++)dst[i-x]=i==left||i==right?edge:ink;
 }
 static __attribute__((noinline)) void image_span(const GpuImage *image,const DrawOp *op,int x,int y,int n,uint32_t *row){
     unsigned sy=(unsigned)(y-op->y)*image->height/op->h;
@@ -168,25 +167,30 @@ static inline int clip_op(const DrawOp *op,unsigned y,int *l,int *r){
     *r = *r<op->x+op->w ? *r : op->x+op->w;
     return *l<*r;
 }
-static void raster_layers(const SceneList *s,unsigned layers,unsigned x,unsigned y,unsigned n,uint32_t *row){
+static const uint32_t *raster_layers(const SceneList *s,unsigned layers,unsigned x,unsigned y,
+                                     unsigned n,uint32_t *row,const uint32_t *src){
     int start=x,end=x+n,line=y;
     unsigned band_y=y>>s->row_shift,lx=x>>s->col_shift,rx=(x+n-1)>>s->col_shift;
-    // A solid first command hides all earlier layers for this span.
-    unsigned first=0;
-    for(uint64_t mask=s->covers;mask;){
-        unsigned i=63-__builtin_clzll(mask);
-        const DrawOp *p=s->ops+s->layers[i].first;
-        if(y-(unsigned)p->y<(unsigned)p->h&&start>=p->x&&end<=p->x+p->w){
-            first=i;break;
+    Damage span={start,line,n,1};
+    unsigned first=first_visible(s,span);
+    // A covering fill initializes the entire row. Otherwise defer the copy
+    // until a layer actually intersects, leaving empty wallpaper in place.
+    if(!first){
+        for(;first<layers;first++){
+            Damage r=s->layers[first].bounds;
+            if(line>=r.y&&line<r.y+r.h&&start<r.x+r.w&&end>r.x)break;
         }
-        mask^=1ull<<i;
+        if(first==layers&&src)return src;
+        seed_row(row,src,n);
     }
     for(unsigned i=first;i<layers;i++){
         const Layer *layer=s->layers+i;
         Damage r=layer->bounds;
         if(line<r.y||line>=r.y+r.h||start>=r.x+r.w||end<=r.x)continue;
-        unsigned last=layer->first+layer->count;
-        for(unsigned at=layer->first;at<last;){
+        unsigned at=layer->first,last=at+layer->count;
+        // The window interior often replaces the entire border on this strip.
+        while(at+1<last&&s->ops[at+1].kind==FILL&&covers_rect(s->ops+at+1,span))at++;
+        while(at<last){
             unsigned group=at/OP_GROUP,next=(group+1)*OP_GROUP;
             if(next<s->used){
                 PixelBounds b=s->bands[group];
@@ -209,9 +213,11 @@ static void raster_layers(const SceneList *s,unsigned layers,unsigned x,unsigned
             }
         }
     }
+    return row;
 }
-static void raster_span(const void *scene,unsigned x,unsigned y,unsigned n,uint32_t *row){
+static const uint32_t *raster_span(const void *scene,unsigned x,unsigned y,unsigned n,
+                                    uint32_t *row,const uint32_t *src){
     const SceneList *s=scene;
-    raster_layers(s,s->nlayers,x,y,n,row);
+    return raster_layers(s,s->nlayers,x,y,n,row,src);
 }
 #endif

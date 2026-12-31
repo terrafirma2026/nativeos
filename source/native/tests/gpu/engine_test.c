@@ -65,6 +65,20 @@ static void coverage(void){
     assert(compose_slice(&memory.strips,wall,raster_span,NULL,recording,&all,1,NULL));
     assert(!memcmp(reference,pixels,sizeof pixels));
 }
+static void occlusion(void){
+    // Move a whole command group under a solid window, then uncover it.
+    for(int step=0;step<3;step++){
+        begin_frame();
+        for(int j=0;j<OP_GROUP;j++)gpu_fill((step?210:10)+j,50,1,1,0xabcd);
+        begin_layer();
+        gpu_fill(step==2?300:0,0,300,100,0x4321);
+        FrameWork f={0};writes=0;
+        assert(present_start(&f,!step,raster_span,0)==1);
+        if(step==1)assert(!f.count&&!writes);
+        assert(pixels[50*PITCH+210]==(step==2?0xabcd:0x4321));
+    }
+    assert(pixels[50*PITCH+10]==wall[50*W+10]);
+}
 static void images(void){
     enum { IW=259,IH=130,IP=271 };
     static uint32_t src[IP*IH];
@@ -118,7 +132,7 @@ int main(void){
     scene(6);assert(present_frame(0,raster_span));
     assert(!memcmp(reference,pixels,sizeof pixels));
     fault=0;start(pixels);
-    coverage();images();
+    coverage();occlusion();images();
     puts("PASS opaque layer skipping, partial overlap, cropped image copies and mixed tiles");
     puts("PASS GPU/CPU composition, clipped images, alpha, scaling, glyphs, damage and idle");
 }

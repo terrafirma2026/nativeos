@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "drivers/gpu/output.h"
-#include "../../../display/canvas.h"
+#include "../../../display/raster.h"
 #include "ui/adapters/displays.h"
 
 enum {W=640,H=480,SECOND=2<<20,BACK=0x140000,MT_UC=0,MT_WC=1,APP_SETTINGS=1};
@@ -150,14 +150,9 @@ static void cables(void){
     graphics_shutdown();
     puts("PASS Intel connector debounce, invalid reads, independent routes, primary retention and clones");
 }
-static void paint(const void *src,unsigned x,unsigned y,unsigned n,uint32_t *dst){
-    (void)x;(void)y;
-    const SceneList *scene=src;
-    for(unsigned k=0;k<n;k++)dst[k]=scene->ops[0].ink;
-}
 static void frame(unsigned color){
     assert(graphics_begin());begin_frame();emit_op(0,0,W,H,FILL,0,color);
-    panel_valid=present_frame(0,paint);assert(panel_valid);gpu_present();
+    panel_valid=present_frame(0,raster_span);assert(panel_valid);gpu_present();
 }
 static void timeout_test(void){
     start(0);

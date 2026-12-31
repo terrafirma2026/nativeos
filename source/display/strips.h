@@ -7,7 +7,14 @@
 enum { STRIP_WIDTH=256 };
 typedef struct { uint32_t before[STRIP_WIDTH],after[STRIP_WIDTH]; } Strips;
 typedef struct { int x,y,w,h; } Damage;
-typedef void (*Layers)(const void *scene,unsigned x,unsigned y,unsigned n,uint32_t *pixels);
+// Return a borrowed background span or the supplied scratch row.
+typedef void (*Overlay)(const void *,unsigned,unsigned,unsigned,uint32_t *);
+typedef const uint32_t *(*Layers)(const void *scene,unsigned x,unsigned y,unsigned n,
+                                  uint32_t *row,const uint32_t *background);
+static inline void seed_row(uint32_t *row,const uint32_t *src,unsigned n){
+    if(!src)pixel_fill(row,n,0);
+    else if(src!=row)pixel_copy(row,src,n);
+}
 
 // No hardware framebuffer reads. Reconstruct both strips from RAM.
 // A null previous scene forces every requested pixel to be written.
@@ -18,8 +25,8 @@ typedef void (*Layers)(const void *scene,unsigned x,unsigned y,unsigned n,uint32
 #define DISPLAY_DUE() 0
 #endif
 typedef struct {unsigned region,row,column;uint64_t wake;} StripCursor;
-static inline int compose_layers(Strips *work,const uint32_t *base,Layers underlay,
-                                 Layers paint,const void *previous,const void *next,
+static inline int compose_layers(Strips *work,const uint32_t *base,Layers paint,
+                                 Overlay overlay,const void *previous,const void *next,
                                 const Damage *regions,unsigned count,StripCursor *cursor){
     // A timer may have fired before the caller captured the IRQ counters.
     // Check once per slice. Later arrivals are caught between strips.
@@ -62,26 +69,40 @@ static inline int compose_layers(Strips *work,const uint32_t *base,Layers underl
                 while(x<end){
                     unsigned n=end-x;
                     if(n>STRIP_WIDTH)n=STRIP_WIDTH;
-                    uint32_t *old=work->before;
+                    const uint32_t *src=NULL,*old=NULL;
 #ifdef NATIVE_BACKGROUND
                     if(base&&outputs.wall_w&&outputs.wall_h&&
-                       (outputs.count>1||screen.width!=outputs.wall_w||screen.height!=outputs.wall_h))
+                       (outputs.count>1||screen.width!=outputs.wall_w||screen.height!=outputs.wall_h)){
                         output_background(base,x,y,n,work->after);
-                    else
+                        src=work->after;
+                    }else
 #endif
-                    if(base)pixel_copy(work->after,base+(size_t)y*screen.width+x,n);
-                    else pixel_fill(work->after,n,0);
-                    if(underlay)underlay(NULL,x,y,n,work->after);
-                    if(previous){
-                        pixel_copy(old,work->after,n);
-                        paint(previous,x,y,n,old);
+                    if(base)src=base+(size_t)y*screen.width+x;
+                    const uint32_t *pixels;
+                    if(overlay){
+                        src=paint(NULL,x,y,n,work->after,src);
+                        seed_row(work->before,src,n);
+                        seed_row(work->after,src,n);
+                        overlay(previous,x,y,n,work->before);
+                        overlay(next,x,y,n,work->after);
+                        old=work->before;
+                        pixels=work->after;
+                    }else{
+                        if(previous){
+                            old=paint(previous,x,y,n,work->before,src);
+                            // The next scene may modify the scaled background in place.
+                            if(old==work->after){
+                                pixel_copy(work->before,old,n);
+                                old=work->before;
+                            }
+                        }
+                        pixels=paint(next,x,y,n,work->after,src);
                     }
-                    paint(next,x,y,n,work->after);
 #ifdef NATIVE_OUTPUT
-                    if(outputs.count>1)output_span(x,y,work->after,previous?old:0,n);
+                    if(outputs.count>1)output_span(x,y,pixels,old,n);
                     else
 #endif
-                    display_span(x,y,work->after,previous?old:0,n);
+                    display_span(x,y,pixels,old,n);
                     x+=n;
                     changed=1;
                     if(cursor&&x<e&&(DISPLAY_WAKE()!=cursor->wake||DISPLAY_DUE())){
@@ -108,6 +129,6 @@ static inline int compose_layers(Strips *work,const uint32_t *base,Layers underl
 static inline int compose_slice(Strips *work,const uint32_t *base,
                                 Layers paint,const void *previous,const void *next,
                                 const Damage *regions,unsigned count,StripCursor *cursor){
-    return compose_layers(work,base,NULL,paint,previous,next,regions,count,cursor);
+    return compose_layers(work,base,paint,NULL,previous,next,regions,count,cursor);
 }
 #endif

@@ -207,6 +207,22 @@ static void index_bounds(SceneList *s,const SceneList *same){
             left<0?0:left>>x,right>=(int)screen.width?255:right>>x};
     }
 }
+// Layer zero is the default when no later solid fill hides the rectangle.
+static inline int covers_rect(const DrawOp *p,Damage r){
+    return p->y<=r.y&&p->y+p->h>=r.y+r.h&&p->x<=r.x&&p->x+p->w>=r.x+r.w;
+}
+static inline unsigned first_visible(const SceneList *s,Damage r){
+    for(uint64_t mask=s->covers;mask;){
+        unsigned i=63-__builtin_clzll(mask);
+        if(covers_rect(s->ops+s->layers[i].first,r))return i;
+        mask^=1ull<<i;
+    }
+    return 0;
+}
+static inline int visible_damage(const SceneList *s,unsigned i){
+    if(i>=s->nlayers||!s->layers[i].count)return 0;
+    return i>=first_visible(s,s->layers[i].bounds);
+}
 static inline int present_start(FrameWork *f,int all,Layers paint,int sliced){
     if(recording->failed)return 0; // Never submit a partial frame.
     const SceneList *old=canvas_previous();
@@ -216,16 +232,18 @@ static inline int present_start(FrameWork *f,int all,Layers paint,int sliced){
         if(f->all)surface->initialized=0;
         if(!(surface->initialized&(1u<<(surface->front^1))))f->all=1;
     }
+    const SceneList *same=f->all?NULL:old;
     if(f->all)surface->dirty[n++]=(Damage){0,0,screen.width,screen.height};
     else for(unsigned i=0;i<old->nlayers||i<recording->nlayers;i++){
         if(layer_matches(old,recording,i))continue;
-        const Layer *a=old->layers+i,*b=recording->layers+i;
-        int before=i<old->nlayers&&a->count;
-        if(before)surface->dirty[n++]=a->bounds;
-        if(i>=recording->nlayers||!b->count)continue;
-        n=add_damage(n,b->bounds,before);
+        // Hidden changes still need a fresh command index. A moving cover
+        // supplies its own damage when it reveals the underlying contents.
+        same=NULL;
+        int before=visible_damage(old,i);
+        if(before)surface->dirty[n++]=old->layers[i].bounds;
+        if(visible_damage(recording,i))n=add_damage(n,recording->layers[i].bounds,before);
     }
-    index_bounds(recording,n?NULL:old);
+    index_bounds(recording,same);
     f->count=n;
     f->submit=graphics.render&&n;
     return present_continue(f,paint,sliced);

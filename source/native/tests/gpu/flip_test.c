@@ -8,7 +8,7 @@ static unsigned due,interrupts;
 #define DISPLAY_WAKE() (++interrupts)
 #define DISPLAY_DUE() (due)
 #include "drivers/gpu/output.h"
-#include "../../../display/canvas.h"
+#include "../../../display/raster.h"
 #include "ui/adapters/displays.h"
 static struct {Display mode;} gpu_fb[DISPLAY_MAX];
 static unsigned gpu_count;
@@ -25,15 +25,6 @@ static int ui_arrange(const UiMonitor *p,unsigned count){
 static void ui_detect(void){
     assert(apply_layout(&detected,detected.monitors,detected.count));
 }
-static void paint(const void *source,unsigned x,unsigned y,unsigned n,uint32_t *row){
-    const SceneList *s=source;
-    for(unsigned j=0;j<s->used;j++){
-        const DrawOp *p=s->ops+j;
-        assert(p->kind==FILL);
-        if(y-p->y>=(unsigned)p->h)continue;
-        for(unsigned k=0;k<n;k++)if(x+k-p->x<(unsigned)p->w)row[k]=p->ink;
-    }
-}
 static void layout_test(void){
     gpu_count=2;
     gpu_fb[0].mode=(Display){pages[0],W,H,PITCH,0};
@@ -47,7 +38,7 @@ static void layout_test(void){
     // The origin of the short right output is inside the second strip.
     // Its background must use local coordinates and a centred crop.
     SceneList empty={0};
-    assert(compose_slice(&memory.strips,base,paint,NULL,&empty,&(Damage){0,0,screen.width,screen.height},1,NULL));
+    assert(compose_slice(&memory.strips,base,raster_span,NULL,&empty,&(Damage){0,0,screen.width,screen.height},1,NULL));
     assert(writes==W*H+W2*H2);
     for(unsigned y=0;y<H;y++)for(unsigned x=0;x<PITCH;x++)
         assert(pages[0][y*PITCH+x]==(x<W?base[y*W+x]:0));
@@ -56,6 +47,12 @@ static void layout_test(void){
         unsigned sx=(W*H2-W2*H+(2*x+1)*H)/(2*H2),sy=(2*y+1)*H/(2*H2);
         assert(second[y*PITCH2+x]==base[sy*W+sx]);
     }
+    // Preserve the old scaled background while the new scene paints over it.
+    canvas_init((uint32_t *)&memory);
+    begin_frame();gpu_fill(W-1,30,2,1,0xfedcba);
+    writes=0;
+    assert(compose_slice(&memory.strips,base,raster_span,&empty,recording,&(Damage){W-1,30,2,1},1,NULL));
+    assert(writes==2&&pages[0][30*PITCH+W-1]==0xfedcba&&second[0]==0xfedcba);
     uint32_t colors[]={11,22,33,44,55},old[5];
     output_span(W-2,30,colors,NULL,5);
     display_finish();
@@ -127,10 +124,10 @@ static void flip_test(void){
         raster_origin=70+frame;
         FrameWork f={0};
         due=1;writes=0;
-        assert(present_start(&f,0,paint,1)==-1&&!writes&&surface->front==front);
+        assert(present_start(&f,0,raster_span,1)==-1&&!writes&&surface->front==front);
         assert(f.all==(frame%6<2));
         due=0;
-        int rc=present_continue(&f,paint,1);
+        int rc=present_continue(&f,raster_span,1);
         if(!frame){
             assert(rc==-1&&f.cursor.column==STRIP_WIDTH&&!f.cursor.row);
             assert(pages[back][raster_origin*PITCH]==ink&&pages[back][0]==0xa5a5a5a5);
@@ -139,7 +136,7 @@ static void flip_test(void){
         while(rc<0){
             assert(++yields<4096&&surface->front==front&&recording==surface->scratch);
             f.cursor.wake=interrupts;
-            rc=present_continue(&f,paint,1);
+            rc=present_continue(&f,raster_span,1);
         }
         assert(rc==1&&yields&&surface->front==back&&canvas_visible()==recording);
         assert(!memcmp(saved,pages[front],sizeof saved));
@@ -153,7 +150,7 @@ static void flip_test(void){
     }
     const SceneList *visible=canvas_visible();
     begin_frame();recording->failed=1;
-    assert(!present_frame(0,paint)&&canvas_visible()==visible);
+    assert(!present_frame(0,raster_span)&&canvas_visible()==visible);
     puts("PASS 12 interrupted flips, rotated rows, stale page damage and wallpaper invalidation");
 }
 static void wide_layout_test(void){

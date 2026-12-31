@@ -3,9 +3,10 @@
 enum { POINTER_ONLY=2 };
 static DrawOp moving;
 static int pages_match;
-static void motion_base(const void *unused,unsigned x,unsigned y,unsigned n,uint32_t *row){
+static const uint32_t *motion_base(const void *unused,unsigned x,unsigned y,unsigned n,
+                                   uint32_t *row,const uint32_t *src){
     (void)unused;
-    raster_layers(recording,recording->nlayers-1,x,y,n,row);
+    return raster_layers(recording,recording->nlayers-1,x,y,n,row,src);
 }
 static void motion_span(const void *source,unsigned x,unsigned y,unsigned n,uint32_t *row){
     int l=x,r=x+n;

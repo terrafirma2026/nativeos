@@ -33,7 +33,7 @@ static ATTR void FN(store)(uint32_t *d,const uint32_t *s,const uint32_t *old,uns
 #if LANES==16
             unsigned diff=_mm512_cmpneq_epi32_mask((__m512i)v,(__m512i)u);
 #else
-            unsigned diff=_mm256_movemask_ps((__m256)(v!=u));
+            unsigned diff=0xffu^_mm256_movemask_ps((__m256)(v==u));
 #endif
             if(diff!=(1u<<LANES)-1){
                 store_mask(d+i,s+i,diff);

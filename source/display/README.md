@@ -41,7 +41,11 @@ label(80, 180, 600, 28, 0x56deb3, link_status);
 int ok = present_frame(0, raster_span);
 ```
 
-The compositor reconstructs the old and new appearance of each changed region from commands and the optional wallpaper. It clips rectangles to the screen and skips spans already covered by earlier rectangles. The CPU backend compares strips in RAM. It never needs to read back from the hardware framebuffer. Each scene allows 64 layers, with a default of 6,144 operations and a desktop limit of 12,288. The [plot limits](canvas.h) reserve five traces for four visible CPU charts and RAM. Each trace interpolates 61 readings into 361 positions. Each scene keeps an eight-byte mask of layers that start with a large solid fill. For each horizontal strip the renderer starts at the frontmost such layer that covers the entire span. It checks the old and new scenes independently so moving a window reveals the correct pixels. Each glyph consumes one operation. Keep large static images in the base layer.
+The compositor compares old and new strips in RAM without reading the framebuffer. A strip containing only unscaled wallpaper can use the original pixels directly. An opaque window covering the strip supplies its own background. Scaled wallpapers and monitor seams use the same two scratch rows.
+
+Each scene tracks layers that start with a large solid fill in a 64-bit mask. The renderer checks old and new bounds independently. Changes entirely behind a solid window update the retained commands and their index without submitting pixel work. Moving the window exposes the latest content. Partial overlaps and translucent areas still use normal composition.
+
+Scenes hold up to 64 layers and 6,144 operations by default, or 12,288 on the desktop. Each glyph uses one operation. The [plot limits](canvas.h) reserve five traces for four CPU charts and RAM. Each trace interpolates 61 readings into 361 positions.
 
 The CPU renderer indexes runs of 32 commands by their two-dimensional bounds. At 1920 × 1080 the index rounds out to eight-pixel cells. It skips runs outside the strip and reuses the index on unchanged frames. The final run stays unindexed so a pointer move can update the last layer independently.
 
