@@ -20,12 +20,12 @@ cp "$NATIVE_DEBUG_ROOT/packages.txt" "$iso/licenses/alpine-packages.txt"
 cp media/debug/{build.sh,modules.sh,deps.sh,init,wifi,xorg.conf} media/partition/stage.sh "$iso/licenses/"
 cp drivers/wifi/quz/LICENCE.iwlwifi_firmware "$iso/licenses/"
 cp network/https/BearSSL-LICENSE.txt "$iso/licenses/BearSSL.txt"
-cp services/console/vendor/*-LICENSE.txt "$iso/licenses/"
+cp network/vendor/*-LICENSE.txt "$iso/licenses/"
 cp dev/tiny/vendor/COPYING "$iso/licenses/TinyCC.txt"
 # Ship the compiler sources and guest linker scripts with the image.
 tar --sort=name --mtime=@0 --owner=0 --group=0 -czf "$iso/TinyCC-source.tar.gz" \
-    dev/examples/{window,edu,pch,sata,pci}.c dev/tiny/vendor \
-    dev/tiny/{include/native.h,include/driver.h,config.h,guest.c,guest.ld,nxlink.h,runtime.h,build.sh,pack.py,unpack.h,README.md}
+    dev/examples/{http,window,edu,pch,sata,pci}.c dev/tiny/vendor \
+    dev/tiny/{include/native.h,include/network.h,include/driver.h,config.h,guest.c,guest.ld,nxlink.h,runtime.h,build.sh,pack.py,unpack.h,README.md}
 mkdir -p "$iso/boot/limine" "$iso/EFI/BOOT"
 cp "$loader"/limine-{bios.sys,bios-cd.bin} "$iso/boot/limine/"
 cp "$loader"/{LICENSE,3RDPARTY.md} "$iso/boot/limine/"

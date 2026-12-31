@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 mkdir sys
-for h in native driver; do
+for h in native network driver; do
     python3 -c 'import json,pathlib,sys;print(json.dumps(pathlib.Path(sys.argv[1]).read_text()))' \
         "$dir/include/$h.h" > "$h.inc"
 done

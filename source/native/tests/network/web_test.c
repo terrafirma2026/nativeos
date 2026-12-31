@@ -16,6 +16,38 @@ static unsigned sends;
 static uint8_t *tx_buffer(void){return tx;}
 static int send(size_t n){assert(n==42);sends++;return 1;}
 #include "network/web_route.h"
+#include "network/host.h"
+NetworkHost net_host;
+#include "network/app_route.h"
+static unsigned resolved;
+static int bound(unsigned proto,unsigned port){return proto==17&&port==8080;}
+static void answer(unsigned ip){resolved=ip;}
+static void app_test(void){
+    wired.route.mask=0xffffff00;
+    net_host.bound=bound;net_host.resolved=answer;
+    unsigned hop=0,ip=0x0a000208,initial=sends;
+    assert(lab_neighbor(ip,&hop)==0&&hop==ip&&sends==initial+1);
+    assert(!lab_neighbor(ip,&hop)&&sends==initial+1);
+    memcpy(rx,tx,42);cp(rx,mac,6);cp(rx+32,mac,6);rx[11]=8;cp(rx+22,rx+6,6);
+    put16(rx+20,2);put32(rx+28,ip);put32(rx+38,wired.addr);
+    rx[32]^=1;assert(!app_input(rx,42)&&!resolved);rx[32]^=1;
+    assert(!app_input(rx,42)&&resolved==ip&&lab_neighbor(ip,&hop)==1);
+    put16(rx+12,0x800);zero(rx+14,28);rx[14]=0x45;rx[23]=17;
+    put16(rx+16,28);put32(rx+26,ip);put32(rx+30,wired.addr);
+    put16(rx+24,checksum(rx+14,20,0));put16(rx+34,60000);put16(rx+36,8080);
+    assert(app_input(rx,42)==28);
+    put16(rx+36,2222);assert(!app_input(rx,42));
+    cp(tx,rx,42);put32(tx+26,wired.addr);put32(tx+30,ip);put16(tx+34,8080);
+    assert(app_output(tx,28)&&eq(tx,rx+6,6));
+    put32(tx+30,UINT32_MAX);
+    assert(app_output(tx,28)&&eq(tx,broadcast,6));
+    assert(lab_neighbor(UINT32_MAX,&hop)==1);
+    assert(!lab_neighbor(0xc0000263,&hop)&&hop==wired.route.gateway);
+    assert(lab_neighbor(0x7f000001,&hop)<0);
+    tick+=61000;
+    assert(!lab_neighbor(ip,&hop)&&hop==ip);
+    puts("PASS application port admission, ARP resolution, expiry, gateway and UDP broadcast");
+}
 static void route_test(void){
     wired.addr=0x0a00020f;mac[0]=2;mac[5]=15;
     assert(!web_network());
@@ -25,8 +57,8 @@ static void route_test(void){
     assert(!lab_web_route(wired.route.dns,0)&&sends==1);
     memcpy(rx,tx,42);cp(rx,mac,6);cp(rx+32,mac,6);rx[11]=3;cp(rx+22,rx+6,6);
     put16(rx+20,2);put32(rx+28,wired.route.dns);put32(rx+38,wired.addr+1);
-    assert(!web_input(rx,42)&&!outbound.ready);
-    put32(rx+38,wired.addr);assert(!web_input(rx,42)&&outbound.ready);
+    assert(!web_input(rx,42)&&!outbound.link.ready);
+    put32(rx+38,wired.addr);assert(!web_input(rx,42)&&outbound.link.ready);
     assert(lab_web_route(wired.route.dns,0)==1);
     tx[14]=0x45;tx[23]=17;put32(tx+26,wired.addr);put32(tx+30,wired.route.dns);
     put16(tx+34,60000);put16(tx+36,53);assert(web_output(tx,28));
@@ -114,6 +146,6 @@ static void delivery_test(void){
     assert(web_state==WEB_IDLE&&imports==1&&clears==3);
 }
 int main(void){
-    route_test();headers_test();delivery_test();
+    route_test();app_test();headers_test();delivery_test();
     puts("PASS ARP retries, asymmetric DNS return, source port checks and fragmented HTTPS responses");
 }

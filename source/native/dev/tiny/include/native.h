@@ -1,7 +1,7 @@
 // The host exchanges values through this private mailbox at each turn.
 #ifndef NATIVE_NW1_H
 #define NATIVE_NW1_H
-enum { NW_OPEN, NW_TIMER, NW_ENTER, NW_SPACE, NW_UP, NW_DOWN, NW_LEFT, NW_RIGHT };
+enum { NW_OPEN, NW_TIMER, NW_ENTER, NW_SPACE, NW_UP, NW_DOWN, NW_LEFT, NW_RIGHT, NW_NETWORK };
 typedef struct {
     unsigned magic, event, seconds, after_ms, level, maximum, state[8];
     char title[33], line[4][65];

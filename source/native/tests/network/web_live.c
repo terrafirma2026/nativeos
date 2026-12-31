@@ -80,8 +80,8 @@ int lab_read(const uint8_t **p){
     if((n=respond(rx,n)))slirp_input(gw,rx,n);
     return 0;
 }
-void lab_send(size_t len){
-    if(web_output(tx,len))emit_frame(len+14);
+int lab_send(size_t len){
+    return web_output(tx,len)&&emit_frame(len+14);
 }
 int main(void){
     SlirpCb cb={.send_packet=queue,.guest_error=error_cb,.clock_get_ns=get_ns,.notify=notify,

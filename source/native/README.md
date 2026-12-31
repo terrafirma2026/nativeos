@@ -23,7 +23,7 @@ The [media host](media/debug/init) loads shared Alpine tools plus the selected m
 1. [Multiboot2](boot/multiboot/live64.h) takes the framebuffer, memory map and modules from Limine. Only the [Dell development build](boot/efi/entry.h) opens UEFI protocols and provides the console `boot` command.
 2. [The desktop loop](native.c) paints the first desktop frame, starts storage, sets up the CPUs and enters the network loop.
 3. [Driver startup](drivers/engine.h) brings up USB independently of [Ethernet link detection and DHCP](network/dhcp.h). With no supported NIC, the desktop and local USB service continue offline. With a NIC but no cable, Native waits for a link. Ethernet and Wi-Fi share [DHCP transitions](network/wire.h). Each holds its own address, route and retry deadline.
-4. A matching ACK enables the IP services. The [console bridge](services/console.h) supports one full session and a concurrent read-only SSH connection for `status`, `net`, `irq`, `help` and `exit`. Each connection authenticates separately. After a link loss, reconnect with the same key once the desktop shows an address and port again. Check the file after an interrupted transfer.
+4. A matching ACK enables the IP services. The [network engine](network/README.md) serves applications and the Store independently of SSH. The [console](services/console/peers.h) supports one full session and a concurrent read-only SSH connection for `status`, `net`, `irq`, `help` and `exit`. Each connection authenticates separately. After a link loss, reconnect with the same key once the desktop shows an address and port again. Check the file after an interrupted transfer.
 
 ## Source map
 
@@ -34,8 +34,8 @@ The [media host](media/debug/init) loads shared Alpine tools plus the selected m
 | [drivers](drivers) | Ethernet, NVMe, SATA AHCI, USB, HD Audio and Intel 8265 bring-up |
 | [GPU](drivers/gpu/README.md) | Skylake connector sensing, DisplayPort timing trials, QEMU Standard VGA modes, desktop layout and pointer routing |
 | [display](../display) | Shared graphics output, font rasterization, scene recording and strip composition |
-| [network](network) | Ethernet frames, ARP, ICMP, DHCP and the current TCP connection's return address |
-| [services](services) | C board and console interfaces, [hardware and benchmark reports](services/reports), [C command dispatch](services/console/commands.c) and [SFTP](services/console/files.c), [C SSH and TCP transport](services/console) on x86-64 |
+| [network](network) | Ethernet, ARP, ICMP, DHCP, [TCP and UDP](network/README.md), DNS and HTTPS |
+| [services](services) | C board and console interfaces, [hardware and benchmark reports](services/reports), [C command dispatch](services/console/commands.c) and [SFTP](services/console/files.c), [SSH sessions](services/console) on x86-64 |
 | [filesystem](filesystem) | Volume access and filesystem adapters, including FatFs and NTFS-3G |
 | [ui](ui) | Desktop, applications, shared controls and [adapters for live hardware data](ui/adapters) |
 | [design](design/README.md) | C app and driver contracts, examples, host models and development stages |

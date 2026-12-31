@@ -41,7 +41,7 @@ static SandboxView sandbox_view;
 static void nx_local_close(void);
 static int nx_local_event(unsigned event,unsigned age,NappResult *result);
 #endif
-enum { SANDBOX_KEYS=8 };
+enum { SANDBOX_KEYS=8, SANDBOX_UNCHANGED=-2 };
 static struct {
     NativeTimer alarm;
     NappProgram program;
@@ -52,6 +52,9 @@ static struct {
     unsigned head,count,dropped;
 } sandbox;
 static inline int sandbox_ready(void){
+#ifdef NATIVE_NETWORK_H
+    if(net_host.pending&&net_host.subscribed)return 1;
+#endif
     return sandbox.opening||sandbox.due||sandbox.count;
 }
 static void sandbox_alarm(NativeTimer *t,uint64_t late){
@@ -110,6 +113,11 @@ static void sandbox_dispatch(void){
     }else if(sandbox.count){
         event=sandbox.keys[sandbox.head];
         sandbox.head=(sandbox.head+1)%SANDBOX_KEYS;sandbox.count--;
+#ifdef NATIVE_NETWORK_H
+    }else if(sandbox.native&&net_host.pending&&net_host.subscribed){
+        net_host.pending=0;
+        event=NW_NETWORK;
+#endif
     }else return;
     LIFE_SCOPE(tasks+APP_SANDBOX);
     NappResult result;
@@ -121,7 +129,7 @@ static void sandbox_dispatch(void){
 #endif
         stop=napp_event(&sandbox.program,&sandbox.state,event,age,&result);
     if(stop){sandbox_stop();return;}
-    if(!sandbox_rearm(result))return;
+    if(result==SANDBOX_UNCHANGED||!sandbox_rearm(result))return;
     sandbox.changed=1;
     if(shown(APP_SANDBOX))desk.dirty=1;
 }

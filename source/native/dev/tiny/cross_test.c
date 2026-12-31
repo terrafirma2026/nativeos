@@ -9,6 +9,8 @@
 #define NATIVE_X64_HOST 1
 #include "rv.h"
 #include "include/native.h"
+#include "include/network.h"
+static char http[4096];
 #include "include/driver.h"
 static unsigned char guest_memory[RV_RAM];
 static unsigned turns;
@@ -20,6 +22,32 @@ static void step(void){turns++;}
 __attribute__((no_sanitize("function")))
 #endif
 static int call_main(unsigned char *entry){return ((int (*)(void))entry)();}
+static unsigned sent,closed,turn;
+static int listen_http(unsigned port){assert(port==8080);return 32;}
+static int accept_http(int id,NetAddress *addr){assert(id==32&&!addr);return 33;}
+static int http_next(unsigned *flags){
+    *flags=turn==1?NET_ACCEPT:turn==2?NET_READ:NET_WRITE;
+    return turn==1?32:33;
+}
+static int http_read(int id,void *p,unsigned n){
+    assert(id==33&&n>=4);memcpy(p,"\r\n\r\n",4);return 4;
+}
+static int http_write(int id,const void *p,unsigned n){
+    assert(id==33&&n>=9);
+    if(!sent){assert(!memcmp(p,"HTTP/1.1",8));sent=n-9;return sent;}
+    assert(n==9&&!memcmp(p,"NativeOS\n",9));return 9;
+}
+static void http_close(int id){assert(id==33);closed++;}
+static void http_test(unsigned char *entry,NativeWindow *w){
+    NetMailbox *box=(NetMailbox *)(w+1);
+    assert(!call_main(entry)&&box->requested&&!box->api);
+    static const NativeNetwork api={.listen=listen_http,.accept=accept_http,.next=http_next,
+        .read=http_read,.write=http_write,.close=http_close};
+    box->api=&api;w->event=NW_NETWORK;
+    for(turn=1;turn<=3;turn++)assert(!call_main(entry)&&closed==(turn==3));
+    assert(sent);
+    puts("PASS TinyCC NW1 network subscription, callback ABI and partial HTTP write");
+}
 static void window_turn(unsigned char *entry,NativeWindow *w,unsigned event,unsigned level,
                         const char *text,unsigned after){
     unsigned seconds=w->seconds+1;
@@ -116,7 +144,8 @@ static void check(const char *s,int expected,const char *error){
     assert(nx_unpack(rx,im.file+8,im.length-8,entry));
     assert(!mprotect(rx,65536,PROT_READ|PROT_EXEC));
     int got=0;
-    if(s==tiny_window_demo)window_test(rx+entry,(NativeWindow *)(rw+0xfe00));
+    if(s==http)http_test(rx+entry,(NativeWindow *)(rw+0xfe00));
+    else if(s==tiny_window_demo)window_test(rx+entry,(NativeWindow *)(rw+0xfe00));
     else if(s==tiny_driver_edu||s==tiny_driver_pch||s==tiny_driver_sata||s==tiny_driver_pci)
         driver_test(rx+entry,(NativeDriver *)(rw+0xfe00),
                     s==tiny_driver_edu?ND_EDU:s==tiny_driver_pch?ND_PCH:s==tiny_driver_sata?ND_SATA:ND_PCI);
@@ -131,6 +160,10 @@ static void check(const char *s,int expected,const char *error){
 #endif
 }
 int main(void){
+    FILE *src=fopen("dev/examples/http.c","rb");
+    assert(src&&fread(http,1,sizeof http,src)<sizeof http&&feof(src));
+    fclose(src);
+    check(http,0,NULL);
     NativeCResult rv;
     static const char requires_window[]="#include <native.h>\nint main(void){return 17;}";
     tiny_run(requires_window,sizeof requires_window-1,&rv,guest_memory,NULL);

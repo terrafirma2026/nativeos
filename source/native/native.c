@@ -20,6 +20,8 @@ static void web_request(void);
 #define STORE_ONLINE_REFRESH() web_request()
 static int native_x64_run(const unsigned char *,unsigned,unsigned,int *);
 #define NATIVE_X64_HOST 1
+#include "network/host.h"
+NetworkHost net_host;
 #include "apps/x64/image.h"
 static const char *nx_reason;
 static char nx_output[NX_OUTPUT_SIZE];
@@ -91,7 +93,7 @@ static int keys_present(void){
 #include "platform/pci_pin.h"
 #include "core/interrupts/intx.h"
 #include "core/interrupts/routes.h"
-#include "services/console.h"
+#include "network/session.h"
 #include "drivers/nvme/nv_irq.h"
 #include "drivers/nvme/owners.h"
 #include "platform/platform.h"

@@ -1,5 +1,5 @@
 // Allocate on the first usable lease, after firmware handoff. A keyed session
-// may reuse its larger stack for web-only service. Keep the private
+// keeps its larger stack even when the listener is paused. Keep the private
 // stack across reconnects, outside the allocator's reusable page pool.
 #pragma once
 #include "../core/host.h"

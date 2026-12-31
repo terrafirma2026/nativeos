@@ -169,17 +169,34 @@ static uint64_t task_counter(int index){
     default:return 0;
     }
 }
-static const char *const task_services[]={"Ethernet / DHCP","SSH / SFTP","Wireless","Audio","Driver management"};
+static const char *const task_services[]={"Ethernet / DHCP","SSH / SFTP","Wireless","Audio","Driver management",
+#ifdef NATIVE_OUTPUT
+    "TCP connections","App sockets","IPv4 traffic",
+#endif
+};
 static const char *service_status(int i,char *v){
     switch(i){
     case 0:ui_ip(v);return v;
     case 1:
 #ifdef NATIVE_OUTPUT
         if(!provisioned)return "No key configured";
-        if(ssh_paused)return "Stopped";
+        if(net_host.paused)return "Stopped";
 #endif
         return panel.ssh==2?"Connected":panel.ssh==1?"Listening on port 2222":"Offline";
     case 2:return ui_wifi_status();
+#ifdef NATIVE_OUTPUT
+    case 5:
+        if(!net_host.connections)return "Offline";
+        append_text(number(v,net_host.connections())," connected");return v;
+    case 6:{
+        char *p=append_text(number(v,net_host.listeners)," listening   /   ");
+        append_text(number(p,net_host.udp)," UDP");return v;
+    }
+    case 7:{
+        char *p=append_text(number(v,net_host.rx>>10)," KiB in   /   ");
+        append_text(number(p,net_host.tx>>10)," KiB out");return v;
+    }
+#endif
     case 3:return sound.listening?"Recording":sound.playing?"Playing":"Idle";
     default:append_text(number(v,hw_pci_count())," " HW_BUS " devices");return v;
     }
@@ -308,7 +325,7 @@ static int draw_monitor(Bounds b){
             button(end-160,top,160,task_view.page==TM_DRIVERS?"Device Manager":"Network settings",0);
 #ifdef NATIVE_OUTPUT
         if(task_view.page==TM_SERVICES&&ssh_available())
-            button(end-290,top,122,ssh_paused?"Start SSH":"Stop SSH",1);
+            button(end-290,top,122,net_host.paused?"Start SSH":"Stop SSH",1);
 #endif
         box(x,b.y+TM_HEAD,end-x,34,DESK_BAR);
         if(process)process_row(x,b.y+TM_HEAD,end-10,0,1);

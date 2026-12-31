@@ -13,6 +13,8 @@ static unsigned pause_now;
 #define DISPLAY_WAKE() pause_now
 #define DISPLAY_DUE() 0
 #define NATIVE_X64_HOST 1
+#include "network/host.h"
+NetworkHost net_host;
 #include "apps/x64/image.h"
 static const char *nx_reason;
 static char nx_output[NX_OUTPUT_SIZE];
@@ -84,9 +86,37 @@ static const char *driver_install(const uint8_t *data,unsigned n,unsigned entry)
 }
 static const char *driver_uninstall(unsigned id){assert(id==3);return "Uninstalled";}
 static void driver_list(void){driver_calls++;terminal_line("Slot list");}
-static void nx_local_close(void){abort();}
-static int nx_local_event(unsigned event,unsigned age,NappResult *result){
-    (void)event;(void)age;(void)result;abort();
+// Exercise the real window lifecycle with a stand-in for the NX64 entry.
+typedef struct { uint8_t *data; } NxSpace;
+static unsigned releases,callbacks;
+static void nx_release(NxSpace *s){s->data=NULL;}
+static void release_sockets(void){releases++;}
+static int nx_call(NxSpace *s,unsigned entry){
+    NativeWindow *m=(NativeWindow *)(s->data+NX_MAIL_OFFSET);
+    assert(entry==7&&m->event==NW_NETWORK&&((NetMailbox *)(m+1))->api==net_host.api);
+    m->magic=NX_MAIL_WINDOW;
+    if(++callbacks==2)strcpy(m->line[0],"Ready");
+    return 0;
+}
+#include "apps/x64/local.h"
+static void check_network_window(void){
+    static _Alignas(16) uint8_t data[NX_MAX];
+    static const NativeNetwork api={0};
+    NxSpace s={data};
+    NativeWindow *m=nx_mail(&s);
+    *m=(NativeWindow){.magic=NX_MAIL_WINDOW,.title="TCP",.after_ms=500};
+    nx_network(m)->requested=1;
+    net_host=(NetworkHost){.api=&api,.release=release_sockets};
+    assert(nx_local_open(&s,7)&&sandbox_ready()&&sandbox.armed);
+    uint64_t due=sandbox.alarm.due;
+    sandbox.changed=desk.dirty=0;
+    sandbox_dispatch();
+    assert(callbacks==1&&!sandbox_ready()&&!sandbox.changed&&!desk.dirty);
+    net_host.pending=1;sandbox_dispatch();
+    assert(callbacks==2&&sandbox.changed&&desk.dirty&&sandbox.armed&&sandbox.alarm.due==due);
+    net_host.pending=1;sandbox_stop();
+    assert(releases==1&&!sandbox_ready()&&!timers.head&&!net_host.subscribed);
+    puts("PASS network events preserve the timer, skip unchanged frames and release on close");
 }
 static void nx_fixture(unsigned n){
     assert(n>=18&&n<=NX64_CAP);
@@ -328,7 +358,7 @@ int main(void){
     hz=1000000;
     screen=(Display){NULL,1920,1080,1920,0};
     uint32_t *arena=calloc(1,canvas_bytes());assert(arena);
-    canvas_init(arena);desktop_start();check_parser();check_app();check_nx64();check_drivers();
+    canvas_init(arena);desktop_start();check_parser();check_app();check_nx64();check_drivers();check_network_window();
     free(arena);
     printf("PASS bounded NAPP text, workspace load and replacement, private state, timer wrap, paused paint, input queue and stop (%zu bytes)\n",sizeof sandbox+sizeof sandbox_view);
 }

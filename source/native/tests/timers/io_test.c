@@ -563,15 +563,15 @@ int main(void){
     shutdown_paths();
     boot_loading=0;provisioned=1;panel.phase=NET_ONLINE;panel.ssh=1;
     web_online=0;session_ended=0;power_active=0;nic_key=1;
-    ssh_toggle();assert(!ssh_paused);
-    web_online=1;panel.ssh=0;ssh_toggle();assert(!ssh_paused);
+    ssh_toggle();assert(!net_host.paused);
+    web_online=1;panel.ssh=0;ssh_toggle();assert(!net_host.paused);
     panel.ssh=1;
-    established[0].port=30000;ssh_toggle();assert(!ssh_paused);
-    established[0].port=0;web_state=WEB_ACTIVE;ssh_toggle();assert(!ssh_paused);
-    web_state=WEB_IDLE;remote_job.run=callback_ids;ssh_toggle();assert(!ssh_paused);
-    remote_job.run=NULL;ssh_toggle();assert(ssh_paused&&session_ended==SESSION_RECONFIGURE);
-    session_ended=0;ssh_toggle();assert(!ssh_paused&&session_ended==SESSION_RECONFIGURE);
-    session_ended=0;provisioned=0;ssh_toggle();assert(!ssh_paused);
+    established[0].port=30000;ssh_toggle();assert(!net_host.paused);
+    established[0].port=0;web_state=WEB_ACTIVE;ssh_toggle();assert(!net_host.paused);
+    web_state=WEB_IDLE;remote_job.run=callback_ids;ssh_toggle();assert(!net_host.paused);
+    remote_job.run=NULL;ssh_toggle();assert(net_host.paused&&!session_ended);
+    session_ended=0;ssh_toggle();assert(!net_host.paused&&!session_ended);
+    session_ended=0;provisioned=0;ssh_toggle();assert(!net_host.paused);
     puts("PASS SSH lifecycle only between clients on a provisioned machine");
     puts("PASS I/O progress, owner exclusion, reentry, borrowed RX and cancelled sessions");
 }

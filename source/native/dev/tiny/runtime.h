@@ -129,6 +129,9 @@ int open(const char *path,int mode,...){
     else if(!strcmp(path,"native.h"))header=
 #include "native.inc"
         ;
+    else if(!strcmp(path,"network.h"))header=
+#include "network.inc"
+        ;
     else if(!strcmp(path,"driver.h"))header=
 #include "driver.inc"
         ;

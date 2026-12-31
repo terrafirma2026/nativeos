@@ -1,5 +1,5 @@
 // Native SSH v2 transport. Ported from the project's zssh protocol subset.
-// See vendor/zssh-LICENSE.txt. All cryptographic operations use libsodium.
+// See ../../network/vendor/zssh-LICENSE.txt. All cryptographic operations use libsodium.
 #include "commands.h"
 enum { MAX_PACKET=35000, CREDIT=32768, STACK_PAGES=48 };
 typedef struct {Byte *p;unsigned n;} Bytes;

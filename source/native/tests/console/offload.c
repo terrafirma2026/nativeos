@@ -5,7 +5,7 @@
 #include "core/continuation.h"
 #include "services/console/offload.h"
 
-void console_run(uint32_t ip,const void *k,const void *s){(void)ip;(void)k;(void)s;assert(0);}
+void network_run(uint32_t ip,const void *k,const void *s){(void)ip;(void)k;(void)s;assert(0);}
 static _Alignas(16) uint64_t stack[IO_STACK_PAGES*512],*saved;
 static void (*callback)(void *);
 static unsigned char *borrowed;

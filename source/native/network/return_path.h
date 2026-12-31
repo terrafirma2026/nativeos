@@ -1,4 +1,4 @@
-// The IP-only TCP stack has two sockets. Remember each Ethernet return hop
+// SSH has two independent sockets. Remember each Ethernet return hop
 // only when the stack accepts a SYN and emits its matching SYN-ACK. SSH
 // validates the key independently. Unrelated packets cannot change the hop.
 typedef struct {UINT32 ip;UINT16 port;UINT8 hop[6];} TcpPath;

@@ -9,7 +9,7 @@ gcc -O2 -I. -Wall -Wextra -Werror tests/network/tls_lifetime.c "$d/https.o" "$d/
 "$tmp/lifetime"
 gcc -O2 -Wl,--gc-sections -I. -I"$d" -Wno-deprecated-declarations tests/network/web_live.c boot/stack.S \
     filesystem/workspace.c filesystem/fatfs/ff.c "$d/drivers64/nt.o" \
-    "$d/libconsole.a" "$d/https.o" "$d/libbearssl.a" \
+    "$d/libnetwork.a" "$d/https.o" "$d/libbearssl.a" \
     $(pkg-config --cflags --libs slirp) -o "$tmp/web"
 timeout 30 "$tmp/web" > "$tmp/native.cat"
 python3 -B packages/catalog.py verify "$tmp/native.cat" --minimum 3

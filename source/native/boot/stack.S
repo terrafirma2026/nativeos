@@ -6,7 +6,7 @@ on_stack:
     push %r12
     mov %rsp,%r12
     mov %rcx,%rsp
-    call console_run
+    call network_run
     mov %r12,%rsp
     pop %r12
     ret

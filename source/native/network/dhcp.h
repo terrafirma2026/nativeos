@@ -28,7 +28,7 @@ static UINT64 wired_step(WiredService *s){
         online_service();
         if(session_ended){
             online_end();
-            if(session_ended){forget_lease();ui_network(NET_LINK,0);}
+            forget_lease();ui_network(NET_LINK,0);
             return ticks();
         }
         return lease_due;

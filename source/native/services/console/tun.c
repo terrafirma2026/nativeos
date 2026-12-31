@@ -44,7 +44,7 @@ static int store_action(unsigned index,unsigned op){
 static int fd,console_active;
 static unsigned servicing,probes;
 extern int ws_mount(void);
-#include "../session_stack.h"
+#include "../../network/session_stack.h"
 uint64_t lab_time(void){struct timespec ts; clock_gettime(CLOCK_MONOTONIC,&ts);return ts.tv_sec*1000ULL+ts.tv_nsec/1000000;}
 // Force the first handshake packet through a borrowed service call. A
 // subsequent empty direct poll must not wait before the next executor turn.
@@ -296,6 +296,9 @@ typedef uint32_t UINT32;
 typedef size_t UINTN;
 #include "../../network/wire.h"
 #include "../../network/return_path.h"
+#include "../../network/host.h"
+NetworkHost net_host;
+int lab_neighbor(unsigned ip,unsigned *hop_out){*hop_out=ip;return 1;}
 static uint8_t hop[6]={2,0,0,1,2,0};
 static UINT8 rx[1536],tx[1536];
 static int borrowed;
@@ -329,11 +332,12 @@ int lab_read(const unsigned char **buf){
  }
  if(poll(&p,1,servicing?0:1)<=0)return 0;
  int n=read(fd,rx+14,1500);
- if(n<40||rx[23]!=6)return 0;
+ if(n<28||(rx[23]!=6&&rx[23]!=17))return 0;
  cp(hop+4,rx+34,2);
  wired.addr=0xc0000202;mac[0]=2;mac[5]=2;
  cp(rx,mac,6);cp(rx+6,hop,6);put16(rx+12,0x800);
  int size=tcp_input(rx,n+14);
+ if(!size&&net_host.bound&&net_host.bound(rx[23],be16(rx+36)))size=n;
  if(size){
   borrowed=1;*buf=rx+14;
   if(rx_check==FORCE_BORROW){assert(servicing);rx_check=RX_FORWARDED;}
@@ -342,10 +346,12 @@ int lab_read(const unsigned char **buf){
 }
 void lab_release(void){assert(borrowed);borrowed=0;}
 unsigned char *lab_tx(void){return tx+14;}
-void lab_send(size_t len){
- if(!tcp_output(tx,len))return;
- assert(eq(tx,hop,4)&&eq(tx+4,tx+36,2));
- assert(write(fd,tx+14,len)==(ssize_t)len);
+int lab_send(size_t len){
+ if(tx[23]==6&&be16(tx+34)==2222){
+  if(!tcp_output(tx,len))return 0;
+  assert(eq(tx,hop,4)&&eq(tx+4,tx+36,2));
+ }
+ assert(write(fd,tx+14,len)==(ssize_t)len);return 1;
 }
 void lab_display(uint32_t id){if(id>=2)fprintf(stderr,"display %u\n",id);}
 void lab_fault(void){abort();}
@@ -363,7 +369,7 @@ int main(void){
  client_guards();
 #endif
  console_active=1;
- network_session(0xc0000202,keys,seed);
+ network_session(0xc0000202,getenv("LAB_NO_SSH")?NULL:keys,seed);
  return 1;
 }
 
@@ -374,7 +380,7 @@ static int test_blocks(const char *env,int wr,uint32_t rel,unsigned count,uint8_
  off_t size=lseek(d,0,SEEK_END),off=(off_t)rel*512;
  size_t len=(size_t)count*512;
  int ok=count && off<=size && len<=(uint64_t)(size-off);
- if(ok&&console_active)test_progress(); // Initial mounts precede console_run.
+ if(ok&&console_active)test_progress(); // Initial mounts precede network_run.
  if(ok)ok=(wr?pwrite(d,buf,len,off):pread(d,buf,len,off))==(ssize_t)len;
  if(ok&&wr)ok=fsync(d)==0;
  close(d);return ok;

@@ -35,7 +35,7 @@ The first command after `mkdir` generates the raw package `build/tinycc.pkg` and
 
 The loader allocates a 64 KiB aligned block. Code, data and stack take 64 KiB each. Driver images have an extra 4 KiB scratch page between data and stack. Data initializers and pointer adjustments run once per load, so changes to globals persist across events. All instances share the same address space at CPL0.
 
-The cross linker adds only the referenced memory and text helpers. The last 512 bytes of the writable mapping are reserved. The [window API](include/native.h) uses a mailbox 512 bytes below the end of data. The `puts` helper writes a null-terminated output line to the final 48 bytes. The host reads these fixed areas on return. It never dereferences program-provided pointers. The code runs as trusted ring-0 kernel code through the [application runtime](../../apps/x64/runtime.h); faults and loops can stop the machine.
+The cross linker adds only the referenced memory and text helpers. The last 512 bytes of the writable mapping are reserved. The [window API](include/native.h) uses a mailbox 512 bytes below the end of data. The `puts` helper writes a null-terminated output line to the final 48 bytes. The host reads these fixed areas on return. Windows can opt into the [TCP and UDP API](../../network/README.md) for event-driven I/O. Socket calls use the buffers supplied by the caller. The code runs as trusted ring-0 kernel code through the [application runtime](../../apps/x64/runtime.h); faults and loops can stop the machine.
 
 ## Driver SDK
 

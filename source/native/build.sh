@@ -23,7 +23,7 @@ if [[ ${NATIVE_TINYCC:-1} == 1 ]]; then
     profile+=(-DNATIVE_TINYCC=1)
 fi
 bash network/https/build.sh "$D" "${crypto[@]}"
-bash services/console/build.sh "$D" "${profile[@]}"
+bash network/build.sh "$D" "${profile[@]}"
 freestanding=(-mno-red-zone -fpic -ffreestanding)
 source drivers/build.sh
 build_drivers x86_64 "$D/drivers64" "${profile[@]}" "${freestanding[@]}" -O2
@@ -38,7 +38,7 @@ done
 name=native
 platform=("${profile[@]}" -I. -I"$D" -I"$I" -I"$I/x86_64" -DGNU_EFI_USE_MS_ABI -fshort-wchar
           -fno-stack-check -maccumulate-outgoing-args -fdata-sections)
-libs=("${driver_objects[@]}" "$D/runtime.o" "$D/stack.o" "$D/speed.o" "$D/worker.o" "$D/simd.o" "$D/irq.o" "$D/libconsole.a" "$D/radio64.o" "$D/digest.o" "$D/https.o" "$D/libbearssl.a")
+libs=("${driver_objects[@]}" "$D/runtime.o" "$D/stack.o" "$D/speed.o" "$D/worker.o" "$D/simd.o" "$D/irq.o" "$D/libnetwork.a" "$D/radio64.o" "$D/digest.o" "$D/https.o" "$D/libbearssl.a")
 if (($#==0)); then
     BUILD_DIR="$D" bash boot/pi/build.sh
     source boot/multiboot/build.sh

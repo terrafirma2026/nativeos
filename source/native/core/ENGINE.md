@@ -599,7 +599,7 @@ Paths are relative to `source/native`.
 | Call suspension and stack lifetime | `core/continuation.h`, `core/reactor.h`, `boot/stack.S` | `tests/vm/boot.h`, `services/console/check-dual.sh` |
 | IRQ delivery and independent device progress | `core/interrupts/irq.S`, `core/devices.h`, `core/dispatch.h` | `tests/vm/boot.h`, `services/console/check.sh` |
 | Input during storage waits | `ui/input/progress.h`, `ui/desktop/shell.h` | `tests/ui/progress_test.c`, `tests/vm/boot.h` |
-| TCP wake and file batching | `drivers/ethernet/events.h`, `services/console/src/` | `tests/network/ring_test.c`, `services/console/check-dual.sh` |
+| TCP wake and file batching | `drivers/ethernet/events.h`, `network/transport.c` | `tests/network/ring_test.c`, `services/console/check-dual.sh` |
 
 On x86-64 the queue is 48 bytes, each timer 24 bytes and a DMA channel 16 bytes.
 The worker timer queue, mailbox and FIR history fit in each existing 4 KiB
