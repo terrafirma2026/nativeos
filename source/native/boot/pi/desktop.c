@@ -1,4 +1,5 @@
 // The shell owns the foreground. Board callbacks only enqueue input.
+#define DISPLAY_SIMD 1
 #include <string.h>
 #include "ui/adapters/live.h"
 #include "network/host.h"
@@ -6,7 +7,7 @@
 #include "filesystem/ram.h"
 #include "board.h"
 static Panel panel;
-static Canvas canvas;
+static _Alignas(64) Canvas canvas;
 static void desktop_key(unsigned,unsigned);
 static void ui_locks(unsigned bits);
 void device_turn(void);
@@ -134,6 +135,7 @@ static void start_ui(void){
 }
 void pi_desktop(const PiBoard *board){
     screen=board->display;
+    pixel_select(1);
     copy_text(model_name,sizeof model_name,"Raspberry Pi 4 Model B");
     copy_text(manufacturer,sizeof manufacturer,"Raspberry Pi");
     copy_text(hardware.processor,sizeof hardware.processor,"Arm Cortex-A72");

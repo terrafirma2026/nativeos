@@ -32,6 +32,8 @@ setup_el:
     b.ne el1
     mov x1,#(1<<31)
     msr hcr_el2,x1
+    mov x1,#0x33ff
+    msr cptr_el2,x1
     mov x1,#3
     msr cnthctl_el2,x1
     msr cntvoff_el2,xzr
@@ -53,6 +55,11 @@ el1:
     bl pi_worker
     b park
 primary:
+    // Cortex-A72 Advanced SIMD is used only by the foreground pixel kernels.
+    mrs x1,cpacr_el1
+    orr x1,x1,#(3<<20)
+    msr cpacr_el1,x1
+    isb
     ldr x1,=__stack
     mov sp,x1
     ldr x1,=__zero
@@ -103,7 +110,7 @@ irq:
     add sp,sp,#160
     eret
 
-// Exchange a parked I/O stack with the current one. No FP/SIMD in this build.
+// Exchange a parked I/O stack with the current one. Pixel kernels never switch stacks.
 .global io_switch
 io_switch:
     stp x19,x20,[sp,#-96]!

@@ -70,7 +70,8 @@ static inline int compose_layers(Strips *work,const uint32_t *base,Layers underl
                         output_background(base,x,y,n,work->after);
                     else
 #endif
-                    for(unsigned k=0;k<n;k++)work->after[k]=base?base[pos+k]:0;
+                    if(base&&n>=32)pixel_copy(work->after,base+pos,n);
+                    else for(unsigned k=0;k<n;k++)work->after[k]=base?base[pos+k]:0;
                     if(underlay)underlay(NULL,x,y,n,work->after);
                     if(previous){
                         for(unsigned k=0;k<n;k++)old[k]=work->after[k];

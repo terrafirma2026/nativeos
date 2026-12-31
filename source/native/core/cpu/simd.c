@@ -1,37 +1,14 @@
 // Run locally on each processor after firmware handoff. All IRQ handlers
 // use integer registers only. There are no tasks with shared vector state.
-#include <cpuid.h>
+#include "vector.h"
 #include "fir.h"
 #include "../memory/copy.h"
 #include "../timers/ordered.h"
-static uint64_t xcr_read(void){
-    uint32_t lo,hi;
-    __asm__ volatile("xgetbv":"=a"(lo),"=d"(hi):"c"(0):"memory");
-    return ((uint64_t)hi<<32)|lo;
-}
-static unsigned vector_enable(Simd *out){
-    uint64_t cr0,cr4;
-    __asm__ volatile("mov %%cr0,%0;mov %%cr4,%1":"=r"(cr0),"=r"(cr4));
-    cr0=(cr0&~12ULL)|0x22;
-    cr4|=0x600;
-    __asm__ volatile("mov %0,%%cr0;mov %1,%%cr4;fninit"::"r"(cr0),"r"(cr4):"memory");
-    _mm_setcsr(0x1f80);
-    unsigned max=__get_cpuid_max(0,0),a,b,c,d;
-    __cpuid(1,a,b,c,d);
-    if(max<13||(c&0x14000000u)!=0x14000000u)return SIMD_SSE2;
-    __cpuid_count(13,0,a,b,c,d);
-    if((a&7)!=7)return SIMD_SSE2;
-    cr4|=1u<<18;
-    __asm__ volatile("mov %0,%%cr4"::"r"(cr4):"memory");
-    __cpuid(1,a,b,c,d);
-    if(!(c&(1u<<27)))return SIMD_SSE2;
-    unsigned leaf1=c;
-    uint64_t original=xcr_read(),next=original|7;
-    if(original!=next)
-        __asm__ volatile("xsetbv"::"c"(0),"a"((uint32_t)next),"d"((uint32_t)(next>>32)):"memory");
-    out->xcr0=xcr_read();
-    __cpuid_count(7,0,a,b,c,d);
-    return simd_mask(leaf1,b,out->xcr0);
+static __attribute__((target("avx512f"),noinline)) int probe512(const uint32_t *src){
+    __m512i data=_mm512_loadu_si512(src);
+    __m512i plus=_mm512_add_epi32(data,_mm512_set1_epi32(1));
+    __asm__ volatile("":"+v"(plus));
+    return _mm512_cmpeq_epi32_mask(_mm512_sub_epi32(plus,_mm512_set1_epi32(1)),data)==0xffff;
 }
 void simd_setup(Simd *out){
     out->bits=sizeof(void *)*8;
@@ -45,6 +22,7 @@ void simd_setup(Simd *out){
         for(unsigned i=0;i<32;i++)if(input[i]!=dst[i])allowed=SIMD_SSE2;
         out->verified=allowed&SIMD_AVX;
     }
+    if((allowed&SIMD_AVX512)&&probe512(input))out->verified|=SIMD_AVX512;
     const unsigned flags[FIR_PATHS]={SIMD_SSE2,SIMD_AVX2,SIMD_FMA};
     uint32_t reference=fir_scalar(input);
     uint64_t times[FIR_PATHS][5];

@@ -695,6 +695,7 @@ static void vm_check(void){
     if(cpu_leaf(1,0).c&(1u<<28)){
         features|=SIMD_AVX;
         if(cpu_leaf(7,0).b&32)features|=SIMD_AVX2;
+        if((cpu_leaf(7,0).b&(1u<<16))&&(cpu_leaf(13,0).a&0xe0)==0xe0)features|=SIMD_AVX512;
         if(cpu_leaf(1,0).c&4096)features|=SIMD_FMA;
     }
     if(cpu_topology.cores!=VM_CORES||cpu_topology.packages!=1)stop("VM topology mismatch");

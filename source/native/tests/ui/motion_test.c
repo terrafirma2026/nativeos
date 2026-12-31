@@ -1,4 +1,4 @@
-// Compare the actual scanout against a full replay with row skipping disabled.
+// Compare the actual scanout against a full replay with group skipping disabled.
 static unsigned wakes,due;
 #define DISPLAY_WAKE() (++wakes)
 #define DISPLAY_DUE() due
@@ -11,7 +11,7 @@ static void check(int x,int y){
     oracle=*canvas_visible();
     DrawOp last=oracle.ops[oracle.used-1];
     assert(last.kind==POINTER&&last.x==x&&last.y==y);
-    for(unsigned i=0;i<MAX_OPS/OP_GROUP;i++)oracle.bands[i]=(Rows){0,255};
+    for(unsigned i=0;i<MAX_OPS/OP_GROUP;i++)oracle.bands[i]=(PixelBounds){0,255,0,255};
     Damage full={0,0,W,H};
     uint32_t *target=screen.pixels;
     screen.pixels=reference;

@@ -13,6 +13,7 @@ static void simd_report(Report *r){
         if(s->verified&SIMD_SSE2)SAY(" SSE2");
         if(s->verified&SIMD_AVX)SAY(" AVX");
         if(s->verified&SIMD_AVX2)SAY(" AVX2");
+        if(s->verified&SIMD_AVX512)SAY(" AVX-512F");
         if(s->verified&SIMD_FMA)SAY(" FMA");
         if(s->enabled!=s->verified)SAY(" | verification mismatch");
         ENDL();

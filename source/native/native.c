@@ -1,4 +1,5 @@
 // x64 desktop composition. Both loaders enter native_start with a memory map.
+#define DISPLAY_SIMD 1
 #include <efi.h>
 #include <efilib.h>
 #include "network/wire.h"
@@ -156,6 +157,7 @@ static void run(void) __attribute__((noreturn));
 static void run(void){
     simd_setup(&boot_simd);
     copy_select(boot_simd.verified);
+    pixel_select(boot_simd.verified);
     network_epoch=ticks();
     clock_begin();
     drivers_detect();

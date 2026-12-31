@@ -7,6 +7,8 @@
 static void check_mask(void){
     unsigned cpuid=0x1c001000;
     assert(simd_mask(cpuid,32,7)==15);
+    assert(simd_mask(cpuid,65568,231)==31);
+    for(unsigned i=5;i<=7;i++)assert(simd_mask(cpuid,65568,231^(1u<<i))==15);
     assert(simd_mask(cpuid,0,7)==11);
     assert(simd_mask(cpuid^4096,32,7)==7);
     assert(simd_mask(cpuid^4096,0,7)==3);

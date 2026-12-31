@@ -10,7 +10,10 @@ flags=(--target=aarch64-linux-gnu -mcpu=cortex-a72 -mgeneral-regs-only -mno-outl
     -ffreestanding -fno-pic -fno-stack-protector -fshort-wchar -O2 -ffunction-sections -fdata-sections
     -isystem "$headers" -I. -I"$out" -I"$fdt" -DNATIVE_PORTABLE -DNATIVE_PI -DNATIVE_FAT_ONLY)
 bash network/build.sh "$out" --arm64 "${flags[@]}"
-objects=()
+# Only leaf pixel operations may use SIMD. All IRQ and stack-switch code stays integer-only.
+clang --target=aarch64-linux-gnu -mcpu=cortex-a72 -ffreestanding -fno-stack-protector -O3 \
+    -c ../display/neon.c -o "$out/neon.o"
+objects=("$out/neon.o")
 for src in boot/pi/{entry.S,board.c,desktop.c} core/runtime.c filesystem/{workspace,fatfs/ff}.c "$fdt"/{fdt,fdt_ro,fdt_addresses}.c; do
     obj="$out/$(basename "${src%.*}").o"
     objects+=("$obj")

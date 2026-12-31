@@ -12,19 +12,20 @@ static uint64_t writes;
 #else
 #define COUNT_PIXELS(n) ((void)0)
 #endif
+#if defined(DISPLAY_SIMD) && defined(__i386__)
+static int stream_fence;
+#endif
 static inline void display_finish(void){
 #ifdef __SSE2__
     _mm_sfence();
+#elif defined(DISPLAY_SIMD) && defined(__i386__)
+    if(stream_fence)__asm__ volatile("sfence":::"memory");
 #endif
 }
 
 // A null previous span means the producer already knows this span is
 // dirty, as on the first frame. Compare live content here.
-static inline void display_write(const Display *out,unsigned x,unsigned y,const uint32_t *src,
-                                const uint32_t *old,unsigned n){
-    if(y>=out->height||x>=out->width)return;
-    if(n>out->width-x)n=out->width-x;
-    uint32_t *dst=out->pixels+(uint64_t)y*out->pitch+x;
+static inline void store_base(uint32_t *dst,const uint32_t *src,const uint32_t *old,unsigned n){
     unsigned i=0;
 #ifdef __SSE2__
     if(!old){
@@ -44,7 +45,7 @@ static inline void display_write(const Display *out,unsigned x,unsigned y,const 
 #endif
     while(i<n){
 #ifdef __SSE2__
-        if(n-i>=16&&!((uintptr_t)(dst+i)&63)){
+        if(n-i>=16){
             const __m128i *s=(const __m128i *)(src+i);
             __m128i a=_mm_loadu_si128(s),b=_mm_loadu_si128(s+1);
             __m128i c=_mm_loadu_si128(s+2),d=_mm_loadu_si128(s+3);
@@ -54,7 +55,7 @@ static inline void display_write(const Display *out,unsigned x,unsigned y,const 
             __m128i m2=_mm_cmpeq_epi32(c,_mm_loadu_si128(o+2));
             __m128i m3=_mm_cmpeq_epi32(d,_mm_loadu_si128(o+3));
             unsigned same=_mm_movemask_epi8(_mm_packs_epi16(_mm_packs_epi32(m0,m1),_mm_packs_epi32(m2,m3)));
-            if(!same){
+            if(!same&&!((uintptr_t)(dst+i)&63)){
                 __m128i *p=(__m128i *)(dst+i);
                 _mm_stream_si128(p,a);_mm_stream_si128(p+1,b);
                 _mm_stream_si128(p+2,c);_mm_stream_si128(p+3,d);
@@ -75,6 +76,21 @@ static inline void display_write(const Display *out,unsigned x,unsigned y,const 
             i++;
         }
     }
+}
+#include "dispatch.h"
+static inline void display_write(const Display *out,unsigned x,unsigned y,const uint32_t *src,
+                                const uint32_t *old,unsigned n){
+    if(y>=out->height||x>=out->width)return;
+    if(n>out->width-x)n=out->width-x;
+    uint32_t *dst=out->pixels+(uint64_t)y*out->pitch+x;
+#ifdef DISPLAY_SIMD
+    // Avoid mixing ordinary and streaming stores in the same cache line.
+    if(n>=64&&!(n&15)&&!((uintptr_t)dst&63)){
+        PixelStore store=old?pixel_ops.compare:pixel_ops.stream;
+        if(store){store(dst,src,old,n);return;}
+    }
+#endif
+    store_base(dst,src,old,n);
 }
 static inline void display_span(unsigned x,unsigned y,const uint32_t *src,
                                 const uint32_t *old,unsigned n){

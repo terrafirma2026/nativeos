@@ -43,9 +43,19 @@ int ok = present_frame(0, raster_span);
 
 The compositor reconstructs the old and new appearance of each changed region from commands and the optional wallpaper. It clips rectangles to the screen and skips spans already covered by earlier rectangles. The CPU backend compares strips in RAM. It never needs to read back from the hardware framebuffer. Each scene allows 64 layers, with a default of 6,144 operations and a desktop limit of 12,288. The [plot limits](canvas.h) reserve five traces for four visible CPU charts and RAM. Each trace interpolates 61 readings into 361 positions. Each scene keeps an eight-byte mask of layers that start with a large solid fill. For each horizontal strip the renderer starts at the frontmost such layer that covers the entire span. It checks the old and new scenes independently so moving a window reveals the correct pixels. Each glyph consumes one operation. Keep large static images in the base layer.
 
-The CPU renderer indexes runs of 32 commands by the vertical bands they touch. At 1080p each band is eight pixels high. It skips runs outside the strip and reuses the index on unchanged frames. The final run stays unindexed so a pointer move can update the last layer independently.
+The CPU renderer indexes runs of 32 commands by their two-dimensional bounds. At 1920 × 1080 the index rounds out to eight-pixel cells. It skips runs outside the strip and reuses the index on unchanged frames. The final run stays unindexed so a pointer move can update the last layer independently.
 
 For pointer motion alone, the desktop replays the underlying scene once within the old and new pointer bounds. It overlays both cursor positions on that strip and writes only the differences. Hover changes, clicks and other desktop updates use normal scene recording. When page flipping is active, the desktop first checks that both pages have the same underlying scene. It commits the new cursor position after the final strip, including when an interrupt splits the update.
+
+## Pixel operations
+
+Applications describe rectangles and images through the same API at every resolution. Give `gpu_blit` the actual source width, height and pitch in pixels, and the desired destination rectangle. The engine clips spans, handles partial vectors and scales images. Source pixels require ordinary 32-bit alignment. There is no vector padding or screen-size requirement for the image.
+
+At NativeOS startup the CPU enables its available vector state. The [renderer](dispatch.h) times fills, fixed-opacity blends, copies, full stores and changed-pixel stores separately on private RAM. It selects a function only if it beats the baseline. The sample uses 256-pixel strips. Actual framebuffer bandwidth can differ. Small operations retain the inline path. Only complete, aligned cache lines qualify for the optional wide store routines.
+
+- On x86 the candidates include SSE2, AVX copies and fills, AVX2, FMA blending and AVX-512F. The [CPU code](../native/core/cpu/vector.h) checks instruction and register-state support before dispatch. i686 retains a scalar path.
+- Pi 4 uses a separate [NEON translation unit](neon.c). Interrupt handlers and stack switching stay integer-only. The framebuffer DMA driver still handles eligible tiles first.
+- Scaled images, per-pixel alpha and glyph sampling retain their existing routines. The firmware launcher and Linux installer use the baseline renderer.
 
 ## Memory at 1920 × 1080
 
@@ -56,7 +66,7 @@ For pointer motion alone, the desktop replays the underlying scene once within t
 | Total without wallpaper | 400 KiB | 600 KiB |
 | Total with the 8,100 KiB wallpaper | 8,500 KiB | 8,700 KiB |
 
-The 406,288-byte desktop canvas takes 100 pages of 4 KiB. It contains two command lists, plot samples, damage rectangles and 2,048 bytes of strip storage. When [page flipping](../native/drivers/gpu/driver.h) is available, a third 201,072-byte scene takes 50 more pages. The totals exclude application state, stacks, decoding, EFI code, hardware scanout buffers and temporary menu storage.
+The 407,824-byte desktop canvas takes 100 pages of 4 KiB. It contains two command lists, plot samples, damage rectangles and 2,048 bytes of strip storage. When [page flipping](../native/drivers/gpu/driver.h) is available, a third 201,840-byte scene takes 50 more pages. The totals exclude application state, stacks, decoding, EFI code, hardware scanout buffers and temporary menu storage.
 
 ## Backend boundary
 

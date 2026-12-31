@@ -29,7 +29,7 @@ _Static_assert(sizeof(DrawOp)==16,"draw command must have no padding");
 _Static_assert(MAX_LAYERS<=64,"scene cover mask");
 typedef struct { Damage bounds; unsigned first,count; } Layer;
 enum { OP_GROUP=32 };
-typedef struct {uint8_t low,high;} Rows;
+typedef struct {uint8_t top,bottom,left,right;} PixelBounds;
 typedef struct {
     int x,floor,first,last;
     Damage view;
@@ -38,21 +38,21 @@ typedef struct {
 } Plot;
 typedef struct {
     uint64_t covers;
-    Rows bands[MAX_OPS/OP_GROUP];
+    PixelBounds bands[MAX_OPS/OP_GROUP];
     Layer layers[MAX_LAYERS];
     DrawOp ops[MAX_OPS];
     Plot plots[PLOTS];
     GpuImage images[MAX_IMAGES];
     unsigned used,nlayers,nplots,nimages;
     int failed;
-    unsigned row_shift;
+    uint8_t row_shift,col_shift;
 } SceneList;
 #include "engine.h"
 typedef struct {
+    Strips strips; // First so page alignment carries through to both rows.
     SceneList frames[2];
     SceneList *pages[2],*scratch;
     unsigned initialized;
-    Strips strips;
     Damage dirty[MAX_LAYERS*2];
     const uint32_t *base;
     unsigned front;
@@ -183,22 +183,27 @@ static inline unsigned add_damage(unsigned n,Damage r,int paired){
     surface->dirty[n]=r;
     return n+1;
 }
-// Fit the visible rows into 256 bands. At 1080p each band spans eight rows.
+// Fit each axis in a byte. A conservative bound may include extra pixels.
+static unsigned pixel_shift(unsigned extent){
+    return extent<=256?0:24-__builtin_clz(extent-1);
+}
 // Leave the final group unindexed so the pointer can move independently.
-static void index_rows(SceneList *s,const SceneList *same){
-    unsigned shift=0;
-    while(((screen.height-1)>>shift)>255)shift++;
-    if(same&&same->row_shift!=shift)same=NULL;
-    s->row_shift=shift;
+static void index_bounds(SceneList *s,const SceneList *same){
+    unsigned y=pixel_shift(screen.height),x=pixel_shift(screen.width);
+    if(same&&(same->row_shift!=y||same->col_shift!=x))same=NULL;
+    s->row_shift=y;s->col_shift=x;
     for(unsigned base=0;base+OP_GROUP<s->used;base+=OP_GROUP){
         if(same){s->bands[base/OP_GROUP]=same->bands[base/OP_GROUP];continue;}
-        int top=screen.height-1,end=0;
+        int top=screen.height-1,end=0,left=screen.width-1,right=0;
         for(unsigned j=0;j<OP_GROUP;j++){
             const DrawOp *op=s->ops+base+j;
+            if(left>op->x)left=op->x;
+            if(right<op->x+op->w-1)right=op->x+op->w-1;
             if(top>op->y)top=op->y;
             if(end<op->y+op->h-1)end=op->y+op->h-1;
         }
-        s->bands[base/OP_GROUP]=(Rows){top<0?0:top>>shift,end>=(int)screen.height?255:end>>shift};
+        s->bands[base/OP_GROUP]=(PixelBounds){top<0?0:top>>y,end>=(int)screen.height?255:end>>y,
+            left<0?0:left>>x,right>=(int)screen.width?255:right>>x};
     }
 }
 static inline int present_start(FrameWork *f,int all,Layers paint,int sliced){
@@ -219,7 +224,7 @@ static inline int present_start(FrameWork *f,int all,Layers paint,int sliced){
         if(i>=recording->nlayers||!b->count)continue;
         n=add_damage(n,b->bounds,before);
     }
-    index_rows(recording,n?NULL:old);
+    index_bounds(recording,n?NULL:old);
     f->count=n;
     f->submit=graphics.render&&n;
     return present_continue(f,paint,sliced);

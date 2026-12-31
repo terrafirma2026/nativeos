@@ -1,7 +1,8 @@
 // i686. The foreground owns the filesystem and UI. No native
 // x86-64 modules or host ABI are linked into this image.
 #include <string.h>
-#include <cpuid.h>
+#define DISPLAY_SIMD 1
+#include "core/cpu/vector.h"
 #include "info.h"
 #include "core/memory/pages.h"
 #include "drivers/gpu/pointer.h"
@@ -15,7 +16,7 @@
 #include "platform/pci_scan.h"
 
 static Panel panel;
-static Canvas canvas;
+static _Alignas(64) Canvas canvas;
 static void admit_ram(uint64_t address,uint64_t pages){
     if(!pages_add(address,pages))mb_fail("Bad RAM map");
 }
@@ -124,6 +125,8 @@ void multiboot_main(uint8_t *mb){
     boot_pages=((uintptr_t)image_end-0x200000+4095)/4096;
     if(info.wall)boot_pages+=1920*1080*4/4096;
     pc_input();
+    Simd simd={0};
+    pixel_select(vector_enable(&simd));
     start_clock();
     PcTime date;
     if(rtc_sample(&date))wall_seed_fields(date.year,date.month,date.day,date.hour,date.minute,date.second,ticks());

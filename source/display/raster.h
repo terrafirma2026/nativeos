@@ -147,7 +147,7 @@ static __attribute__((noinline)) void image_span(const GpuImage *image,const Dra
     unsigned sy=(unsigned)(y-op->y)*image->height/op->h;
     const uint32_t *src=image->pixels+(size_t)sy*image->pitch;
     if(!op->ink&&op->w==image->width){
-        __builtin_memcpy(row,src+(x-op->x),n*sizeof *row);
+        pixel_copy(row,src+(x-op->x),n);
         return;
     }
     unsigned width=op->w,pos=(x-op->x)*image->width;
@@ -163,7 +163,7 @@ static __attribute__((noinline)) void image_span(const GpuImage *image,const Dra
 }
 static void raster_layers(const SceneList *s,unsigned layers,unsigned x,unsigned y,unsigned n,uint32_t *row){
     int start=x,end=x+n,line=y;
-    unsigned band_y=y>>s->row_shift;
+    unsigned band_y=y>>s->row_shift,lx=x>>s->col_shift,rx=(x+n-1)>>s->col_shift;
     // A solid first command hides all earlier layers for this span.
     unsigned first=0;
     for(uint64_t mask=s->covers;mask;){
@@ -182,8 +182,8 @@ static void raster_layers(const SceneList *s,unsigned layers,unsigned x,unsigned
         for(unsigned at=layer->first;at<last;){
             unsigned group=at/OP_GROUP,next=(group+1)*OP_GROUP;
             if(next<s->used){
-                Rows band=s->bands[group];
-                if(band_y<band.low||band_y>band.high){at=next;continue;}
+                PixelBounds b=s->bands[group];
+                if(band_y<b.top||band_y>b.bottom||lx>b.right||rx<b.left){at=next;continue;}
             }
             if(next>last)next=last;
             for(;at<next;at++){
@@ -194,8 +194,8 @@ static void raster_layers(const SceneList *s,unsigned layers,unsigned x,unsigned
                 if(l>=e)continue;
                 uint32_t *p=row+(l-start);
                 switch(op->kind){
-                case FILL:for(int k=0;k<e-l;k++)p[k]=op->ink;break;
-                case BLEND:for(int k=0;k<e-l;k++)p[k]=tint(p[k],op->ink,op->arg);break;
+                case FILL:pixel_fill(p,e-l,op->ink);break;
+                case BLEND:pixel_blend(p,e-l,op->ink,op->arg);break;
                 case IMAGE:image_span(s->images+op->arg,op,l,line,e-l,p);break;
                 case LETTER:letter_span(op,l,line,e-l,p);break;
                 case TRACE:plot_span(op,s->plots+op->arg,l,line,e-l,p);break;
