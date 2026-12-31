@@ -27,15 +27,13 @@ static inline void process(Worker *w,WorkerPrivate *local,const Simd *simd){
         if(simd->selected==FIR_AVX2&&(simd->verified&SIMD_AVX2))
             x+=fir_stream_avx2(p,w->index);
         else{
-            for(unsigned i=0;i<JOB_BATCH;i++)p[i+4]=(w->index+257*(i+1))&65535;
+            fir_inputs(p,w->index);
             if(simd->selected==FIR_FMA&&(simd->verified&SIMD_FMA))x+=fir_fma(p);
             else x+=(simd->verified&SIMD_SSE2)?fir_sse2(p):fir_scalar(p);
         }
         w->index=p[JOB_BATCH+3];
         for(unsigned i=0;i<4;i++)local->history[i]=p[JOB_BATCH+i];
-    }else{
-        for(unsigned i=0;i<JOB_BATCH;i++)x=next_sample(x);
-    }
+    }else x=sample_batch(x);
     w->value=x;
     w->samples+=JOB_BATCH;
 }

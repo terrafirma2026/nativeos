@@ -181,7 +181,7 @@ static __attribute__((noinline)) void with_ssh(const Byte *keys){
     service_loop();
     ssh_stop();
 }
-static void network_open(uint32_t ip,const Byte *seed){
+static int network_open(uint32_t ip,const Byte *seed,const Byte *keys){
     memcpy(random_key,seed,sizeof random_key);nonce=0;
     link_down=0;
     ip4_addr_t address={.addr=lwip_htonl(ip)},mask={.addr=net_host.mask?lwip_htonl(net_host.mask):UINT32_MAX};
@@ -192,6 +192,7 @@ static void network_open(uint32_t ip,const Byte *seed){
         initialized=1;
     }else netif_set_addr(&nic,&address,&mask,NULL);
     endpoints_start();
+    return keys&&crypto_core_ed25519_is_valid_point(keys+32);
 }
 static void network_close(void){
     endpoints_stop();
@@ -201,8 +202,7 @@ static void network_close(void){
 }
 
 void network_run(uint32_t ip,const Byte *keys,const Byte *seed){
-    network_open(ip,seed);
-    if(keys&&crypto_core_ed25519_is_valid_point(keys+32))with_ssh(keys);
+    if(network_open(ip,seed,keys))with_ssh(keys);
     else service_loop();
     detach(&web.stream,1);web.phase=IDLE;
     network_close();
@@ -212,8 +212,7 @@ void network_run(uint32_t ip,const Byte *keys,const Byte *seed){
 // Event hosts with their own foreground loop supply completed frames and
 // schedule a one-shot wake using the returned delay. Never run an app in RX.
 void transport_open(uint32_t ip,const Byte *seed,const Byte *keys){
-    network_open(ip,seed);
-    if(keys&&crypto_core_ed25519_is_valid_point(keys+32)){
+    if(network_open(ip,seed,keys)){
         static Server state;
         ssh_start(&state,keys);
     }
@@ -224,7 +223,7 @@ uint64_t transport_turn(void){
     ssh_step();
     int wake=ssh_sync();
     uint64_t wait=timeout_us();
-    return wake||runnable()?0:wait;
+    return wake?0:wait;
 }
 void transport_close(void){
     if(server)ssh_stop();

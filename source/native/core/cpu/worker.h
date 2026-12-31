@@ -9,6 +9,10 @@
 #include "../memory/lines.h"
 #include "../timers/queue.h"
 #include "samples.h"
+typedef struct {
+    uint32_t seq, ack, active, last, value, index;
+    uint64_t started, elapsed, samples, worst, busy;
+} Worker;
 // The queue and FIR history have one writer and stay in the private page.
 typedef struct {
     uint32_t history[4];

@@ -34,10 +34,9 @@ void lab_display(unsigned event){
 }
 extern void ws_remote_end(void);
 extern int ws_remote_active(void);
-static void remote_finish(void){ws_remote_end();}
 static void network_turn(void){
     if(pi_transport(remote_job.run!=NULL,remote_call.ready)&&ws_remote_active())
-        task_start_pages(&remote_job,&remote_job,remote_finish,32);
+        task_start_pages(&remote_job,&remote_job,ws_remote_end,32);
 }
 static unsigned hw_pci_count(void){return pi_count;}
 static PciInfo hw_pci(unsigned i){
@@ -47,7 +46,23 @@ static PciInfo hw_pci(unsigned i){
     return (PciInfo){.address=i,.id=p->id,.cls=p->cls,.driver=driver,.irq=p->irq,
         .status=driver?DEVICE_DETECTED:DEVICE_UNBOUND};
 }
+static void sample_workers(uint64_t elapsed);
 #include "ui/adapters/foreground.h"
+static void sample_workers(uint64_t elapsed){
+    static uint64_t busy[PI_CPUS];
+    for(unsigned i=1;i<topology.count;i++){
+        PiStats state;
+        if(!pi_worker_stats(topology.location[i].core,&state)){
+            panel.job[i]=4;
+            trace_load(&panel,i,0);
+            continue;
+        }
+        panel.job[i]=!!state.job;
+        uint64_t used=state.busy-busy[i];
+        busy[i]=state.busy;
+        trace_load(&panel,i,used>=elapsed?100:used*100/elapsed);
+    }
+}
 #include "ui/adapters/usb.h"
 #include "ui/adapters/usb_inventory.h"
 static unsigned hw_usb_count(void){return xhci_count()+(pi_hid.role!=0);}
@@ -79,18 +94,6 @@ static const char *ui_power(int off){
     return pi_power(off);
 }
 static void board_metrics(void){
-    static uint64_t last,busy[4];
-    uint64_t now=ticks(),elapsed=now-last;
-    last=now;
-    for(unsigned i=1;i<topology.count&&i<4;i++){
-        PiStats state;
-        if(!pi_worker_stats(i,&state)){panel.job[i]=4;continue;}
-        panel.job[i]=!!state.job;
-        uint64_t used=state.busy-busy[i];
-        busy[i]=state.busy;
-        memmove(panel.trace[i],panel.trace[i]+1,HISTORY-1);
-        panel.trace[i][HISTORY-1]=used>=elapsed?100:used*100/elapsed;
-    }
     panel.temperature=pi_temperature();
     unsigned seconds=pi_clock(desk.up);
     foreground_time(seconds/3600,seconds/60%60);
@@ -137,9 +140,10 @@ void pi_desktop(const PiBoard *board){
     boot_pages=((uintptr_t)__stack+4095)/4096;
     hardware.installed=board->ram;
     hardware.mapping="Direct";
-    for(unsigned i=0;i<board->cores&&i<CPU_LIMIT;i++){
+    for(unsigned i=0;i<PI_CPUS;i++){
+        if(!(board->cpu_mask&(1u<<i)))continue;
+        if(i)panel.job[topology.count]=4;
         topology_add(&topology,(CpuLocation){.core=i,.apic=i});
-        if(i)panel.job[i]=4;
     }
     panel.phase=NET_ABSENT;
     sound.status="No USB audio device";

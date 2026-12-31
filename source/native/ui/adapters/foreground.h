@@ -44,11 +44,11 @@ static void foreground_sample(uint64_t *last,uint64_t *idle){
     uint64_t now=ticks(),elapsed=now-*last;
     unsigned load=elapsed>*idle?100-(*idle*100/elapsed):0;
     *last=now;*idle=0;
-    for(unsigned j=1;j<HISTORY;j++){
-        panel.trace[0][j-1]=panel.trace[0][j];
-        panel.ram[j-1]=panel.ram[j];
-    }
-    panel.trace[0][HISTORY-1]=load;
+    for(unsigned j=1;j<HISTORY;j++)panel.ram[j-1]=panel.ram[j];
+    trace_load(&panel,0,load);
+#ifdef NATIVE_PI
+    sample_workers(elapsed);
+#endif
     if(panel.points<HISTORY)panel.points++;
     mouse_rates(now);
     char previous=desk.time[4];

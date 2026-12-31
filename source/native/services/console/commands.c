@@ -1,5 +1,5 @@
 // Session-local command state. No globals shared by primary and observer.
-#include <string.h>
+#include "arguments.h"
 #include "../reports/format.h"
 
 unsigned lab_board_command(const char *,size_t,int);
@@ -16,46 +16,10 @@ int lab_monitor(unsigned,int,uint64_t *,uint8_t *,unsigned);
 void lab_sample_cancel(void);
 unsigned lab_freq_parse(const uint8_t *,size_t);
 int lab_clock_reply(unsigned,uint32_t *,uint64_t *,uint8_t *,unsigned);
-int file_command(const uint8_t *,unsigned,uint8_t *,unsigned *);
-
-typedef struct {const char *p;unsigned n;} Span;
-static int whitespace(char c){return c==' '||(c>=9&&c<=13&&c!=11);}
-static Span token(Span *s){
-    while(s->n&&whitespace(*s->p)){s->p++;s->n--;}
-    unsigned n=0;
-    while(n<s->n&&!whitespace(s->p[n]))n++;
-    Span part={s->p,n};
-    s->p+=n;s->n-=n;
-    return part;
-}
-#define IS(s,v) ((s).n==sizeof(v)-1&&!memcmp((s).p,v,sizeof(v)-1))
-#define PREFIX(s,v) ((s).n>=sizeof(v)-1&&!memcmp((s).p,v,sizeof(v)-1))
-enum { UNKNOWN,READ,CLOCK,CPU,ALL,BOARD,STORE,FILES,BOOT,WIFI,JOIN,HELP,
-       IDENTIFY,CLEAR,NO_RESET,REBOOT,POWER_OFF,QUIT };
-#include "commands.h"
-static void core_args(Command *c,Span s){
-    c->kind=CPU;c->arg=255;
-    token(&s);
-    Span id=token(&s),act=token(&s),mode=token(&s);
-    if(!id.n||id.n>2||token(&s).n)return;
-    unsigned n=0;
-    for(unsigned i=0;i<id.n;i++){
-        unsigned d=id.p[i]-'0';
-        if(d>9)return;
-        n=n*10+d;
-    }
-    if(IS(act,"start")){
-        if(!mode.n||IS(mode,"xorshift"))c->op=1;
-        else if(IS(mode,"fir"))c->op=2;
-        else return;
-    }else if(mode.n)return;
-    else if(IS(act,"benchmark"))c->op=3;
-    else if(IS(act,"stop"))c->op=4;
-    else if(act.n&&!IS(act,"status"))return;
-    c->arg=n;
-}
+enum { READ=PLATFORM,CLOCK,BOARD,STORE,BOOT,WIFI,JOIN,IDENTIFY,CLEAR,NO_RESET,REBOOT,POWER_OFF };
 void console_parse(Command *c,const char *line,unsigned n){
     Span s={line,n};
+    if(common_args(c,s))return;
     if(IS(s,"store")||PREFIX(s,"store ")){
         uint8_t index=0;
         int op=lab_store_parse(line+5,n-5,&index);
@@ -65,10 +29,6 @@ void console_parse(Command *c,const char *line,unsigned n){
 #ifndef NATIVE_PORTABLE
     else if(IS(s,"boot")||PREFIX(s,"boot "))c->kind=BOOT;
 #endif
-    else if(IS(s,"ls")||PREFIX(s,"ls ")||IS(s,"cat")||PREFIX(s,"cat ")||
-            IS(s,"write")||PREFIX(s,"write ")||IS(s,"save")||PREFIX(s,"save "))c->kind=FILES;
-    else if(IS(s,"cores"))c->kind=ALL;
-    else if(IS(s,"core")||PREFIX(s,"core "))core_args(c,s);
     else if(IS(s,"freq")||PREFIX(s,"freq ")){
         c->kind=CLOCK;
         if(n>5){
@@ -85,8 +45,6 @@ void console_parse(Command *c,const char *line,unsigned n){
         }
     }else if(IS(s,"identify"))c->kind=IDENTIFY;
     else if(IS(s,"clear"))c->kind=CLEAR;
-    else if(IS(s,"help"))c->kind=HELP;
-    else if(IS(s,"exit")||IS(s,"quit"))c->kind=QUIT;
     else{
         static const char *const names[]={"cpu","temp","jitter","limits","irq latency","irq","status","net","clocks"};
         for(unsigned i=0;i<sizeof names/sizeof *names;i++){
@@ -97,11 +55,10 @@ void console_parse(Command *c,const char *line,unsigned n){
         }
         if(!c->kind&&(c->arg=lab_board_command(line,n,0)))c->kind=BOARD;
     }
-    c->allowed=(c->kind==READ&&c->arg>=5)||c->kind==HELP||c->kind==QUIT;
-    c->io=c->kind==WIFI||c->kind==BOARD||c->kind==BOOT||c->kind==STORE||c->kind==FILES;
-    c->provision=c->kind==JOIN;c->files=c->kind==FILES;
+    c->allowed=(c->kind==READ&&c->arg>=5);
+    c->io=c->kind==WIFI||c->kind==BOARD||c->kind==BOOT||c->kind==STORE;
+    c->provision=c->kind==JOIN;
     c->power=c->kind==REBOOT?1:c->kind==POWER_OFF?2:0;
-    c->quit=c->kind==QUIT;
 }
 static int batched(unsigned code){return (code>=20&&code<=27)||code==52;}
 void console_cancel(Command *c){
@@ -111,11 +68,6 @@ void console_cancel(Command *c){
 #ifndef NATIVE_PORTABLE
 #include "boot.h"
 #endif
-static void report(Command *c,int n){
-    if(n<0)c->status=1;
-    unsigned size=n<0?0u-(unsigned)n:(unsigned)n;
-    c->len+=size>8192-c->len?8192-c->len:size;
-}
 int console_step(Command *c,const uint8_t *line,unsigned len,uint8_t *out){
     Report text={out,0,8192},*r=&text;
     int n;
@@ -155,10 +107,7 @@ int console_step(Command *c,const uint8_t *line,unsigned len,uint8_t *out){
         if(!n&&batched(c->arg))return AGAIN;
         report(c,n);return DONE;
     case STORE:report(c,lab_store(c->arg,c->op,out,8192));return DONE;
-    case FILES:
-        n=file_command(line,len,out,c->state);
-        if(!n)return AGAIN;
-        report(c,n>0?n-1:n);return DONE;
+    case FILES:return file_step(c,line,len,out);
 #ifndef NATIVE_PORTABLE
     case BOOT:c->status=boot_reply((Span){(const char *)line,len},r);break;
 #endif

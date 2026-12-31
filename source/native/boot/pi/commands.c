@@ -1,54 +1,35 @@
 // Board-specific reports. Transfers use the same parked file task as SFTP.
-#include <string.h>
-#include "commands.h"
+#include "arguments.h"
 #include "board.h"
-#include "core/cpu/samples.h"
-#include "../../services/reports/format.h"
-#include "../../network/host.h"
+#include "services/reports/format.h"
+#include "network/host.h"
 
-int file_command(const uint8_t *,unsigned,uint8_t *,unsigned *);
-unsigned pi_address(void);
-
-enum { UNKNOWN,STATUS,NET,IRQ,HELP,EXIT,CORES,CORE,FILE_OP };
-void console_parse(Command *c,const char *s,unsigned n){
-    static const char *const names[]={"","status","net","irq","help","exit","cores","core","ls","cat","write","save"};
-    for(unsigned i=1;i<sizeof names/sizeof *names;i++){
-        size_t k=strlen(names[i]);
-        if(i==CORE&&n>=6&&!memcmp(s,"core ",5)&&s[5]>='1'&&s[5]<='3'){
-            static const char *const ops[]={" status"," start"," start fir"," benchmark"," stop"};
-            c->arg=s[5]-'0';
-            for(unsigned j=0;j<=JOB_STOP;j++){
-                if((n==6&&!j)||(n-6==strlen(ops[j])&&!memcmp(s+6,ops[j],n-6))){
-                    c->kind=CORE;c->op=j;c->allowed=!j;return;
-                }
-            }
-            return;
-        }
-        if(i==CORE)continue;
-        if((n==k||(i>=FILE_OP&&n>k&&s[k]==' '))&&!memcmp(s,names[i],k)){
-            c->kind=i;
-            c->allowed=i<FILE_OP;
-            c->io=c->files=!c->allowed;
-            return;
-        }
+enum { STATUS=PLATFORM,NET,IRQ };
+void console_parse(Command *c,const char *line,unsigned n){
+    Span s={line,n};
+    if(common_args(c,s)){
+        if(c->kind==ALL||c->kind==CPU)c->allowed=!c->op;
+        return;
     }
+    if(IS(s,"status"))c->kind=STATUS;
+    else if(IS(s,"net"))c->kind=NET;
+    else if(IS(s,"irq"))c->kind=IRQ;
+    else return;
+    c->allowed=1;
 }
 void console_cancel(Command *c){(void)c;}
 int console_step(Command *c,const uint8_t *line,unsigned len,uint8_t *out){
     Report text={out,0,8192},*r=&text;
-    if(c->files){
-        int n=file_command(line,len,out,c->state);
-        if(!n)return AGAIN;
-        c->status=n<0;c->len=n<0?-n:n-1;
-        return DONE;
-    }
     switch(c->kind){
+    case FILES:return file_step(c,line,len,out);
     case HELP:SAY("status net irq help exit | cores | core ID status/start/start fir/benchmark/stop | ls cat write save | SFTP");break;
-    case CORES:case CORE:
+    case ALL:case CPU:
+        if(c->arg>=PI_CPUS||(!c->arg&&c->op)){SAY("Use cores to list available workers.");c->status=2;break;}
         if(c->op&&!pi_work(c->arg,c->op)){SAY("Worker busy or unavailable");c->status=1;break;}
-        if(!c->arg)SAY("Core 0 foreground\r\n");
-        for(unsigned id=1;id<=3;id++){
-            if(c->arg&&c->arg!=id)continue;
+        if(!c->arg)SAY("Core 0 foreground");
+        for(unsigned id=1;id<PI_CPUS;id++){
+            if(c->kind==CPU&&c->arg!=id)continue;
+            if(c->kind==ALL)ENDL();
             PiStats state;
             SAY("Core ");DEC(id);
             if(!pi_worker_stats(id,&state)){SAY(" offline");}
@@ -56,7 +37,6 @@ int console_step(Command *c,const uint8_t *line,unsigned len,uint8_t *out){
                 SAY(state.job?" running":" idle");SAY(" samples ");DEC(state.samples);
                 SAY(" value ");DEC(state.value);
             }
-            if(!c->arg&&id<3)ENDL();
         }
         break;
     case STATUS:
@@ -72,7 +52,7 @@ int console_step(Command *c,const uint8_t *line,unsigned len,uint8_t *out){
         break;
     }
     case IRQ:SAY("GICv2 | interrupts ");DEC(foreground_irqs);break;
-    case EXIT:SAY("Goodbye");c->quit=1;break;
+    case QUIT:SAY("Goodbye");break;
     default:SAY("Unknown command. Type help.");c->status=127;break;
     }
     ENDL();c->len=r->n;return DONE;

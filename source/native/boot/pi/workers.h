@@ -1,16 +1,16 @@
 // Each worker owns its stack and counters. Only the foreground submits work.
 #include "core/cpu/samples.h"
-_Alignas(64) unsigned char pi_stacks[3][16384];
+_Alignas(64) unsigned char pi_stacks[PI_CPUS-1][16384];
 static struct WorkerPort {
     _Alignas(64) unsigned target,request;
     _Alignas(64) uint64_t samples,busy;
     unsigned value;
-} ports[4];
+} ports[PI_CPUS];
 extern void pi_secondary(void);
 
 static void workers_start(void){
     if(!hw.gic||!hw.cpu)return;
-    for(unsigned i=1;i<4;i++){
+    for(unsigned i=1;i<PI_CPUS;i++){
         uintptr_t *slot=(uintptr_t *)hw.release[i];
         if(!slot||__atomic_load_n(slot,__ATOMIC_RELAXED))continue;
         __atomic_store_n(slot,(uintptr_t)pi_secondary,__ATOMIC_RELEASE);
@@ -20,7 +20,7 @@ static void workers_start(void){
 }
 
 int pi_worker_stats(unsigned id,PiStats *s){
-    if(!id||id>=4)return 0;
+    if(!id||id>=PI_CPUS)return 0;
     struct WorkerPort *p=ports+id;
     if(!__atomic_load_n(&p->target,__ATOMIC_ACQUIRE))return 0;
     s->job=__atomic_load_n(&p->request,__ATOMIC_ACQUIRE);
@@ -30,7 +30,7 @@ int pi_worker_stats(unsigned id,PiStats *s){
     return 1;
 }
 int pi_work(unsigned id,unsigned op){
-    if(!id||id>=4||!op||op>JOB_STOP)return 0;
+    if(!id||id>=PI_CPUS||!op||op>JOB_STOP)return 0;
     struct WorkerPort *p=ports+id;
     unsigned target=__atomic_load_n(&p->target,__ATOMIC_ACQUIRE);
     if(!target)return 0;
@@ -68,10 +68,11 @@ void pi_worker(unsigned id){
         uint64_t start=pi_ticks(),busy=__atomic_load_n(&p->busy,__ATOMIC_RELAXED),count=0;
         while(op!=JOB_STOP){
             if(op==JOB_FILTER){
-                for(unsigned i=0;i<JOB_BATCH;i++)data[i+4]=(index+=257)&65535;
+                fir_inputs(data,index);
+                index=data[JOB_BATCH+3];
                 x+=fir_scalar(data);
                 for(unsigned i=0;i<4;i++)data[i]=data[JOB_BATCH+i];
-            }else for(unsigned i=0;i<JOB_BATCH;i++)x=next_sample(x);
+            }else x=sample_batch(x);
             count+=JOB_BATCH;
             __atomic_store_n(&p->value,x,__ATOMIC_RELAXED);
             __atomic_store_n(&p->samples,count,__ATOMIC_RELAXED);

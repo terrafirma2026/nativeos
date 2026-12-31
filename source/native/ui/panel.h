@@ -23,6 +23,11 @@ typedef struct {
     int ssh,identify;
     int pointer,mx,my,buttons,pointer_step;
 } Panel;
+static inline void trace_load(Panel *p,unsigned i,unsigned load){
+    uint8_t *line=p->trace[i];
+    for(unsigned j=1;j<HISTORY;j++)line[j-1]=line[j];
+    line[HISTORY-1]=load;
+}
 static int panel_valid;
 static unsigned paint_charts;
 // Peel two digits per step. Even UINT64_MAX leaves at most nine pairs.

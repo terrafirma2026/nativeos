@@ -9,7 +9,7 @@ int main(int argc,char **argv){
     FILE *f=fopen(argv[1],"rb");assert(f);
     size_t n=fread(blob,1,sizeof blob,f);fclose(f);
     assert(n>=40&&n==fdt_totalsize(blob));
-    assert(pi_discover(blob,&d)&&d.cores==4);
+    assert(pi_discover(blob,&d)&&d.cpu_mask==15);
     assert(d.gpio==0xfe200000&&d.act_pin==42&&!d.act_low&&d.rng==0xfe104000);
     assert(!d.spi&&!d.i2c);
     assert(rtc_seconds((uint8_t[]){0x59,0x59,0x23})==86399);
@@ -26,6 +26,15 @@ int main(int argc,char **argv){
     assert(!d.workspace&&!d.console);
     assert(d.release[1]==0xe0&&d.release[2]==0xe8&&d.release[3]==0xf0);
     assert(!fdt_open_into(blob,blob,sizeof blob));
+    int cpu=fdt_path_offset(blob,"/cpus/cpu@1");
+    assert(cpu>=0&&!fdt_setprop_string(blob,cpu,"status","disabled"));
+    d=(PiDevices){0};
+    assert(pi_discover(blob,&d)&&d.cpu_mask==13&&!d.release[1]&&d.release[2]==0xe8);
+    assert(!fdt_setprop_string(blob,cpu,"status","okay"));
+    assert(!fdt_setprop_u64(blob,cpu,"cpu-release-addr",0xf0));
+    d=(PiDevices){0};
+    assert(pi_discover(blob,&d)&&d.cpu_mask==15&&!d.release[1]&&d.release[3]==0xf0);
+    puts("PASS sparse CPU IDs and mismatched firmware slots");
     int node=fdt_path_offset(blob,"/chosen");
     if(node<0)node=fdt_add_subnode(blob,0,"chosen");
     assert(node>=0);

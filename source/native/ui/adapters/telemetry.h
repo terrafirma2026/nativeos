@@ -25,9 +25,7 @@ static void sample_load(NativeTimer *timer,uint64_t late){
     for(unsigned i=0;i<cpu_topology.count;i++){
         uint64_t work=i?sample_worker(i):(elapsed>wait_ticks?elapsed-wait_ticks:0);
         loads[i]=work>=elapsed?100:(unsigned)((work*100+elapsed/2)/elapsed);
-        uint8_t *line=panel.trace[i];
-        for(unsigned j=1;j<HISTORY;j++)line[j-1]=line[j];
-        line[HISTORY-1]=loads[i];
+        trace_load(&panel,i,loads[i]);
     }
     for(unsigned j=1;j<HISTORY;j++)panel.ram[j-1]=panel.ram[j];
     panel.ram[HISTORY-1]=ram_in_use();panel.ram_free=available;

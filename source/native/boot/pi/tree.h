@@ -9,7 +9,7 @@ typedef struct {
     uint32_t uart_irq,sd_irq,usb_irq,genet_irq,phy;
     uint8_t mac[6],keys[64];
     unsigned console;
-    unsigned cores,workspace;
+    unsigned cpu_mask,workspace;
     uintptr_t release[4];
     char usb_id[16];
     uint64_t ram;
@@ -181,22 +181,23 @@ static int pi_discover(const void *dt,PiDevices *d){
         d->usb=reg_address(dt,usb,0);d->usb_irq=spi(dt,usb);
     }
     int a=fdt_address_cells(dt,0),s=fdt_size_cells(dt,0),node,len;
+    d->cpu_mask=1; // Core 0 is already running.
     int cpus=fdt_path_offset(dt,"/cpus");
     if(cpus>=0)fdt_for_each_subnode(node,dt,cpus){
         const char *kind=fdt_getprop(dt,node,"device_type",&len);
         if(!kind||len!=4||memcmp(kind,"cpu",4))continue;
         if(!enabled_node(dt,node))continue;
-        d->cores++;
         const fdt32_t *reg=fdt_getprop(dt,node,"reg",&len);
         if(!reg||len!=4)continue;
         unsigned id=fdt32_to_cpu(*reg);
+        if(!id||id>=sizeof d->release/sizeof *d->release)continue;
+        d->cpu_mask|=1u<<id;
         const char *method=fdt_getprop(dt,node,"enable-method",&len);
-        if(!id||id>=4||!method||len!=11||memcmp(method,"spin-table",11))continue;
+        if(!method||len!=11||memcmp(method,"spin-table",11))continue;
         const fdt32_t *slot=fdt_getprop(dt,node,"cpu-release-addr",&len);
         // Only the reserved BCM2711 firmware mailbox for this CPU is writable.
         if(slot&&len==8&&cells(slot,2)==0xd8+8*id)d->release[id]=cells(slot,2);
     }
-    if(!d->cores)d->cores=1;
     if(a==2&&(s==1||s==2)){
         fdt_for_each_subnode(node,dt,0){
             const char *kind=fdt_getprop(dt,node,"device_type",&len);

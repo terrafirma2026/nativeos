@@ -163,7 +163,7 @@ void pi_main(const void *tree){
     pi_log("NativeOS Pi 4 ARM64\n");
     inventory(tree);
     memory();
-    PiBoard board={framebuffer(),hw.ram,hw.cores,hw.workspace,hw.usb_id};
+    PiBoard board={framebuffer(),hw.ram,hw.cpu_mask,hw.workspace,hw.usb_id};
     interrupts_start();
     workers_start();
     usb_start();

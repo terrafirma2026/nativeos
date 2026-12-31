@@ -2,10 +2,11 @@
 #include "platform/types.h"
 #include "platform/pci_device.h"
 #include "../../../display/frame.h"
+enum { PI_CPUS=4 };
 typedef struct {
     Display display;
     uint64_t ram;
-    unsigned cores,workspace;
+    unsigned cpu_mask,workspace;
     const char *usb_id;
 } PiBoard;
 typedef struct {
@@ -17,6 +18,7 @@ typedef struct {unsigned vendor,product,role,speed,interval;} PiHid;
 extern PiHid pi_hid;
 extern PiDevice pi_device[24];
 unsigned pi_temperature(void);
+unsigned pi_address(void);
 void pi_activity(int);
 unsigned pi_clock(unsigned);
 int pi_header_start(void);

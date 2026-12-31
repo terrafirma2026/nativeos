@@ -20,10 +20,13 @@ if [[ "${1:-}" == --arm64 ]]; then
     cc=clang
     flags+=(-I"$dir/.." "$@")
     set --
-    units=("$dir/../boot/pi/commands.c")
+    # Keep command parsing compact without changing the transport or crypto flags.
+    units=(-Oz "$dir/../boot/pi/commands.c")
 fi
 "$cc" "${flags[@]}" -DCONFIGURED=1 -DHAVE_TI_MODE=1 -DNATIVE_LITTLE_ENDIAN=1 -DSODIUM_STATIC=1 -c "${sodium[@]}"
 "$cc" "${flags[@]}" -c "${lwip[@]}"
-"$cc" "${flags[@]}" "$@" -Wall -Wextra -Werror -c "${units[@]}" "$console/files.c" "$dir/transport.c"
+flags+=("$@" -Wall -Wextra -Werror)
+"$cc" "${flags[@]}" -c "${units[@]}" "$console/files.c"
+"$cc" "${flags[@]}" -c "$dir/transport.c"
 ar cr libnetwork.a *.o
 cp libnetwork.a "$out/"

@@ -61,6 +61,15 @@ def test(tmp):
             report=ssh("cores")
             print(report)
             assert report.count(" idle")==3
+            assert ssh("core 0 status").strip()=="Core 0 foreground"
+            for cmd in ("core 0 stop","core 4 start","core 2 stop extra"):
+                try:
+                    ssh(cmd)
+                except subprocess.CalledProcessError as e:
+                    assert e.returncode==2
+                else:
+                    raise AssertionError(cmd)
+            print("PASS foreground status and invalid worker command rejection")
             x=1
             for _ in range(1024):
                 x^=(x<<13)&0xffffffff
@@ -71,6 +80,10 @@ def test(tmp):
             report=ssh("cores")
             print(report)
             assert report.count(f"idle samples 1024 value {x}")==3
+            ssh("core 2 start xorshift")
+            assert "running" in ssh("core 2 status")
+            ssh("core 2 stop")
+            assert "idle" in ssh("core 2 status")
             ssh("core 2 start fir")
             assert "running" in ssh("core 2 status")
             ssh("core 2 stop")
