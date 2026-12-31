@@ -1,23 +1,9 @@
 // USB Bulk-Only Transport, LUN 0. Writes require a checked MODE SENSE header and a working flush.
 // Each command has its own tag. Keep payload and status buffers separate.
-static int xbulk(XSlot *s,int in,UINT8 *a,unsigned len){
-    XRing *q=in?&s->rx:&s->tx;
-    // Flash erase and cache flush can take seconds.
-    if(s->retiring)return -1;
-    UINT64 p=usb_host_post(q,a,len,channel_deadline(ticks(),10*hz));
-    if(!p)return -1;
-    xkick(s,q->ep);
-    unsigned left=0,code=xtransfer(s,q,q->ep,p,&left);
-    int actual=usb_host_actual(code,left,len,in);
-    if(actual>=0)return actual;
-    s->diag=code;
-    if(code==6&&usb_host_clear_halt(s,q)){s->stalls++;return -2;}
-    return -1;
-}
 // 1 = successful transfer, 0 = check condition, -1 = transport error.
 static int bot_request(XSlot *s,UINT8 op,UINT32 sector,unsigned len,UINT8 *out){
     if(s->retiring||len>4096||(!out&&len))return -1;
-    UINT8 *a=s->data,*csw=s->input+3840;
+    UINT8 *a=usb_host_buffer(s),*csw=usb_host_status(s);
     UINT32 tag=++s->tag;
     zero(a,31);cp(a,(const UINT8*)"USBC",4);
     for(unsigned i=0;i<4;i++){a[4+i]=tag>>(8*i);a[8+i]=len>>(8*i);}
@@ -31,15 +17,15 @@ static int bot_request(XSlot *s,UINT8 op,UINT32 sector,unsigned len,UINT8 *out){
     default:return -1;
     }
     s->phase=(op<<4)+1;
-    if(xbulk(s,0,a,31)!=31)return -1;
+    if(usb_host_bulk(s,0,a,31)!=31)return -1;
     s->phase++;
     if(write)cp(a,out,len);
-    int got=len?xbulk(s,!write,a,len):0;
+    int got=len?usb_host_bulk(s,!write,a,len):0;
     if(got==-1)return -1;
     s->phase++;
     // A stalled data pipe must still be followed by the command status.
-    int n=xbulk(s,1,csw,13);
-    if(n==-2)n=xbulk(s,1,csw,13);
+    int n=usb_host_bulk(s,1,csw,13);
+    if(n==-2)n=usb_host_bulk(s,1,csw,13);
     if(n!=13||s->retiring||!eq(csw,(const UINT8*)"USBS",4)||u32le(csw+4)!=tag)return -1;
     unsigned residue=u32le(csw+8);
     if(residue>len||csw[12]>1)return -1;

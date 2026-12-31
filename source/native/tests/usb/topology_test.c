@@ -99,7 +99,8 @@ static void hub(void){
     XSlot *slot=&h;hc.slots_used=&slot;
     HubState *b=hub_state(&h);
     b->power=1;b->delay=40;
-    b->notice=(UsbTransfer){.data=data+3072,.bytes=1,.context=&h,.done=hub_notice};
+    b->status=usb_host_pipe(&h,0x81,3072,1);
+    b->notice=(UsbTransfer){.data=b->status.data,.bytes=1,.context=&h,.done=hub_notice};
     UINT64 start=ticks();
     for(unsigned j=1;j<=3;j++){
         assert(xpick(&hc,start)==1&&b->power==j&&!b->due);
@@ -130,7 +131,7 @@ static void hub(void){
     assert(h.changes==14&&!b->notice.queued&&hub_due(&h)==1);
     assert(hub_pick(&h,1)==1);h.changes|=2;
     assert(hub_pick(&h,1)==2&&hub_pick(&h,1)==3&&hub_pick(&h,1)==1);
-    assert(usb_host_enqueue(&h,0x81,&b->notice));b->port[2]=(HubPort){.phase=HUB_DEBOUNCE,.due=10};
+    assert(usb_pipe_submit(&b->status,&b->notice));b->port[2]=(HubPort){.phase=HUB_DEBOUNCE,.due=10};
     hc.address_port=1;
     assert(!hub_due(&h)&&hub_pick(&h,10)>h.ports);
     h.changes=4;assert(hub_pick(&h,10)==2);
@@ -139,8 +140,134 @@ static void hub(void){
     h.retiring=1;xring_stop(&h.rx,1);
     assert(b->notice.queued&&!usb_dispatch(&host_returns)&&!b->notice.queued);
 }
+// Two companion trees, as on a physical SuperSpeed hub. LS and FS
+// functions sit below the USB 2 side, never behind a SuperSpeed link.
+// Inject the port statuses and TD completions. Native owns all routing,
+// ring handling, callback ordering and branch cancellation.
+enum { TIERS=5, FANOUT=7, TREE=TIERS*(FANOUT+1), NODES=2*TREE, BATCH=4 };
+static XSlot nodes[NODES],*attached[NODES];
+static XTrb rings[NODES][2][2][256];
+static _Alignas(4096) UINT8 dma[NODES][4096];
+static UsbTransfer jobs[NODES][BATCH];
+static unsigned passed,cancelled,epochs[NODES];
+static void returned(UsbTransfer *t,enum UsbDeviceEvent result,unsigned n){
+    unsigned *epoch=t->context;
+    assert(!t->queued&&*epoch);
+    if(result==USB_DEV_COMPLETE){assert(n==t->bytes);passed++;}
+    else{assert(result==USB_DEV_CANCELLED&&!n);cancelled++;}
+}
+static void populate(XHost *h,unsigned i){
+    unsigned level=i%TREE/(FANOUT+1),port=i%(FANOUT+1),root=i/TREE+1;
+    unsigned parent=i-(port?port:FANOUT+1);
+    XSlot *p=level||port?attached[parent]:NULL;
+    unsigned branch=port?port+1:1;
+    unsigned speed=root==2?4:level>=3?1:3;
+    if(port&&root==1)speed=port%3==1?2:port%3==2?1:speed;
+    XSlot *s=attached[i]=nodes+i;
+    *s=(XSlot){.host=h,.port=root,.slot=i+1,.speed=speed,.data=dma[i],.ready=1,
+        .route=p?usb_child(p->route,branch):0,.tt=p?usb_translator(p->tt,p->slot,p->speed,branch,speed):0};
+    assert(usb_depth(s->route)==level+!!port);
+    assert((!!s->tt)==(speed<=2));
+    if(!port){
+        s->cls=USB_HUB;s->ports=FANOUT+1;
+        *hub_state(s)=(HubState){0};
+        return;
+    }
+    unsigned bulk=speed!=2&&(port&1);
+    unsigned bytes=bulk?(speed==4?1024:speed==3?512:64):8;
+    // Each leaf combines a vendor function and a HID interface. Use an
+    // interrupt pipe where the link cannot carry bulk transactions.
+    UINT8 cfg[64]={9,2,25,0,2,1,0,128,50,9,4,0,0,1,255,0,0,0,
+        7,5,129,bulk?2:3,bytes&255,bytes>>8,bulk?0:8,6,48,0,0,bulk?0:8,0};
+    const UINT8 hid[]={9,4,1,0,1,3,1,1,0,9,33,17,1,0,1,34,63,0,
+                       7,5,130,3,8,0,8,6,48,0,0,8,0};
+    unsigned span=speed==4?31:25;
+    __builtin_memcpy(cfg+span,hid,span);cfg[2]=span*2;
+    UsbConfig c;
+    assert(usb_parse_config(&c,cfg,cfg[2],speed,s->route));
+    assert(usb_has(&c.interfaces,0)&&c.count==1&&c.hid[0].in==5);
+    unsigned gen=++epochs[i]&1;
+    s->rx=(XRing){.p=rings[i][gen][0],.ep=3,.cycle=1,.payload=bytes,
+                  .kind=cfg[21],.superspeed=speed==4};
+    s->tx=(XRing){.p=rings[i][gen][1],.ep=5,.cycle=1,.payload=c.hid[0].bytes,
+                  .kind=USB_PIPE_INTERRUPT,.superspeed=speed==4};
+}
+static void churn(void){
+    static UINT32 bell[NODES+1];
+    XHost h={.db=(void *)bell,.slots_used=attached,.slots=NODES,.used=NODES,.ports=2};
+    unsigned removed=0;
+    for(unsigned i=0;i<NODES;i++)populate(&h,i);
+    for(unsigned round=0;round<4096;round++){
+        // Alternate root, depth and branch. Occasionally remove the whole root.
+        unsigned root=round%2,level=(round/2)%TIERS;
+        unsigned parent=root*TREE+level*(FANOUT+1);
+        unsigned port=level+1<TIERS&&round%3?1:2+(round/10)%FANOUT;
+        XSlot *hub=attached[parent];
+        unsigned route=round%17?usb_child(hub->route,port):0;
+        for(unsigned i=0;i<NODES;i++){
+            XSlot *s=attached[i];
+            if(s->ports)continue;
+            for(unsigned k=0;k<BATCH;k++){
+                UsbTransfer *t=&jobs[i][k];
+                assert(!t->queued);
+                unsigned address=129+(k&1);
+                *t=(UsbTransfer){.data=s->data+1024*k,.bytes=k&1?s->tx.payload:s->rx.payload,
+                                 .done=returned,.context=epochs+i};
+                assert(usb_host_enqueue(s,address,t)&&!usb_host_enqueue(s,address,t));
+            }
+            if(epochs[i]>1&&s->rx.tail==1){
+                UINT64 active=s->rx.active;
+                xinput_event(&h,(UINTN)rings[i][!(epochs[i]&1)][0][0],i+1,3,1,0);
+                assert(active==s->rx.active);
+            }
+            if((round+i)&1)xinput_event(&h,s->rx.active,i+1,3,1,0);
+        }
+        if(route){
+            hub_port(hub,port,0x10000);
+            hub_port(hub,port,0x10001);
+            assert(hub_state(hub)->port[port].phase==HUB_DEBOUNCE);
+        }else retire_branch(&h,root+1,0);
+        unsigned left=0;
+        for(unsigned i=0;i<NODES;i++){
+            XSlot *s=attached[i];
+            int lost=s->port==root+1&&usb_branch(route,s->route);
+            assert(s->retiring==(unsigned)lost);
+            if(lost){
+                left++;
+                UINT64 active=s->rx.active;
+                xinput_event(&h,active,i+1,3,1,0);
+                assert(s->rx.active==active);
+                xslot_stop(s,1); // controller confirms stop
+            }else for(unsigned k=0;k<BATCH;k++){
+                XRing *r=k&1?&s->rx:&s->tx;
+                if(r->active)xinput_event(&h,r->active,i+1,r->ep,1,0);
+            }
+        }
+        assert(left);
+        for(unsigned k=0;usb_dispatch(&host_returns);k++)assert(k<NODES*BATCH);
+        assert(passed+cancelled==(round+1)*TIERS*2*FANOUT*BATCH);
+        for(unsigned i=0;i<NODES;i++)if(!attached[i]->ports)
+            for(unsigned k=0;k<BATCH;k++){
+                int interrupted=attached[i]->retiring&&(k||!((round+i)&1));
+                assert(jobs[i][k].result==(interrupted?USB_DEV_CANCELLED:USB_DEV_COMPLETE));
+            }
+        unsigned depth=TIERS;
+        while(left--){
+            unsigned pick=xpick(&h,1);
+            assert(pick>h.ports&&pick<=h.ports+NODES);
+            unsigned i=pick-h.ports-1;
+            XSlot *s=attached[i];
+            assert(s->retiring&&!usb_host_callbacks(s)&&!channel_busy(&s->rx.channel)&&!channel_busy(&s->tx.channel));
+            assert(usb_depth(s->route)<=depth);
+            depth=usb_depth(s->route);attached[i]=NULL;removed++;
+        }
+        for(unsigned i=0;i<NODES;i++)if(!attached[i])populate(&h,i);
+    }
+    printf("PASS 4096 mixed-speed hot-plug rounds, %u slot replacements, %u completed, %u cancelled\n",
+           removed,passed,cancelled);
+}
 int main(void){
     hz=3000000000ULL;
-    hosts();topology();hub();slot_ids();
+    hosts();topology();hub();slot_ids();churn();
     puts("PASS USB host and port fairness, deepest-first retirement, paced hub power, changes and address zero");
 }

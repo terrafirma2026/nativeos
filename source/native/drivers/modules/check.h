@@ -18,7 +18,7 @@ static int module_check_one(Report *r,unsigned i,unsigned char *scratch){
     // for the probe, request and release of this temporary binding.
     modules.locked=1;
     Module *m;
-    error=module_install_locked(0,file.file+NX64_HEADER,file.length-NX64_HEADER,file.entry,module_readers+i,NULL,&m);
+    error=module_install_locked(0,file.file+NX64_HEADER,file.length-NX64_HEADER,file.entry,module_readers+i,NULL,0,&m);
     Device *d=m?m->device:NULL;
     if(d){
         bdf(r,d);say(r,"  ");

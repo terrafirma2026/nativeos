@@ -38,9 +38,9 @@ static inline int nx_unpack(uint8_t *base,const uint8_t *p,unsigned n,unsigned e
     }
     return 1;
 }
-static inline int nx64_image(const uint8_t *file,unsigned length,unsigned *entry){
+static inline int nx_image(const uint8_t *file,unsigned length,unsigned *entry,unsigned a,unsigned b){
     if(!file||length<=NX64_HEADER||length>NX64_CAP||
-       file[0]!='N'||file[1]!='X'||file[2]!='6'||file[3]!='4')return 0;
+       file[0]!='N'||file[1]!='X'||file[2]!=a||file[3]!=b)return 0;
     uint32_t offset;
     __builtin_memcpy(&offset,file+4,4);
     if(!(offset>>31))return 0;
@@ -48,5 +48,8 @@ static inline int nx64_image(const uint8_t *file,unsigned length,unsigned *entry
     if(!nx_layout(file+NX64_HEADER,length-NX64_HEADER,offset))return 0;
     *entry=offset;
     return 1;
+}
+static inline int nx64_image(const uint8_t *file,unsigned length,unsigned *entry){
+    return nx_image(file,length,entry,'6','4');
 }
 #endif

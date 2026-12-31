@@ -157,7 +157,7 @@ static void dwc_step(void){
     }
     case SIZE:{
         UsbConfig cfg;
-        if(!usb_config(&cfg,usb.data,usb.length,usb.speed,0)||!cfg.count)return;
+        if(!usb_parse_config(&cfg,usb.data,usb.length,usb.speed,0)||!cfg.count)return;
         for(unsigned i=0;i<cfg.count;i++){
             if(cfg.hid[i].protocol!=1&&cfg.hid[i].protocol!=2)continue;
             usb.iface=cfg.hid[i];

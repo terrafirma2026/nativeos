@@ -19,10 +19,10 @@ int main(void){
     assert(!usb_translator(0,42,4,9,4));
     uint8_t d[]={9,2,25,0,1,1,0,128,50,9,4,0,0,1,9,0,0,0,7,5,129,3,2,0,12};
     UsbConfig c;
-    assert(usb_config(&c,d,sizeof d,1,0x4321)&&c.function.cls==9);
-    assert(!usb_config(&c,d,sizeof d,1,path));
-    assert(!usb_config(&c,d,sizeof d,2,0));
+    assert(usb_parse_config(&c,d,sizeof d,1,0x4321)&&c.function.cls==9);
+    assert(!usb_parse_config(&c,d,sizeof d,1,path));
+    assert(!usb_parse_config(&c,d,sizeof d,2,0));
     d[14]=3;d[15]=1;d[16]=1;d[22]=8;
-    assert(usb_config(&c,d,sizeof d,1,path)&&c.function.cls==USB_HID&&c.hid[0].in==3);
+    assert(usb_parse_config(&c,d,sizeof d,1,path)&&c.function.cls==USB_HID&&c.hid[0].in==3);
     puts("PASS hub depth, route boundaries, siblings, inherited transaction translator and terminal HID");
 }

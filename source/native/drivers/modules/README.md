@@ -1,13 +1,13 @@
-# Installed PCI drivers in C
+# Installed PCI and USB drivers in C
 
-An installed driver is a trusted x86-64 kernel program with a checked [NRD1 mailbox](../../dev/tiny/include/driver.h). The Console loads a snapshot from the workspace. A running instance keeps its own memory until it closes. Editing or deleting its file has no effect on the instance.
+Local USB drivers use the same C source and [NRD1 mailbox](../../dev/tiny/include/driver.h). The Console loads a snapshot from the workspace. A running instance keeps its own memory until it closes. Editing or deleting its file has no effect on the instance.
 
-Installed drivers run in ring 0 on the foreground CPU. Drivers run directly from their own allocation in the shared address space. Rebuild fixed-address drivers from source before loading them. Driver code has full kernel memory and hardware access. There is no user-mode transition, address-space sandbox or time slice. Driver files are unsigned, so use trusted local code only; a fault or bad loop in a driver can stop or corrupt the machine.
+Drivers run with full hardware privileges on the foreground CPU. Each has its own allocation in the shared address space. Rebuild fixed-address drivers from source before loading them. Driver code has full kernel memory and hardware access. There is no user-mode transition, address-space sandbox or time slice. Driver files are unsigned, so use trusted local code only; a fault or bad loop in a driver can stop or corrupt the machine.
 
 ## Try it in a Live VM
 
 1. Use QEMU with `-machine q35 -device edu`. Boot the unsigned preview using x86-64 UEFI, a graphical display and an xHCI keyboard. Select **NativeOS Live**.
-2. Press **F3**, enter `driver example edu`, then choose **Run → Build .nx64...** in Notepad. Save as `/workspace/edu.nx64`.
+2. Press **F3**, enter `driver example edu`, then choose **Run ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ Build .nx64...** in Notepad. Save as `/workspace/edu.nx64`.
 3. Return to Console and enter `driver load /workspace/edu.nx64`. The result includes a slot number. The example takes over the EDU BAR0 directly, reads its identification and checks the virtual-card register. Enter `driver list` to see **Ready** and **BAR verified**.
 4. Use `driver run 1` to run another check. Open **Devices** to inspect the driver name, generation and status. Substitute your own slot for 1.
 5. Edit the sample, build a second file and enter `driver replace 1 /workspace/new.nx64` when the slot is ready. Use `driver unload 1` to stop the driver. Shutdown also detaches it.
@@ -16,21 +16,53 @@ For an AHCI controller, use `driver example sata`. For an Intel 8086:A2B1 or 808
 
 ## Install for subsequent boots
 
-Only install trusted code. A driver runs at ring 0 on every matching boot and can halt startup. The checksum detects accidental corruption. It cannot authenticate the author or protect against someone with physical write access.
+Only install trusted code. A driver runs with full hardware access on every matching boot and can halt startup. The checksum detects accidental corruption. It cannot authenticate the author or protect against someone with physical write access.
 
 | Local Console command | Effect |
 | --- | --- |
 | `driver load /workspace/name.nx64` | Attach for this session. Test a new build this way first. |
-| `driver install /workspace/name.nx64` | Attach to a free matching PCI device and save a verified copy on the installed volume. |
+| `driver install /workspace/name.nx64` | Bind a PCI function or register a USB match and save the driver on the installed volume. |
 | `driver list` | Show active slots, installation IDs and inactive installations. |
 | `driver unload 1` | Stop runtime slot 1. A saved installation remains available next boot. |
 | `driver uninstall 1` | Remove installation ID 1 and detach its active instance. |
 
 Use the installation ID for uninstall and the runtime slot for run, unload or temporary replacement. To change a saved build, uninstall it and install the new file. Editing the original leaves the saved copy unchanged.
 
-The [driver engine](../engine.h) restores [saved copies](installed.h) after mounting the data volume. Before running an image it checks the record digest, NX64 layout, PCI address, vendor, device, class, revision and existing ownership. A missing or changed device leaves the installation inactive. Each driver still goes through the usual match and attach checks. The current local driver ABI targets PCI. USB input uses the built-in HID drivers.
+The [driver engine](../engine.h) restores [saved copies](installed.h) after mounting the data volume. PCI installations require the saved address, device identity and revision. USB installations restore the VID/PID registration even when the device is unplugged. A waiting driver appears in `driver list`.
+
 
 The volume's `/Drivers` directory is outside the exported workspace. For offline recovery, boot separate media and move the affected numbered `.NXD` file out of that directory on the NativeOS volume. Leave the EFI files intact.
+
+## Match a USB device
+
+Use `driver_bind(ND_USB, name)` and call `driver_match(vid, pid)` during identification. One registration matches one connected device at a time through xHCI. Built-in drivers claim their interfaces first. Associated interfaces stay together. A registration can use the remaining interfaces, including idle ones. EP0 is shared. On a mixed device, direct requests to an owned interface or active endpoint. Device-wide requests are unavailable there.
+
+Build a freestanding C file with an `int main(void)` entry point and `#include <driver.h>`. From `source/native`, choose the target CPU.
+
+```sh
+bash drivers/modules/build-usb.sh x86_64  example.c example.nx64
+bash drivers/modules/build-usb.sh i686    example.c example.nx32
+bash drivers/modules/build-usb.sh aarch64 example.c example.nxaa
+```
+
+These builds use Clang, LLD and llvm-objcopy. Keep pointer initializers out of static data. The i686 and Pi 4 builds use position-independent code and support USB modules only. Use the corresponding filename with the same Console commands on each platform.
+
+On `ND_ATTACH`, read the configuration descriptor tree from the first `ND_USB_DATA->config_bytes` bytes of `ND_SCRATCH`. Save the interface numbers, endpoint addresses, transfer types, packet sizes and intervals you need before scratch is reused. Call `driver_usb_interface(number)` during attachment to test ownership. Available interfaces start at alternate zero. Use `driver_usb_active(address)` to check which endpoints are open. The `in` and `out` fields are shortcuts for the lowest active address in each direction.
+
+| SDK call | Behaviour |
+| --- | --- |
+| `driver_usb_queue(address, offset, bytes, tag)` | Submit bulk, interrupt or isochronous data. OUT reads from the scratch offset. IN data returns at scratch offset zero. |
+| `driver_usb_control(type, request, value, index, length, tag)` | Send a class or vendor request or a standard IN request on EP0. OUT reads from scratch offset zero. Native owns standard bus state changes. |
+| `driver_usb_alternate(iface, alt, tag)` | Select an alternate on an idle interface. Wait for success before using its new endpoints. Other interfaces may keep streaming. |
+| `driver_usb_cancel(address, tag)` | Stop the addressed queue. Each outstanding transfer gets its own return. |
+
+Each callback may request up to 16 data transfers and one serialized control, alternate or cancellation operation. Use 16-bit tags to correlate independent completions. A helper returning 1 means it recorded the request in the reply. The host processes the service operation first and then the data requests in order. A rejected request stops the batch and sets the driver status. Earlier accepted requests remain active.
+
+Bulk requests can carry 65,536 bytes. Control requests can carry 65,535 bytes. Periodic endpoints are also limited by the service payload in their descriptor. For isochronous IN, submit the full service payload. Queue several requests before returning so xHCI can service consecutive intervals. Refill on completion.
+
+On `ND_USB_DONE`, read `done_op`, `tag`, `completed` (endpoint address for data) and `result` (`ND_USB_OK`, `ND_USB_ERROR` or `ND_USB_CANCELLED`). For a successful IN, `driver_input()` gives the number of bytes in scratch. On `ND_DETACH`, discard outstanding tags and connection state. Unplugging keeps the registration available. Unload a temporary driver before replacing it.
+
+The [USB adapter](usb.h) copies between scratch and attachment-owned DMA slices. Unloading revokes callbacks before releasing the module. The controller retains outstanding storage until it confirms a stop.
 
 ## Match another PCI function
 
@@ -46,6 +78,7 @@ The NRD1 mailbox is the loader protocol and a small host-adapter interface. It i
 
 | Profile | Host input | Allowed request |
 |---|---|---|
+| ND_USB | Endpoint addresses and transfer limits | Queued bulk, interrupt and isochronous transfers, EP0 requests and alternate selection |
 | ND_PCI | Standard configuration fields from an unoccupied PCI function | Read-only snapshot |
 | ND_EDU | PCI config address, BAR0 location and length, and the physical address of a 4 KiB scratch page | Driver owns the BAR directly; the host enables memory decode and restores the command on detach |
 | ND_PCH | Raw reading from an enabled Intel sensor | Read only |

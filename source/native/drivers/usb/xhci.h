@@ -13,8 +13,9 @@ enum { X_RING_DATA=4096/sizeof(XTrb)-1, X_RING_CAPACITY=X_RING_DATA-1 };
 typedef struct {
     XTrb *p;
     UINT16 tail;
-    UINT8 cycle,ep,stages,kind;
-    UINT16 payload;
+    UINT8 cycle,ep,stages,kind,fault,managed;
+    UINT16 payload,packet;
+    UINT8 burst,superspeed;
     EngineChannel channel;
     UINT64 active;
     UsbQueue queue;
@@ -26,12 +27,15 @@ typedef struct XCompletion XCompletion;
 typedef struct XSlot {
     XHost *host;
     struct UsbAudio *audio;
+    struct UsbBinding *external;
     unsigned diag,slot,port,speed,vid,pid,cls,protocol,in,out,ready,keys;
     UINT64 capacity;
     UINT32 sector_size,tag;
     unsigned phase,sense,stalls,writable,ejected,protection,cache,mode;
     unsigned failed_io,failed_phase,failed_lba,failed_result,writes,slowest;
-    UINT8 *input,*output,*data;
+    UINT8 *input,*output,*data,*tree,*bot;
+    UsbInterfaces available;
+    unsigned class_due,bulk_in,bulk_out;
     XRing ep0,rx,tx;
     XRing *extra; // lazy DCI table for class drivers with additional endpoints
     unsigned extra_mask;
@@ -91,8 +95,11 @@ static void xunpin(XSlot *s){
     usb_pins--;
     if(!--s->users&&s->retiring)s->host->due=1;
 }
+static void xled(XSlot *s);
 static void xunlock(XSlot *s){
     io_unlock(&s->serial);
+    if(s->protocol&HID_KEYS)xled(s);
+    if(s->class_due)s->host->due=1;
     xunpin(s);
 }
 static int xlock(XSlot *s){
@@ -201,14 +208,15 @@ static void xchange(XHost *hc,unsigned port){
     *p=(RootPort){.due=(st&1)?ticks()+ticks_ms(100):0};
     hc->due=1;
 }
-#include "input.h"
+#include "class_host.h"
+#include "host_input.h"
 #include "audio.h"
 static void xinput_event(XHost *hc,UINT64 ptr,unsigned slot,unsigned ep,unsigned result,unsigned left){
     if(!slot||slot>hc->used||(!ptr&&result!=14&&result!=15))return;
     XSlot *s=hc->slots_used[slot-1];
     if(!s||s->slot!=slot||s->retiring)return;
     if(ep>1&&usb_host_event(s,ptr,ep,result,left))return;
-    if(s->audio){ua_event(s,ptr,ep,result,left);return;}
+    if(s->audio&&ep>1&&ep==s->audio->stream[ep&1].pipe.ep){ua_event(s,ptr,ep,result,left);return;}
     if(!ptr)return;
     hid_event(s,ptr,ep,result,left);
 }
@@ -224,8 +232,8 @@ static __attribute__((cold)) int xconfigure(XSlot *s){
     unsigned n=u16le(a+2),cfg=a[5];
     if(n<18||n>4096||!cfg||!xctrl(s,0x680,0x200,0,n))return 0;
     UsbConfig config;
-    if(!usb_config(&config,a,n,s->speed,s->route))return 0;
-    return driver_bind_usb(s,&config,cfg);
+    if(!usb_parse_config(&config,a,n,s->speed,s->route)||a[5]!=cfg)return 0;
+    return config.function.cls?driver_bind_usb(s,&config,cfg):usb_class_discover(s,&config);
 }
 // Use hardware slot IDs as the event index. Enable Slot may choose any
 // free ID, so move a failed probe with no ID back to our provisional cell.
@@ -343,6 +351,10 @@ static void xdetach(XHost *hc,unsigned index){
     if(s->stopped&&usb_host_callbacks(s))return;
     int disabled=s->stopped&&(!id||xcmd(hc,10,id,0,NULL));
     usb_changed();
+    if(s->external){
+        usb_class_detach(s->external);
+        usb_class_scan(usb_class_id(s));
+    }
     if(s->audio)ua_disconnect(s);
     if(s->mouse){panel.pointer=panel.buttons=0;desktop_mouse(panel.mx,panel.my,0,0);}
     for(unsigned i=0;i<X_MOUNTS;i++)if(s==usb_disk[i]){
@@ -358,8 +370,11 @@ static void xdetach(XHost *hc,unsigned index){
         s->retiring=2; s->port=256;hc->quarantined++;return;
     }
     if(id){hc->dcbaa[id]=0;fence();}
+    usb_class_release(s);
     if(s->audio)for(unsigned in=0;in<2;in++)pages_put((UINTN)s->audio->stream[in].pipe.dma);
     pages_put((UINTN)s->input);
+    if(s->audio&&(void *)s->audio!=s->data+1024)pages_put((UINTN)s->audio);
+    pages_put((UINTN)s->tree);pages_put((UINTN)s->bot);
     pages_put((UINTN)s->data);pages_put((UINTN)s->ep0.p);
     pages_put((UINTN)s->rx.p);pages_put((UINTN)s->tx.p);
     for(unsigned m=s->extra_mask;m;m&=m-1)pages_put((UINTN)s->extra[__builtin_ctz(m)].p);
@@ -412,7 +427,9 @@ static unsigned xpick(XHost *hc,UINT64 now){
         }else{
             XSlot *s=hc->slots_used[item-hc->ports-1];
             if(!s||s->retiring||xheld(held,s->port))continue;
-            due=s->led_pending?s->ep0.channel.end:s->ready&&s->cls==USB_HUB?hub_due(s):s->probe_due;
+            due=s->led_pending?s->ep0.channel.end:
+                s->class_due&&!io_locked(&s->serial)?1:
+                s->ready&&s->cls==USB_HUB?hub_due(s):s->probe_due;
         }
         if(!due)continue;
         if(due<=now)return item;
@@ -436,6 +453,12 @@ static __attribute__((cold)) void xtopology(XHost *hc){
                 xcancel(&s->ep0);
                 s->led_pending=0;
                 if(!xstop_endpoint(s,&s->ep0))retire_branch(hc,s->port,s->route);
+            }
+            else if(s->class_due&&!io_locked(&s->serial)&&xlock(s)){
+                s->class_due=0;
+                int ok=usb_class_probe(s);
+                if(s->cls==USB_EXTERNAL&&s->ready!=(unsigned)ok){s->ready=ok;usb_changed();}
+                xunlock(s);
             }
             else if(s->probe_due)xprobe(s);
             else xhub_service(s);

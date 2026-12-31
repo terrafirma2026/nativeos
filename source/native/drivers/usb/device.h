@@ -1,6 +1,6 @@
 // Native USB peripheral API. Calls and callbacks run on the I/O foreground.
 #pragma once
-#include "transfer.h"
+#include "pipe.h"
 
 typedef struct {
     const uint8_t *data;
@@ -51,4 +51,24 @@ static inline UsbDevicePort *usb_device_port(void){
 #else
     return 0;
 #endif
+}
+
+static inline int usb_device_live(const UsbPipe *p){
+    UsbDevicePort *d=p->owner;
+    const UsbDeviceEndpoint *ep=d->endpoint(p->address);
+    return ep&&ep->payload==p->payload&&ep->type==p->kind;
+}
+static inline int usb_device_queue_pipe(const UsbPipe *p,UsbTransfer *r){
+    UsbDevicePort *d=p->owner;
+    return usb_device_live(p)&&d->enqueue(p->address,r);
+}
+static inline int usb_device_stop_pipe(const UsbPipe *p){
+    UsbDevicePort *d=p->owner;
+    return usb_device_live(p)&&d->cancel(p->address);
+}
+static inline UsbPipe usb_device_pipe(UsbDevicePort *d,unsigned address){
+    const UsbDeviceEndpoint *ep=d&&usb_valid_ep(address)?d->endpoint(address):0;
+    if(!ep)return (UsbPipe){0};
+    return (UsbPipe){d,ep->data,ep->payload,ep->payload,address,ep->type,
+                     usb_device_queue_pipe,usb_device_stop_pipe};
 }

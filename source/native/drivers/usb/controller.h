@@ -36,7 +36,8 @@ static void xring_stop(XRing *r,int stopped){
     channel_quiesce(&r->channel);
     r->active=0;
     if(r->queue.head){
-        usb_queue_retire(&host_returns,&r->queue,USB_DEV_CANCELLED,0);
+        usb_queue_retire(&host_returns,&r->queue,r->fault?USB_DEV_ERROR:USB_DEV_CANCELLED,0);
+        r->fault=0;
         usb_more=1;
     }
 }
@@ -92,7 +93,7 @@ static int xmatches(const XCompletion *c,UINT64 ptr,unsigned kind,unsigned id,un
 }
 static int xcomplete(XCompletion *c,unsigned id,unsigned status){
     if(!channel_retire(&c->ring->channel,c->ticket))return IO_FAILED;
-    if(c->residual)*c->residual=c->ep?status&0xffffff:id;
+    if(c->residual&&c->ep!=1)*c->residual=c->ep?status&0xffffff:id;
     return status>>24?(int)(status>>24):IO_FAILED;
 }
 static int xpending(XHost *hc){
@@ -123,6 +124,16 @@ static int xdrain(XHost *hc,XCompletion *current){
         // We submit no Event Data TRBs. Their payload is not a TRB address.
         if(kind==32&&(flags&4))continue;
         XCompletion *c=hc->waits;
+        // A short EP0 IN data stage reports its residue before the status
+        // TRB. Keep waiting for status, including across the ring link.
+        if(kind==32&&ep==1&&(status>>24)==13){
+            for(;c;c=c->next)if(c->ep==1&&c->id==id&&c->residual&&c->ring->stages==3){
+                unsigned tail=c->ring->tail;
+                if(ptr==(UINTN)c->ring->p[tail<2?tail+X_RING_DATA-2:tail-2])
+                    *c->residual=status&0xffffff;
+            }
+            continue;
+        }
         while(c&&!xmatches(c,ptr,kind,id,ep,status))c=c->next;
         if(!c){
             if(kind==32)xinput_event(hc,ptr,id,ep,status>>24,status&0xffffff);

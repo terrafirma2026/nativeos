@@ -17,12 +17,12 @@ static int xhid(XSlot *s,const UsbConfig *cfg){
         if(pass!=BOOT){
             if(!f.descriptor||f.descriptor>HID_MAX_DESCRIPTOR)continue;
             zero(s->data,f.descriptor);
-            if(!xctrl(s,0x681,0x2200,f.number,f.descriptor)||s->retiring)continue;
+            if(!usb_host_setup(s,(UsbSetup){0x81,6,0x2200,f.number,f.descriptor})||s->retiring)continue;
             unsigned parsed=hid_parse(&plan,s->data,f.descriptor,f.bytes);
-            role=role?(parsed&role):(parsed&~claimed);
+            role=role&&!(parsed&role)?0:parsed&~claimed;
             if(!role)continue;
         }
-        if(f.protocol&&!xctrl(s,0xb21,pass!=BOOT,f.number,0))continue;
+        if(f.protocol&&!usb_host_setup(s,(UsbSetup){0x21,11,pass!=BOOT,f.number,0}))continue;
         claimed|=role;
         if(role&HID_KEYS){
             key=f;
@@ -33,14 +33,10 @@ static int xhid(XSlot *s,const UsbConfig *cfg){
             if(pass!=BOOT)m->layout=plan;
         }
     }
-    if(s->retiring||(!mouse.in&&!key.in)||!xring(s->host,&s->rx))return 0;
     int shared=mouse.in&&mouse.in==key.in;
-    XRing *kr=mouse.in?&s->tx:&s->rx;
-    if(!shared&&mouse.in&&key.in&&!xring(s->host,kr))return 0;
-    xcontext(s,0,0);
-    if(mouse.in)xendpoint(s,&s->rx,mouse.in,X_INTERRUPT_IN,mouse.bytes,mouse.interval);
-    if(key.in&&!shared)xendpoint(s,kr,key.in,X_INTERRUPT_IN,key.bytes,key.interval);
-    if(!xcommit_endpoints(s)||s->retiring)return 0;
+    if(!usb_host_pair(s,mouse.in?mouse:key,mouse.in&&!shared?key:(UsbInterface){0},0))return 0;
+    if(key.in)usb_claim(&s->available,key.number);
+    if(mouse.in)usb_claim(&s->available,mouse.number);
     s->protocol=claimed;
     if(mouse.in){s->mouse=m;mouse_start(s,mouse);}
     if(key.in){

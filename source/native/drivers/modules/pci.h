@@ -79,6 +79,7 @@ static const struct {
     [ND_PCI]={module_pci_free,module_snapshot}
 };
 static int module_matches(const ModuleImage *image,Device *d){
+    if(image->profile==ND_USB)return 0;
     unsigned rev=d->class_rev&255;
     const NativePciMatch *f=&image->filter;
     return (d->id&65535u)&&(d->id&65535u)!=65535u&&

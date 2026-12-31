@@ -71,7 +71,7 @@ static void terminal_elapsed(void){
 #ifdef NATIVE_TIMER_H
 #include "app.h"
 #endif
-#ifdef NATIVE_X64_HOST
+#if defined(NATIVE_X64_HOST)||defined(NATIVE_USB_MODULES)
 #include "drivers.h"
 #endif
 // Tab completion and launch dispatch use the same command names.
@@ -79,7 +79,7 @@ static const struct {char name[10];uint8_t target;} terminal_commands[]={
     {"files",GO_HOME},{"computer",GO_COMPUTER},{"notepad",APP_NOTEPAD},{"monitor",APP_MONITOR},
     {"settings",GO_SETTINGS+SEC_SYSTEM},{"elapsed",GO_ELAPSED},{"store",APP_STORE},
     {"help",0},{"status",0},{"net",0},{"cpu",0},{"temp",0},{"freq",0},{"mem",0},{"fs",0},{"ls",0},{"app",0},
-#ifdef NATIVE_X64_HOST
+#if defined(NATIVE_X64_HOST)||defined(NATIVE_USB_MODULES)
     {"driver",0},
 #endif
     {"dma",0},{"board",0},{"usb",0},{"audio",0},{"wifi",0},{"pci",0},{"rtc",0},{"sensors",0},
@@ -108,11 +108,11 @@ static void terminal_run(void){
 #ifdef NATIVE_TIMER_H
         terminal_app_help();
 #endif
-#ifdef NATIVE_X64_HOST
-        terminal_line("driver    Load, replace or inspect a ring-0 driver. Type driver for help.");
+#if defined(NATIVE_X64_HOST)||defined(NATIVE_USB_MODULES)
+        terminal_line("driver    Manage local drivers. Type driver for help.");
 #endif
     }else if(same_text(s,"exit"))win_action(APP_CONSOLE,WIN_CLOSE);
-#ifdef NATIVE_X64_HOST
+#if defined(NATIVE_X64_HOST)||defined(NATIVE_USB_MODULES)
     else if(same_text(s,"driver")||begins(s,"driver "))terminal_driver(s[6]?s+7:"");
 #endif
 #ifdef NATIVE_TIMER_H

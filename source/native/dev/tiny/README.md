@@ -41,14 +41,15 @@ The cross linker adds only the referenced memory and text helpers. The last 512 
 
 The x86-64 target also provides [`<driver.h>`](include/driver.h). Open Console with **F3** and type `driver example sata`. Choose **Run → Build .nx64...** in Notepad and save to `/workspace/Documents/Sata.nx64`. Back in Console, use `driver load /workspace/Documents/Sata.nx64`. The local driver loader selects compatible hardware. Use `driver list` for slot numbers, `driver run N` to request a new sample and `driver unload N` to detach. Installed drivers and applications execute in ring 0 as trusted kernel code with direct memory and hardware access; use only trusted examples.
 
-Drivers and windows share the NX64 image format. The driver loader provides a 164-byte NRD1 mailbox at the same data offset in place of the window mailbox. The `NativePci` extension follows it; existing NRD1 fields keep their offsets. The driver API is required for the identify and event handshake; inside a callback, ring-0 driver code can also access memory and hardware directly. The RV64 target has neither API.
+Drivers and windows share the NX64 image format. The driver loader provides a 164-byte NRD1 mailbox at the same data offset in place of the window mailbox. The `NativePci` and `NativeUsb` extensions follow it. Existing NRD1 fields keep their offsets. The driver API is required for the identify and event handshake; inside a callback, ring-0 driver code can also access memory and hardware directly. The RV64 target has neither API.
 
 Call `driver_bind(profile, name)` at the start of each turn, keep the identity stable and return zero from `main` for success. The name holds up to 24 printable ASCII characters. `driver_status(text)` publishes up to 64 characters. `driver_state[0]` through `driver_state[7]` provide eight unsigned words between turns.
 
 | Event from `driver_event()` | Action |
 | --- | --- |
-| `ND_IDENTIFY` | Declare the profile and name. Optionally call `driver_match(vendor, device)` to require an exact PCI ID within that profile. |
+| `ND_IDENTIFY` | Declare the profile and name. Use `driver_match(vendor, device)` for an exact ID. USB requires this match. |
 | `ND_ATTACH`, `ND_REQUEST` | Process the first or next sample and return. |
+| `ND_USB_DONE` | Read the [USB result](../../drivers/modules/README.md#match-a-usb-device) and optionally request another transfer. |
 | `ND_DETACH` | Stop using the device and return. |
 
 For `ND_EDU`, `driver_pci_info()` also carries the PCI config address (`address`), BAR0 location and length (`bar_lo`, `bar_hi`, `bar_len`), and the physical address of a 4 KiB scratch page (`dma_lo`, `dma_hi`) that the driver accesses through `ND_SCRATCH`. The driver owns the BAR directly and can program the device registers and DMA engine itself.

@@ -10,6 +10,7 @@ typedef struct {unsigned ep;} XRing;
 typedef struct {HidLayout layout;} MouseInput;
 typedef struct {
     void *host;
+    UsbInterfaces available;
     uint8_t *data;
     XRing rx,tx;
     MouseInput *mouse;
@@ -53,6 +54,8 @@ static int xcommit_endpoints(XSlot *s){return s->rx.ep!=0;}
 static void mouse_start(XSlot *s,UsbInterface f){assert(s->rx.ep==f.in);}
 static void xinput_post(XSlot *s){assert(s->in==(s->mouse?s->tx.ep:s->rx.ep));}
 static void xled(XSlot *s){assert(s->protocol&HID_KEYS);}
+enum { X_BULK_IN=6,X_BULK_OUT=2 };
+#include "drivers/usb/host_setup.h"
 #include "drivers/usb/bind_hid.h"
 static _Alignas(8) uint8_t page[4096];
 static XSlot slot;
@@ -71,6 +74,13 @@ int main(void){
     uint8_t report[9]={7,8,0,4};
     assert(hid_keyboard(k,report,9)==report+1&&!hid_keyboard(k,report,8));
     report[0]=8;assert(!hid_keyboard(k,report,9));
+    // An unrelated Output ID must not move the LED report's bit offset.
+    uint8_t combined[sizeof key+10];
+    memcpy(combined,key,sizeof key-1);
+    memcpy(combined+sizeof key-1,(uint8_t[]){133,2,117,8,149,64,145,2,192},9);
+    HidLayout parsed;
+    assert(hid_parse(&parsed,combined,sizeof key+8,32)==HID_KEYS);
+    assert(parsed.key.led&&parsed.key.led_id==7);
     desc_fail=1;refuse[1]=2;
     assert(bind_device(&c)&&request[1]==2&&request[0]==3&&slot.protocol==3);
     assert(!slot.mouse->layout.count&&!slot.key_plan.bytes&&slot.packet==8);

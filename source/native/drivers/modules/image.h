@@ -4,7 +4,9 @@
 #ifndef NATIVE_MODULE_IMAGE_H
 #define NATIVE_MODULE_IMAGE_H
 #include "policy.h"
-#ifndef NATIVE_MODULE_HOST_TEST
+#if defined(NATIVE_USB_MODULES)
+#include "portable.h"
+#elif !defined(NATIVE_MODULE_HOST_TEST)
 #include "apps/x64/ring0.h"
 #endif
 typedef struct {
@@ -23,7 +25,7 @@ static NativePci *module_pci_mail(ModuleImage *image){
 static const char *module_call(ModuleImage *image,unsigned event,Device *d,uint32_t input){
     NativeDriver *m=module_mail(image);
     NativePci *pci=module_pci_mail(image);
-    uint32_t id=d?d->id:0,cls=d?d->class_rev:0;
+    uint32_t id=d?d->id:image->profile==ND_USB?image->match:0,cls=d?d->class_rev:0;
     // Preserve only the eight state words in the mailbox across calls.
     __builtin_memset(m,0,offsetof(NativeDriver,state));
     __builtin_memset(m->name,0,sizeof m->name);
@@ -36,7 +38,10 @@ static const char *module_call(ModuleImage *image,unsigned event,Device *d,uint3
     if(rc)return "Driver declined the event.";
     if(!module_valid(m,event,image->profile,id,cls,image->generation))return "Invalid driver reply.";
     if(event==ND_IDENTIFY){
-        if(!module_filter(m->profile,m->value,pci->match))return "Invalid PCI selection.";
+#ifdef NATIVE_USB_MODULES
+        if(m->profile!=ND_USB)return "Choose a USB driver for this platform.";
+#endif
+        if(!module_filter(m->profile,m->value,pci->match))return "Invalid device selection.";
         image->profile=m->profile;
         image->match=m->value;
         image->filter=pci->match;
@@ -47,7 +52,7 @@ static const char *module_call(ModuleImage *image,unsigned event,Device *d,uint3
 }
 static const char *module_prepare(ModuleImage *image,const uint8_t *code,unsigned bytes,unsigned entry){
     if(!code||!bytes||bytes>NX_MAX||entry>=bytes)return "Invalid driver image.";
-    if(!nx_allocate(&image->space,code,bytes,entry,1))return "No driver memory.";
+    if(!nx_allocate(&image->space,code,bytes,entry,ND_USB_MAX/4096))return "No driver memory.";
     image->entry=entry;
     return module_call(image,ND_IDENTIFY,NULL,0);
 }

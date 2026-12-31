@@ -160,7 +160,11 @@ static void queued_bulk(UsbDevicePort *d){
     assert(!d->enqueue(1,&b)&&!d->enqueue(1,&c));
     b.data++;assert(!d->enqueue(129,&b));b.data--;
     rx_prepare=rx_complete=0;
-    assert(d->enqueue(129,&a)&&!d->enqueue(129,&a)&&!d->enqueue(1,&a));
+    UsbPipe pipe=usb_device_pipe(d,129);
+    assert(pipe.address==129&&pipe.kind==USB_PIPE_BULK&&!usb_pipe_submit(&pipe,&a));
+    pipe=usb_pipe_region(pipe,a.data,4096);
+    assert(!usb_pipe_submit(&pipe,&b));
+    assert(usb_pipe_submit(&pipe,&a)&&!usb_pipe_submit(&pipe,&a)&&!d->enqueue(1,&a));
     assert(d->enqueue(129,&b)&&d->enqueue(129,&c)&&!d->submit(129,0));
     unsigned reg=dwc_reg(1);
     assert(usb_read(reg+16)==((8u<<19)|4096)&&usb_read(reg+20)==0xc0022000);
@@ -172,7 +176,8 @@ static void queued_bulk(UsbDevicePort *d){
     assert(d->enqueue(1,&a)&&rx_prepare==4096&&!rx_complete);
     complete(17,1,3040);assert(actual==1056&&rx_complete==actual);
     b.bytes=1024;
-    assert(d->enqueue(1,&a)&&d->enqueue(1,&b)&&d->cancel(1));
+    pipe=usb_device_pipe(d,1);
+    assert(d->enqueue(1,&a)&&d->enqueue(1,&b)&&usb_pipe_cancel(&pipe));
     assert(!d->enqueue(1,&b));irq(DWC_NAK);complete(17,2,0);
     assert(cancelled==2&&!a.queued&&!b.queued&&!d->endpoint(1)->busy);
     // Cross the former limit and an 8-bit counter boundary. No payload pool is reserved.

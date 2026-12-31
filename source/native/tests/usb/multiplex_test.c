@@ -1,5 +1,6 @@
 // In-memory xHCI events. Inject independent work while a caller is parked.
 #include <assert.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include "native.c"
@@ -109,6 +110,307 @@ static void bulk_done(UsbTransfer *r,enum UsbDeviceEvent result,unsigned bytes){
     assert(result==(returned?USB_DEV_CANCELLED:USB_DEV_COMPLETE));
     assert(bytes==(returned?0u:57u));
     returned++;
+}
+static _Alignas(4096) UINT8 arena[16][4096];
+static unsigned used_pages;
+static void *test_page(void *owner,unsigned n){
+    static _Alignas(65536) UINT8 large[8][65536+65536];
+    static unsigned ext;
+    if(n>1){assert(ext<8);return large[ext++];}
+    assert(owner==&disk&&used_pages<16);
+    return arena[used_pages++];
+}
+// Count actual page requests. Fail metadata and data growth separately,
+// then retry and return the jobs in a different order from submission.
+static unsigned payload_pages,headers,blocks,freed,deny;
+static void *pool_page(void *owner,unsigned n){
+    (void)owner;
+    if(deny==n+1){deny=0;return NULL;}
+    if(n)payload_pages+=n;else headers++;
+    blocks++;
+    unsigned size=(n?n:1)*4096;
+    return aligned_alloc(size,size);
+}
+static void pool_free(void *p){freed++;free(p);}
+static void pool_test(void){
+    UsbBinding b={.allocate=pool_page};
+    UsbJob *pending[192];
+    deny=2;
+    assert(!usb_job_get(&b,4096)&&!b.used&&!b.pages);
+    for(unsigned i=0;i<192;i++){
+        if(i==USB_INLINE_JOBS){
+            deny=1;
+            assert(!usb_job_get(&b,64));
+        }
+        pending[i]=usb_job_get(&b,64);
+        assert(pending[i]);
+        memset(pending[i]->request.data,i,64);
+    }
+    assert(payload_pages==3&&headers==3);
+    for(unsigned i=0;i<192;i++){
+        unsigned index=(i*17)%192;
+        UsbJob *j=pending[index];
+        for(unsigned k=0;k<64;k++)assert(j->request.data[k]==index);
+        usb_job_put(&b,j);
+    }
+    unsigned allocated=blocks;
+    for(unsigned i=0;i<192;i++)assert((pending[i]=usb_job_get(&b,i%65)));
+    assert(blocks==allocated);
+    for(unsigned i=0;i<192;i++)usb_job_put(&b,pending[i]);
+    for(unsigned n=0;n<=65536;n++){
+        UsbJob *j=usb_job_get(&b,n);
+        assert(j&&j->request.bytes==n&&usb_host_span(j->request.data,n));
+        unsigned capacity=64u<<j->bucket;
+        assert(n<=capacity&&(!j->bucket||n>capacity/2));
+        if(n)j->request.data[n-1]=42;
+        usb_job_put(&b,j);
+    }
+    assert(!usb_job_get(&b,65537)&&!usb_job_get(&b,~0u));
+    usb_jobs_release(&b,pool_free);
+    assert(freed==blocks);
+    b=(UsbBinding){.allocate=pool_page};
+    payload_pages=headers=0;
+    for(unsigned i=0;i<16;i++)assert(usb_job_get(&b,4096));
+    assert(payload_pages==16&&!headers);
+    usb_jobs_release(&b,pool_free);
+    assert(freed==blocks);
+    puts("PASS all 65537 request lengths, 192 live jobs, growth failures, reuse and teardown");
+}
+static unsigned class_events[3];
+static void class_event(UsbClass *d,unsigned event){
+    class_events[event]++;
+    if(event==USB_CLASS_DETACH){assert(!d->bound);return;}
+    assert(d->bound&&d->bound->driver==d);
+    if(event==USB_CLASS_DONE)assert(d->bound->completed->request.actual==57);
+}
+static int discover(XSlot *s,unsigned n){
+    UsbConfig cfg;
+    if(!usb_parse_config(&cfg,s->data,n,s->speed,0))return 0;
+    assert(!cfg.function.cls);
+    return usb_class_discover(s,&cfg);
+}
+static void late_registration(void){
+    setup();disk.speed=1;disk.vid=0x1d50;disk.pid=0x1234;
+    const UINT8 descriptor[]={9,2,32,0,1,1,0,128,50,9,4,0,0,2,255,0,0,0,
+                              7,5,129,2,64,0,0,7,5,2,2,64,0,0};
+    memcpy(data,descriptor,sizeof descriptor);
+    data[27]=129;
+    assert(!discover(&disk,sizeof descriptor)&&disk.cls!=USB_EXTERNAL);
+    data[27]=2;
+    assert(!discover(&disk,sizeof descriptor)&&disk.cls==USB_EXTERNAL);
+    UsbClass d={.id=0x12341d50,.event=class_event};
+    assert(usb_class_register(&d)&&disk.class_due&&hc.due);
+    // Supply ring memory, then drive SET_CONFIGURATION and both endpoint
+    // commits through the same completion path as a newly connected device.
+    UsbBinding binding={0};disk.external=&binding;
+    static XRing extra[32];
+    static XTrb ctrl[256];
+    hc.stride=32;disk.output=output;disk.extra=extra;
+    disk.ep0=(XRing){.p=ctrl,.ep=1,.cycle=1};
+    extra[3].p=rx;extra[4].p=tx;
+    disk.rx=disk.tx=(XRing){0};
+    event(0,(UINTN)ctrl[1],32,1,1,1u<<24);
+    event(1,(UINTN)commands[0],33,1,0,1u<<24);
+    event(2,(UINTN)commands[1],33,1,0,1u<<24);
+    assert(usb_class_probe(&disk)&&class_events[USB_CLASS_ATTACH]==1);
+    binding.allocate=test_page;
+    assert(hc.head==3&&disk.extra_mask==24&&d.bound->pipe[4].address==2);
+    assert(!usb_class_submit(d.bound,129,65537,0,NULL)&&usb_class_submit(d.bound,129,64,1,NULL));
+    xinput_event(&hc,extra[3].active,1,3,13,7);
+    assert(!usb_dispatch(&host_returns)&&class_events[USB_CLASS_DONE]==1);
+    assert(usb_class_submit(d.bound,129,64,1,NULL));
+    usb_class_unregister(&d);
+    assert(!d.bound&&class_events[USB_CLASS_DETACH]==1);
+    xinput_event(&hc,extra[3].active,1,3,13,7);
+    assert(!usb_dispatch(&host_returns)&&class_events[USB_CLASS_DONE]==1);
+    assert(usb_class_register(&d)&&usb_class_probe(&disk));
+    assert(usb_class_submit(d.bound,129,64,1,NULL));
+    usb_class_unregister(&d);
+    output[3*32]=1;
+    event(0,(UINTN)commands[2],33,1,0,1u<<24);
+    event(1,(UINTN)commands[3],33,1,0,1u<<24);
+    assert(usb_class_register(&d)&&!usb_class_probe(&disk)&&!d.bound);
+    assert(!usb_dispatch(&host_returns)&&class_events[USB_CLASS_DONE]==1);
+    assert(usb_class_probe(&disk)&&class_events[USB_CLASS_ATTACH]==3);
+    usb_class_unregister(&d);
+    puts("PASS USB class late attach, active unload, cancellation, rebind and stale completion");
+}
+static unsigned delivered[16],lengths[16],results[16];
+static void stream_event(UsbClass *d,unsigned event){
+    if(event!=USB_CLASS_DONE)return;
+    UsbJob *j=d->bound->completed;
+    assert(j&&j->tag<16&&!delivered[j->tag]);
+    delivered[j->tag]=1;
+    lengths[j->tag]=j->request.actual;
+    results[j->tag]=j->request.result;
+}
+static void superspeed(void){
+    setup();
+    UINT8 cfg[]={9,2,75,0,2,1,0,128,50,
+        9,4,0,0,2,255,0,0,0,
+        7,5,129,3,64,0,1,6,48,0,0,64,0,
+        7,5,130,2,0,4,0,6,48,15,0,0,0,
+        9,4,1,0,0,255,0,0,0,
+        9,4,1,1,1,255,0,0,0,
+        7,5,131,1,0,4,1,6,48,15,2,0,192};
+    UsbConfig parsed;
+    UsbEndpointPlan plan;
+    assert(usb_parse_config(&parsed,cfg,sizeof cfg,4,0)&&usb_parse_config(&parsed,cfg,sizeof cfg,5,0));
+    assert(usb_endpoint_plan(&plan,cfg+62,13,4,1)&&plan.payload==49152&&plan.mult==2);
+    disk.speed=4;hc.stride=32;
+    xendpoint_plan(&disk,&disk.rx,7,X_ISO_IN,plan);
+    assert(usb_host_post(&disk.rx,data,1,0));
+    UsbBinding b={.owner=&disk,.allocate=test_page};
+    const unsigned sizes[]={4032,4033,4096,4097,16385,49152,65535,65536};
+    for(unsigned i=0;i<sizeof sizes/sizeof *sizes;i++){
+        UsbJob *j=usb_job_get(&b,sizes[i]);
+        assert(j&&usb_host_span(j->request.data,sizes[i]));
+        memset(j->request.data,17,sizes[i]);
+        if(sizes[i]==49152){
+            assert(usb_host_post(&disk.rx,j->request.data,49152,0));
+            assert(((rx[1][3]>>7)&3)==2&&((rx[1][3]>>16)&15)==15);
+        }
+        usb_job_put(&b,j);
+    }
+    assert(!usb_job_get(&b,65537));
+    cfg[72]=3;assert(!usb_parse_config(&parsed,cfg,sizeof cfg,4,0));
+    cfg[72]=2;cfg[71]=14;assert(!usb_parse_config(&parsed,cfg,sizeof cfg,4,0));
+    cfg[71]=15;cfg[70]=49;assert(!usb_parse_config(&parsed,cfg,sizeof cfg,5,0));
+    cfg[70]=48;cfg[26]=0;assert(!usb_parse_config(&parsed,cfg,sizeof cfg,4,0));
+    puts("PASS SuperSpeed companions, burst accounting, aligned 64 KiB transfers and rejection cases");
+}
+static void sibling_done(UsbTransfer *t,enum UsbDeviceEvent result,unsigned bytes){
+    assert(result==USB_DEV_ERROR&&!bytes&&!t->queued);
+    *(int *)t->context=1;
+}
+static void mixed(void){
+    setup();
+    static UINT8 tree[]={9,2,57,0,3,1,0,128,50,
+        9,4,0,0,1,3,1,1,0,7,5,129,3,8,0,1,
+        9,4,1,0,1,255,0,0,0,7,5,130,2,0,2,0,
+        9,4,2,0,1,255,0,0,0,7,5,131,3,64,0,1};
+    UsbConfig cfg;
+    assert(usb_parse_config(&cfg,tree,sizeof tree,3,0)&&cfg.count==1);
+    static XTrb key[256],other[256];
+    static XRing table[32];
+    UsbBinding b={0};
+    disk.speed=3;disk.vid=0x1234;disk.pid=0x5678;disk.cls=USB_HID;
+    disk.tree=tree;disk.available=cfg.interfaces;usb_claim(&disk.available,0);
+    disk.protocol=1;disk.packet=8;disk.in=3;
+    disk.rx=(XRing){.p=key,.ep=3,.payload=8,.kind=USB_PIPE_INTERRUPT,.cycle=1};
+    disk.tx=(XRing){0};disk.external=&b;disk.extra=table;disk.output=output;hc.stride=32;
+    table[5].p=tx;table[7].p=other;
+    UsbClass d={.id=usb_class_id(&disk),.event=stream_event};
+    assert(usb_class_register(&d)&&disk.class_due);
+    xinput_post(&disk);
+    event(0,(UINTN)commands[0],33,1,0,1u<<24);
+    event(1,(UINTN)commands[1],33,1,0,1u<<24);
+    assert(usb_class_probe(&disk)&&b.shared&&b.mask==160&&!disk.ep0.tail);
+    b.allocate=test_page;
+    assert(!usb_class_service(&b,USB_ALTERNATE,(UsbSetup){1,11,0,0,0},1,NULL));
+    assert(!usb_class_service(&b,USB_CONTROL,(UsbSetup){0x21,11,1,0,0},1,NULL));
+    assert(!usb_class_service(&b,USB_CONTROL,(UsbSetup){0x42,0,0,129,0},1,NULL));
+    assert(!usb_class_service(&b,USB_CONTROL,(UsbSetup){0xc0,7,0,0,4},1,NULL));
+    assert(!usb_class_submit(&b,129,8,0,NULL));
+    assert(usb_class_submit(&b,130,65536,0,NULL)&&usb_class_submit(&b,131,64,1,NULL));
+    UINT64 first=disk.key_pending;
+    memset(data+KEY_DATA,0,8);
+    xinput_event(&hc,table[7].active,1,7,1,0);
+    xinput_event(&hc,first,1,3,1,0);
+    xinput_event(&hc,table[5].active,1,5,1,0);
+    assert(!usb_dispatch(&host_returns)&&!b.pending&&lengths[0]==65536&&lengths[1]==64);
+    assert(first&&disk.key_pending&&disk.key_pending!=first);
+    // A different queue on this slot follows its own completion policy.
+    // A stall must reach the owner even while a module is attached.
+    disk.tx=(XRing){.p=rx,.ep=8,.kind=USB_PIPE_INTERRUPT,.payload=8,.cycle=1};
+    int done=0;
+    UsbTransfer sibling={.data=data,.bytes=8,.done=sibling_done,.context=&done};
+    assert(usb_host_enqueue(&disk,4,&sibling));
+    xinput_event(&hc,disk.tx.active,1,8,6,0);
+    assert(!disk.tx.fault&&!disk.tx.active&&sibling.result==USB_DEV_ERROR);
+    assert(!usb_dispatch(&host_returns)&&done);
+    usb_class_unregister(&d);
+    assert(disk.ready&&disk.key_pending&&channel_pending(&disk.rx.channel)==1);
+    memset(delivered,0,sizeof delivered);
+    puts("PASS one receiver with keyboard, vendor interrupt and 64 KiB bulk active during class attach and unload");
+}
+static void periodic_class(void){
+    setup();disk.speed=3;disk.vid=0x1d50;disk.pid=0x1235;
+    const UINT8 cfg[]={9,2,64,0,2,1,0,128,50,
+        9,4,0,0,2,255,0,0,0,7,5,129,3,64,0,1,7,5,130,2,0,2,0,
+        9,4,1,0,0,255,0,0,0,
+        9,4,1,1,2,255,0,0,0,7,5,131,1,0,20,1,7,5,4,9,192,0,4};
+    memcpy(data,cfg,sizeof cfg);
+    UsbConfig parsed;assert(usb_parse_config(&parsed,data,sizeof cfg,3,0));
+    data[52]=129;assert(!usb_parse_config(&parsed,data,sizeof cfg,3,0));data[52]=131;
+    data[56]=0;assert(!usb_parse_config(&parsed,data,sizeof cfg,3,0));data[56]=1;
+    UsbBinding b={0};
+    UsbClass d={.id=usb_class_id(&disk),.event=stream_event};
+    static XRing extra[32];
+    static XTrb ctrl[256],capture[256],play[256];
+    hc.stride=32;disk.output=output;disk.extra=extra;disk.external=&b;
+    disk.ep0=(XRing){.p=ctrl,.ep=1,.cycle=1};
+    extra[3].p=rx;extra[5].p=tx;extra[7].p=capture;extra[8].p=play;
+    disk.rx=disk.tx=(XRing){0};
+    assert(usb_class_register(&d));
+    event(0,(UINTN)ctrl[1],32,1,1,1u<<24);
+    event(1,(UINTN)commands[0],33,1,0,1u<<24);
+    event(2,(UINTN)commands[1],33,1,0,1u<<24);
+    assert(discover(&disk,sizeof cfg)&&d.bound==&b&&b.mask==40);
+    b.allocate=test_page;
+    extra[3].tail=X_RING_DATA-1;
+    assert(usb_class_submit(&b,129,64,1,NULL)&&usb_class_submit(&b,129,64,2,NULL));
+    assert(channel_pending(&extra[3].channel)==2&&extra[3].tail==1);
+    assert(usb_class_submit(&b,130,512,3,NULL));
+    assert(usb_class_service(&b,USB_ALTERNATE,(UsbSetup){1,11,1,1,0},4,NULL));
+    event(0,(UINTN)commands[2],33,1,0,1u<<24);
+    event(1,(UINTN)commands[3],33,1,0,1u<<24);
+    event(2,(UINTN)ctrl[3],32,1,1,1u<<24);
+    assert(usb_class_probe(&disk)&&delivered[4]&&results[4]==USB_DEV_COMPLETE);
+    assert(b.alt[1]==1&&b.mask==(40|128|256)&&extra[7].payload==3072);
+    assert(!usb_class_submit(&b,131,64,5,NULL));
+    assert(usb_class_submit(&b,131,3072,5,NULL)&&usb_class_submit(&b,131,3072,6,NULL));
+    assert(usb_class_submit(&b,4,192,7,data));
+    assert(channel_pending(&extra[7].channel)==2&&((capture[1][3]>>10)&63)==5);
+    assert(!usb_class_service(&b,USB_CONTROL,(UsbSetup){0,9,1,0,0},8,NULL));
+    assert(usb_class_service(&b,USB_CONTROL,(UsbSetup){0xc0,8,0,0,16},8,NULL));
+    event(0,(UINTN)ctrl[5],32,1,1,(13u<<24)|7);
+    event(1,(UINTN)ctrl[6],32,1,1,1u<<24);
+    assert(usb_class_probe(&disk)&&delivered[8]&&lengths[8]==9);
+    xinput_event(&hc,extra[7].active,1,7,13,1024);
+    xinput_event(&hc,extra[3].active,1,3,1,0);
+    assert(extra[3].active==(UINTN)rx[0]&&extra[7].active==(UINTN)capture[1]);
+    xinput_event(&hc,extra[8].active,1,8,1,0);
+    xinput_event(&hc,extra[3].active,1,3,13,2);
+    xinput_event(&hc,extra[5].active,1,5,1,0);
+    xinput_event(&hc,extra[7].active,1,7,1,0);
+    assert(!usb_dispatch(&host_returns)&&!b.pending);
+    assert(lengths[1]==64&&lengths[2]==62&&lengths[3]==512);
+    assert(lengths[5]==2048&&lengths[6]==3072&&lengths[7]==192);
+    assert(usb_class_submit(&b,131,3072,9,NULL)&&usb_class_submit(&b,131,3072,10,NULL));
+    xinput_event(&hc,extra[7].active,1,7,23,0);
+    assert(extra[7].fault&&!delivered[9]&&!usb_dispatch(&host_returns));
+    output[7*32]=1;
+    event(0,(UINTN)commands[4],33,1,0,1u<<24);
+    event(1,(UINTN)commands[5],33,1,0,1u<<24);
+    assert(usb_class_probe(&disk)&&!usb_dispatch(&host_returns)&&!b.pending);
+    assert(results[9]==USB_DEV_ERROR&&results[10]==USB_DEV_CANCELLED);
+    assert(usb_class_submit(&b,129,64,11,NULL)&&usb_class_submit(&b,129,64,12,NULL));
+    assert(usb_class_service(&b,USB_CANCEL,(UsbSetup){.index=129},13,NULL));
+    assert(!usb_class_submit(&b,129,64,14,NULL));
+    output[3*32]=1;
+    event(0,(UINTN)commands[6],33,1,0,1u<<24);
+    event(1,(UINTN)commands[7],33,1,0,1u<<24);
+    assert(usb_class_probe(&disk)&&results[13]==USB_DEV_COMPLETE);
+    assert(!usb_dispatch(&host_returns)&&!b.pending);
+    assert(results[11]==USB_DEV_CANCELLED&&results[12]==USB_DEV_CANCELLED);
+    assert(usb_class_submit(&b,131,3072,14,NULL));
+    assert(usb_class_service(&b,USB_ALTERNATE,(UsbSetup){1,11,0,1,0},15,NULL));
+    assert(usb_class_probe(&disk)&&results[15]==USB_DEV_ERROR&&b.alt[1]==1);
+    xinput_event(&hc,extra[7].active,1,7,1,0);
+    assert(!usb_dispatch(&host_returns)&&!b.pending&&lengths[14]==3072);
+    usb_class_unregister(&d);
+    puts("PASS composite USB, concurrent bulk, interrupt wrap, EP0 short, ISO duplex and stop-before-return");
 }
 static void queued_host(void){
     setup();hc.stride=32;disk.output=output;returned=0;
@@ -261,6 +563,11 @@ static void shutdown_hosts(void){
 }
 int main(void){
     hz=3000000000ULL;
+    pool_test();
+    late_registration();
+    superspeed();
+    mixed();
+    periodic_class();
     queued_host();
     endpoints();
     setup();io_park=nested;

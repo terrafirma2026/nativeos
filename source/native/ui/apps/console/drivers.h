@@ -1,6 +1,7 @@
 // Only the local Console starts a driver. The runtime selects and owns
 // the device. An ordinary app launch never delegates driver privileges.
 #include "platform/inventory.h"
+#include "program.h"
 static const char *module_load(unsigned slot,const uint8_t *code,unsigned length,unsigned entry);
 static const char *module_run(unsigned slot);
 static const char *module_unload(unsigned slot);
@@ -9,13 +10,17 @@ static const char *driver_uninstall(unsigned);
 static void driver_list(void);
 
 static void terminal_driver_help(void){
-    terminal_line("Installed drivers run at ring 0 with kernel privilege. Use trusted files.");
+    terminal_line("Drivers run with full hardware access. Use trusted files.");
+#ifdef NATIVE_X64_HOST
     terminal_line("driver check    Exercise bundled read-only PCI drivers");
+#endif
     terminal_line("driver list | run N | unload N    N is the slot shown by driver list");
-    terminal_line("driver load /workspace/name.nx64    This session");
-    terminal_line("driver install /workspace/name.nx64    Now and at boot");
+    terminal_line("driver load /workspace/name" DRIVER_EXT "    This session");
+    terminal_line("driver install /workspace/name" DRIVER_EXT "    Now and at boot");
     terminal_line("driver uninstall ID    Remove a saved installation");
-    terminal_line("driver replace N /workspace/name.nx64");
+#ifdef NATIVE_X64_HOST
+    terminal_line("driver replace N /workspace/name" DRIVER_EXT "");
+#endif
 #ifdef NATIVE_TINYCC
     terminal_line("driver example pci | edu | pch | sata    Open C source in Notepad");
 #endif
@@ -30,7 +35,9 @@ static void terminal_driver_image(unsigned slot,const char *path,int install){
 }
 static void terminal_driver(const char *cmd){
     if(desk.borrowed)return;
+#ifdef NATIVE_X64_HOST
     if(same_text(cmd,"check")){terminal_report(68);return;}
+#endif
     if(same_text(cmd,"list")){driver_list();return;}
     if(begins(cmd,"load ")){terminal_driver_image(0,cmd+5,0);return;}
     if(begins(cmd,"install ")){terminal_driver_image(0,cmd+8,1);return;}

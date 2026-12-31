@@ -23,8 +23,8 @@ static int same_text(const char *a,const char *b){return !strcmp(a,b);}
 static void copy_text(char *a,unsigned n,const char *b){assert(strlen(b)<n);strcpy(a,b);}
 static void terminal_line(const char *s){assert(*s&&strlen(s)<=76);lines++;}
 static uintptr_t pages_get(unsigned n,int dma){
-    assert(n==1&&!dma);
-    void *p=calloc(1,4096);
+    assert(n&&!dma);
+    void *p=calloc(n,4096);
     assert(p);controls++;
     return (uintptr_t)p;
 }
@@ -59,8 +59,9 @@ enum { GOOD, REJECT, BAD_OP, WRONG_PROFILE, CRASH, RENAMED, SPECIFIC };
 #define NATIVE_MODULE_HOST_TEST 1
 typedef struct {uint8_t *code,*data,*scratch;} NxSpace;
 static int nx_allocate(NxSpace *s,const uint8_t *code,unsigned bytes,unsigned entry,int scratch){
+    if(entry==8&&bytes==10){code+=entry;bytes-=entry;entry=0;}
     assert(entry<bytes&&bytes==2&&scratch);
-    s->code=calloc(1,2*NX_MAX+4096);assert(s->code);
+    s->code=calloc(1,2*NX_MAX+4096*scratch);assert(s->code);
     s->data=s->code+NX_MAX;s->scratch=s->data+NX_MAX;
     memcpy(s->code,code,bytes);spaces++;return 1;
 }
@@ -74,7 +75,7 @@ static NativePciInfo observed,edu_info;
 static uint32_t exact;
 static uint8_t *edu_scratch;
 static int nx_call(NxSpace *s,unsigned entry){
-    assert(entry==0);
+    assert(entry==0||entry==8);
     NativeDriver *r=(NativeDriver *)(s->data+NX_MAIL_OFFSET);
     NativePci *pci=(NativePci *)(r+1);
     assert(!r->magic&&!r->op&&!r->name[0]&&!r->status[0]);
@@ -84,12 +85,28 @@ static int nx_call(NxSpace *s,unsigned entry){
     if(r->event==ND_IDENTIFY){
         assert(!r->generation&&!r->id&&!r->input);
         assert(pci->match.last==255&&!pci->info.command&&!pci->info.flags);
+        if(r->profile==ND_USB)r->value=exact;
         if(r->profile==ND_PCI){pci->match=requested;r->value=exact;}
         if(mode==SPECIFIC)r->value=0xa1318086;
         return 0;
     }
     assert(r->generation&&r->id);
     if(r->event==ND_DETACH){assert(!pci->info.flags&&!pci->info.subsystem);detached++;return 0;}
+    if(r->profile==ND_USB){
+        NativeUsb *io=(void *)(pci+1);
+        assert(r->id==exact&&io->in==129&&io->out==2&&!io->address);
+        if(r->event==ND_ATTACH){
+            assert(io->config_bytes==9&&s->scratch[1]==2&&io->mask==24);
+            io->queue[0]=(NativeUsbRequest){129,0,0,8,10};
+            io->queue[1]=(NativeUsbRequest){2,0,1,1,11};
+            io->count=2;
+        }
+        else if(r->event==ND_USB_DONE){
+            assert(io->tag==10&&io->completed==129&&!io->result&&r->input==2&&s->scratch[1]==77);
+            io->address=2;io->bytes=2;
+        }else io->address=3;
+        return 0;
+    }
     assert(r->event==ND_ATTACH||r->event==ND_REQUEST);
     if(mode==REJECT||mode==CRASH)return 1;
     if(r->profile==ND_PCI){
@@ -109,6 +126,7 @@ static int nx_call(NxSpace *s,unsigned entry){
     snprintf(r->status,sizeof r->status,"%u",r->input);
     return 0;
 }
+static void usb_class_scan(unsigned id){assert(id);}
 #include "drivers/modules/runtime.h"
 
 static const char *load(unsigned slot,unsigned profile,unsigned mode){
@@ -250,8 +268,78 @@ static void shutdown_all(void){
     assert(module_shutdown()==1&&!modules.count);
     assert((config[0]&0xffff)==1);clean();
 }
+// In-memory storage fixture. Record I/O is the only part under test here.
+static unsigned lab_enabled=1,stored;
+static uint8_t record[128];
+static Device *pci_device(unsigned key){return key<device_count?devices+key:NULL;}
+static int ws_ready(void){return 1;}
+static void zero(uint8_t *p,unsigned n){memset(p,0,n);}
+static void cp(uint8_t *p,const uint8_t *src,unsigned n){memcpy(p,src,n);}
+static int firmware_sha256(const uint8_t *p,unsigned n,const uint8_t *d){
+    (void)p;(void)n;(void)d;return 1;
+}
+#include "drivers/modules/installed.h"
+void boot_image_sha256(const uint8_t *p,uintptr_t n,uint8_t *d){
+    (void)p;(void)n;memset(d,0,32);
+}
+int ws_driver_scan(uint8_t *slots,unsigned n){
+    assert(n);slots[0]=stored!=0;return 1;
+}
+unsigned ws_driver_read(unsigned id,uint8_t *dst,unsigned cap){
+    assert(id==1&&stored<=cap);memcpy(dst,record,stored);return stored;
+}
+int ws_driver_write(unsigned id,const uint8_t *src,unsigned n){
+    assert(id==1&&n<=sizeof record);
+    if(n)memcpy(record,src,n);
+    stored=n;return 1;
+}
+static void usb_install(void){
+    const uint8_t file[]={'N','X','6','4',8,0,0,128,'N','X','R','1',9,0,0,0,ND_USB,GOOD};
+    exact=0x12341d50;
+    driver_restore();
+    driver_install(file,sizeof file,0);
+    assert(stored&&module_get(1)&&module_get(1)->install==1&&usb_class_find(exact));
+    module_unload(1);clean();
+    assert(!usb_class_find(exact));
+    exact++;driver_restore();clean();
+    exact--;driver_restore();
+    assert(usb_class_find(exact)&&module_get(1)->install==1);
+    driver_list();
+    driver_uninstall(1);clean();
+    assert(!stored&&!usb_class_find(exact));
+    exact=0;
+}
+static void *module_page(void *unused,unsigned n){(void)unused;return n?aligned_alloc(n*4096,n*4096):calloc(1,4096);}
+static void module_wake(void *unused){(void)unused;}
+static int queue_usb(const UsbPipe *p,UsbTransfer *r){return usb_queue_push(p->owner,r);}
+static void usb_module(void){
+    exact=0;
+    load(0,ND_USB,GOOD);clean();
+    exact=0x12341d50;
+    load(0,ND_USB,GOOD);load(0,ND_USB,GOOD);
+    assert(modules.count==1&&!strcmp(module_run(1),"Waiting for USB device."));
+    UsbClass *d=usb_class_find(exact);
+    uint8_t cfg[]={9,2,9,0,1,1,0,128,50};
+    UsbQueue in={0},out={0};
+    UsbDispatch returns={0};
+    UsbBinding b={.id=exact,.driver=d,.config=cfg,.mask=24,.allocate=module_page,.wake=module_wake,
+        .pipe={[4]={.owner=&out,.kind=USB_PIPE_BULK,.address=2,.queue=queue_usb},
+               [3]={.owner=&in,.kind=USB_PIPE_INTERRUPT,.payload=8,.address=129,.queue=queue_usb}}};
+    d->bound=&b;d->event(d,USB_CLASS_ATTACH);
+    assert(in.head&&out.head&&out.head->data[0]==2&&b.pending==2);
+    assert(!strcmp(module_run(1),"Invalid USB request."));
+    in.head->data[1]=77;
+    usb_queue_retire(&returns,&in,USB_DEV_COMPLETE,2);
+    assert(!usb_dispatch(&returns)&&out.head!=out.tail&&out.tail->data[1]==77);
+    module_unload(1);clean();
+    assert(!usb_class_find(exact)&&!b.driver);
+    usb_queue_retire(&returns,&out,USB_DEV_CANCELLED,0);
+    assert(!usb_dispatch(&returns)&&!b.pending);
+    usb_jobs_release(&b,free);
+    exact=0;
+}
 int main(void){
-    policy();sensors();generic();direct_edu();shutdown_all();
-    puts("PASS NRD1 policy, PCI snapshots, direct EDU BAR binding, replacement and shutdown");
+    policy();sensors();generic();direct_edu();shutdown_all();usb_module();usb_install();
+    puts("PASS NRD1 policy, PCI snapshots, direct EDU, USB install, deferred completion, replacement and shutdown");
     return 0;
 }

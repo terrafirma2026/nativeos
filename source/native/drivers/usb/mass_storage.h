@@ -124,10 +124,3 @@ static void xmount(XSlot *s){
     }
     usb_mounting[i]=NULL;
 }
-static int xstorage_pipes(XSlot *s,UsbInterface f){
-    if(!xring(s->host,&s->rx)||!xring(s->host,&s->tx))return 0;
-    xcontext(s,0,0);
-    xendpoint(s,&s->rx,f.in,X_BULK_IN,f.bytes,0);
-    xendpoint(s,&s->tx,f.out,X_BULK_OUT,f.out_bytes,0);
-    return xcommit_endpoints(s);
-}

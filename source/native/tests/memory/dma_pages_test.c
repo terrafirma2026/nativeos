@@ -9,6 +9,7 @@ static int cache_dma(const void *p,uint64_t bytes,int strict){
     assert((uintptr_t)p==next&&bytes);
     return writable>strict;
 }
+static uint64_t pages_aligned(unsigned n,int low,unsigned align){assert(align&&!(align&(align-1)));return pages_get(n,low);}
 #include "core/memory/dma_pages.h"
 static int allow(uint16_t id,uint64_t a,uint64_t end){
     return id==8&&a==next&&end==next+4096;

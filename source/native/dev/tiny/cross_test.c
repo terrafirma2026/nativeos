@@ -174,6 +174,13 @@ int main(void){
     check(tiny_driver_pch,0,NULL);
     check(tiny_driver_sata,0,NULL);
     check(tiny_driver_pci,0,NULL);
+    check("#include <driver.h>\nint main(void){"
+          "driver_bind(ND_USB,\"USB stream\");driver_match(0x1d50,0x1235);"
+          "ND_USB_DATA->mask=168;"
+          "if(!driver_usb_queue(129,0,64,1)||!driver_usb_queue(131,0,3072,2))return 1;"
+          "if(driver_usb_queue(132,0,1,3)||driver_usb_queue(129,65535,64,4))return 2;"
+          "if(!driver_usb_alternate(1,1,7)||driver_usb_cancel(129,8))return 3;"
+          "return ND_USB_DATA->queue[1].tag!=2||ND_USB_DATA->count!=2;}",0,NULL);
     check("#include <driver.h>\n#include <driver.h>\nint main(void){"
           "driver_bind(ND_EDU,\"1234567890123456789012345\");"
           "driver_status(\"Line1\\nLine2\");"

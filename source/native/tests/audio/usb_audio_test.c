@@ -4,6 +4,9 @@
 #include <assert.h>
 #include <string.h>
 #include "native.c"
+static int audio_config(UsbConfig *cfg,const uint8_t *p,unsigned n,unsigned speed,unsigned route){
+    return usb_parse_config(cfg,p,n,speed,route)&&cfg->function.cls==USB_AUDIO;
+}
 static void formats(void){
     uint8_t p[]={
         9,2,0,0,2,1,0,128,50,
@@ -18,30 +21,30 @@ static void formats(void){
     UsbConfig c;
     p[2]=sizeof p;
     for(unsigned n=0;n<sizeof p;n++){
-        p[2]=n;assert(!usb_config(&c,p,n,1,0));
+        p[2]=n;assert(!audio_config(&c,p,n,1,0));
     }
     p[2]=sizeof p;
-    assert(usb_config(&c,p,sizeof p,1,0)&&c.function.cls==1);
+    assert(audio_config(&c,p,sizeof p,1,0)&&c.function.cls==1);
     AudioFormat f=c.audio[0];
     assert(f.iface==5&&f.alt==3&&f.ep==6&&f.channels==2&&f.set_rate);
-    assert(!usb_config(&c,p,sizeof p,2,0));
+    assert(!audio_config(&c,p,sizeof p,2,0));
     uint8_t duplex[sizeof p+sizeof p-18];
     memcpy(duplex,p,sizeof p);memcpy(duplex+sizeof p,p+18,sizeof p-18);
     uint8_t *mic=duplex+sizeof p;
     duplex[2]=sizeof duplex;duplex[4]=3;
     mic[2]=mic[11]=7;mic[59-18]=0x83;mic[60-18]=5;
-    assert(usb_config(&c,duplex,sizeof duplex,1,0));
+    assert(audio_config(&c,duplex,sizeof duplex,1,0));
     assert(c.audio[0].iface==5&&c.audio[1].iface==7);
     mic[2]=mic[11]=5;
-    assert(!usb_config(&c,duplex,sizeof duplex,1,0));
-    p[60]=5;assert(!usb_config(&c,p,sizeof p,1,0)); // Async OUT needs feedback.
+    assert(!audio_config(&c,duplex,sizeof duplex,1,0));
+    p[60]=5;assert(!audio_config(&c,p,sizeof p,1,0)); // Async OUT needs feedback.
     p[59]=0x83;p[61]=100;p[47]=1;
-    assert(usb_config(&c,p,sizeof p,1,0)&&c.audio[1].ep==7&&c.audio[1].channels==1);
-    p[63]=4;assert(usb_config(&c,p,sizeof p,3,0));
-    p[69]=0;assert(!usb_config(&c,p,sizeof p,3,0)); // Multiple rates, no SET_CUR.
-    p[69]=1;p[50]=254;assert(!usb_config(&c,p,sizeof p,3,0));
-    p[50]=0;assert(usb_config(&c,p,sizeof p,3,0)); // Continuous range.
-    p[56]=0;p[55]=0;assert(!usb_config(&c,p,sizeof p,3,0));
+    assert(audio_config(&c,p,sizeof p,1,0)&&c.audio[1].ep==7&&c.audio[1].channels==1);
+    p[63]=4;assert(audio_config(&c,p,sizeof p,3,0));
+    p[69]=0;assert(!audio_config(&c,p,sizeof p,3,0)); // Multiple rates, no SET_CUR.
+    p[69]=1;p[50]=254;assert(!audio_config(&c,p,sizeof p,3,0));
+    p[50]=0;assert(audio_config(&c,p,sizeof p,3,0)); // Continuous range.
+    p[56]=0;p[55]=0;assert(!audio_config(&c,p,sizeof p,3,0));
 }
 static XTrb iso_ring[256];
 static UINT32 db[2];

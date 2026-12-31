@@ -26,8 +26,10 @@ static void contexts(XSlot *s,unsigned stride){
     assert(ctx[0]==3u<<16&&ctx[4]==((64u<<16)|8));
     // High-speed ISO uses three 1024-byte transactions on alternate 1.
     const UINT8 high[]={7,5,0x8f,1,0,0x14,1};
-    assert(!usb_host_payload(high,3,0)&&usb_host_payload(high,3,1)==3072);
-    xendpoint(s,&s->rx,31,X_ISO_IN,usb_word(high+4),0);
+    UsbEndpointPlan plan;
+    assert(!usb_endpoint_plan(&plan,high,sizeof high,3,0));
+    assert(usb_endpoint_plan(&plan,high,sizeof high,3,1)&&plan.payload==3072);
+    xendpoint_plan(s,&s->rx,31,X_ISO_IN,plan);
     assert(ctx[1]==((1024u<<16)|(2u<<8)|(X_ISO_IN<<3)));
     assert(ctx[4]==((3072u<<16)|3072)&&s->rx.payload==3072);
     slot=xcontext(s,0,0);

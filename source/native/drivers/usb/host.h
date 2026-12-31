@@ -1,6 +1,8 @@
 // Native host pipes. The device handle carries its controller and complete hub
 // path. Only the xHCI backend translates USB addresses into context indices.
 #pragma once
+#include "pipe.h"
+#include "host_setup.h"
 typedef struct {
     unsigned controller,root,route,speed,translator;
 } UsbHostPath;
@@ -40,6 +42,14 @@ static inline UINT64 usb_host_post(XRing *r,UINT8 *data,unsigned bytes,UINT64 en
         if(!channel_begin(&r->channel,end))return 0;
     }else if(!channel_enqueue(&r->channel))return 0;
     unsigned flags=r->kind==USB_PIPE_ISO?(5u<<10)|(1u<<31):1u<<10;
+    if(r->kind==USB_PIPE_ISO&&r->packet&&bytes>r->packet){
+        unsigned last=(bytes-1)/r->packet;
+        if(r->superspeed){
+            flags|=(last/(r->burst+1))<<7;
+            last%=r->burst+1;
+        }
+        flags|=last<<16;
+    }
     return xpush(r,(UINTN)data,bytes,flags|32|((r->ep&1)?4:0));
 }
 static inline int usb_host_actual(unsigned code,unsigned left,unsigned bytes,unsigned in){
@@ -78,7 +88,7 @@ static int usb_host_clear_halt(XSlot *s,XRing *r){
 // Data resides in the slot's control page. Serialize with other control users.
 static inline int usb_host_control(XSlot *s,UsbSetup setup){
     if(setup.length>4096||!xlock(s))return 0;
-    int ok=xctrl(s,setup.type|(setup.request<<8),setup.value,setup.index,setup.length);
+    int ok=usb_host_setup(s,setup);
     xunlock(s);return ok;
 }
 static int usb_host_arm(XSlot *s,XRing *r){
@@ -90,31 +100,56 @@ static int usb_host_arm(XSlot *s,XRing *r){
 }
 // Exclusive class-driver API for a configured data endpoint. Keep the request,
 // its context and the controller's DMA allocation alive until done.
-static int usb_host_enqueue(XSlot *s,unsigned address,UsbTransfer *t){
+static int usb_host_queue(XSlot *s,unsigned address,UsbTransfer *t,int admitted){
     XRing *r=usb_host_endpoint(s,address);
-    if(!r||!r->kind||!r->p||!t||!usb_host_span(t->data,t->bytes)||
+    if(!r||!r->kind||r->fault||!r->p||!t||t->queued||!usb_host_span(t->data,t->bytes)||
        (r->kind==USB_PIPE_ISO&&(r->ep&1)&&t->bytes!=r->payload)||
        (r->kind!=USB_PIPE_BULK&&t->bytes>r->payload)||
        channel_draining(&r->channel)||(!r->active&&channel_busy(&r->channel)))return 0;
     // Slot-owned storage was admitted when the slot was created.
     UINTN off=(UINTN)t->data-(UINTN)s->data;
-    if((off>=4096||t->bytes>4096-off)&&
+    if(!admitted&&(off>=4096||t->bytes>4096-off)&&
        (!s->host->dev||!dma_buffer32(s->host->dev->key,t->data,t->bytes?t->bytes:1)))return 0;
+    // Publish each periodic TD immediately. Software-only queuing would
+    // lose service intervals whenever foreground dispatch was delayed.
+    if(r->managed&&r->kind!=USB_PIPE_BULK&&r->active){
+        if(!t->done||!usb_host_post(r,t->data,t->bytes,0))return 0;
+        usb_queue_push(&r->queue,t);
+        xkick(s,r->ep);
+        return 1;
+    }
     if(!usb_queue_push(&r->queue,t))return 0;
     if(r->active||usb_host_arm(s,r))return 1;
     r->queue.head=r->queue.tail=NULL;t->queued=0;
     return 0;
 }
+static inline int usb_host_enqueue(XSlot *s,unsigned address,UsbTransfer *t){
+    return usb_host_queue(s,address,t,0);
+}
 static int usb_host_event(XSlot *s,UINT64 ptr,unsigned ep,unsigned result,unsigned left){
     XRing *r=usb_host_dci(s,ep);
     if(!r||!r->active)return 0;
-    if(ptr!=r->active||!channel_retire(&r->channel,channel_ticket(&r->channel)))return 1;
+    if(result==14||result==15){
+        if(!r->fault&&channel_live(&r->channel))xkick(s,ep);
+        return 1;
+    }
+    if(r->fault||ptr!=r->active||!channel_retire(&r->channel,channel_ticket(&r->channel)))return 1;
     int n=usb_host_actual(result,left,r->queue.head->bytes,ep&1);
+    if(n<0&&r->managed){
+        // Subsequent TDs can still belong to hardware. The topology task
+        // stops the ring and confirms the dequeue position before return.
+        r->fault=1;s->diag=result;s->class_due=s->host->due=1;
+        return 1;
+    }
     r->active=0;
     usb_queue_retire(&host_returns,&r->queue,n<0?USB_DEV_ERROR:USB_DEV_COMPLETE,n<0?0:(unsigned)n);
     if(n<0)s->diag=result;
-    else if(r->queue.head&&!usb_host_arm(s,r))
-        usb_queue_retire(&host_returns,&r->queue,USB_DEV_ERROR,0);
+    else if(r->queue.head){
+        if(r->managed&&r->kind!=USB_PIPE_BULK){
+            unsigned next=(ptr-(UINTN)r->p)/sizeof(XTrb)+1;
+            r->active=(UINTN)r->p[next==X_RING_DATA?0:next];
+        }else if(!usb_host_arm(s,r))usb_queue_retire(&host_returns,&r->queue,USB_DEV_ERROR,0);
+    }
     usb_more=1;
     return 1;
 }
@@ -131,7 +166,7 @@ static inline int usb_host_cancel(XSlot *s,unsigned address){
     return ok;
 }
 
-// Bind additional USB 2.0 data endpoints from a selected interface descriptor.
+// Bind additional data endpoints from a selected interface descriptor.
 // The class owner serializes these calls with other changes to the slot context.
 static inline unsigned usb_host_keep(XSlot *s){
     return s->rx.ep>s->tx.ep?s->rx.ep:s->tx.ep;
@@ -141,19 +176,16 @@ static inline void usb_host_release(XSlot *s,XRing *r){
     pages_put((UINTN)r->p);*r=(XRing){0};
 }
 static inline int usb_host_open_locked(XSlot *s,const UINT8 *desc,unsigned available,unsigned alt){
-    if(!s||!desc||available<7||desc[0]<7||desc[0]>available||desc[1]!=5||
-       !s->speed||s->speed>3||s->retiring||usb_host_endpoint(s,desc[2]))return 0;
-    unsigned kind=desc[3]&3,ep=usb_dci(desc[2]),interval=0;
-    if(alt>255||!usb_host_payload(desc,s->speed,alt))return 0;
-    if(kind==USB_PIPE_ISO)interval=desc[6]-1+(s->speed==1?3:0);
-    if(kind==USB_PIPE_INTERRUPT&&!usb_interval(s->speed,desc[6],&interval))return 0;
-    if(interval>15)return 0;
+    UsbEndpointPlan plan;
+    if(!s||!desc||s->retiring||!usb_endpoint_plan(&plan,desc,available,s->speed,alt)||
+       !plan.payload||usb_host_endpoint(s,desc[2]))return 0;
+    unsigned kind=desc[3]&3,ep=usb_dci(desc[2]);
     if(!s->extra)s->extra=xpage(NULL,1);
     if(!s->extra)return 0;
     XRing *r=s->extra+ep;
     if(!xring(s->host,r))return 0;
     xcontext(s,usb_host_keep(s),0);
-    xendpoint(s,r,ep,kind|((ep&1)<<2),usb_word(desc+4),interval);
+    xendpoint_plan(s,r,ep,kind|((ep&1)<<2),plan);
     // Reserve the address immediately, publish the usable pipe only after
     // Configure Endpoint confirms the controller accepted its bandwidth.
     r->kind=USB_PIPE_CONTROL;
@@ -191,4 +223,46 @@ static inline int usb_host_close(XSlot *s,unsigned address){
     if(!xlock(s))return 0;
     int ok=usb_host_close_locked(s,address);
     xunlock(s);return ok;
+}
+
+static inline int usb_host_queue_pipe(const UsbPipe *p,UsbTransfer *r){
+    return usb_host_enqueue(p->owner,p->address,r);
+}
+static inline int usb_host_stop_pipe(const UsbPipe *p){
+    return usb_host_cancel(p->owner,p->address);
+}
+// The class binding assigns non-overlapping slices of the admitted DMA page.
+static inline UsbPipe usb_host_pipe(XSlot *s,unsigned address,unsigned offset,unsigned bytes){
+    XRing *r=usb_host_endpoint(s,address);
+    if(!r||!r->kind||!bytes||offset>=4096||bytes>4096-offset)return (UsbPipe){0};
+    return (UsbPipe){s,s->data+offset,bytes,r->payload,address,r->kind,
+                     usb_host_queue_pipe,usb_host_stop_pipe};
+}
+
+// BOT commands may use a full page. Keep the trailing status in a separate
+// admitted slice outside the controller's endpoint contexts.
+static inline UINT8 *usb_host_buffer(XSlot *s){return s->bot?s->bot:s->data;}
+static inline UINT8 *usb_host_status(XSlot *s){return s->input+3840;}
+static int usb_host_bulk(XSlot *s,int in,UINT8 *a,unsigned len){
+    XRing *q=s->bot?s->extra+(in?s->bulk_in:s->bulk_out):in?&s->rx:&s->tx;
+    // Flash erase and cache flush can take seconds.
+    if(s->retiring)return -1;
+    UINT64 p=usb_host_post(q,a,len,channel_deadline(ticks(),10*hz));
+    if(!p)return -1;
+    xkick(s,q->ep);
+    unsigned left=0,code=xtransfer(s,q,q->ep,p,&left);
+    int actual=usb_host_actual(code,left,len,in);
+    if(actual>=0)return actual;
+    s->diag=code;
+    if(code==6&&usb_host_clear_halt(s,q)){s->stalls++;return -2;}
+    return -1;
+}
+static inline unsigned usb_host_number(const XSlot *s){return s->host-xhosts+1;}
+static int usb_host_hub(XSlot *s,UsbInterface f,unsigned characteristics){
+    if(s->retiring||!xring(s->host,&s->rx))return 0;
+    UINT32 *slot=xcontext(s,0,0);
+    slot[0]|=1<<26;slot[1]|=s->ports<<24;
+    if(s->speed==3)slot[2]|=((characteristics>>5)&3)<<16;
+    xendpoint(s,&s->rx,f.in,X_INTERRUPT_IN,f.bytes,f.interval);
+    return xcommit_endpoints(s);
 }

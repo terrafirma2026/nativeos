@@ -5,6 +5,7 @@ typedef struct {
     UINT64 due;
     unsigned power,delay,cursor;
     HubPort port[USB_HUB_PORTS+1];
+    UsbPipe status;
     UsbTransfer notice;
 } HubState;
 static HubState *hub_state(XSlot *s){return (void *)(s->data+1024);}
@@ -19,24 +20,21 @@ static void hub_notice(UsbTransfer *t,enum UsbDeviceEvent event,unsigned got){
     h->host->due=1;
 }
 static int xhub_bind(XSlot *s,UsbInterface f){
-    if(!xring(s->host,&s->rx))return 0;
     unsigned bytes=f.bytes<2?f.bytes:2;
     unsigned ss=s->speed>=4;
-    if(ss&&!xctrl(s,0xc20,usb_depth(s->route),0,0))return 0;
+    if(ss&&!usb_host_setup(s,(UsbSetup){0x20,12,usb_depth(s->route),0,0}))return 0;
     UINT8 *a=s->data;
-    if(!xctrl(s,0x6a0,ss?0x2a00:0x2900,0,ss?12:7)||
+    if(!usb_host_setup(s,(UsbSetup){0xa0,6,ss?0x2a00:0x2900,0,ss?12:7})||
        a[1]!=(ss?0x2a:0x29)||!a[2]||a[2]>USB_HUB_PORTS||bytes*8<=a[2])return 0;
     s->ports=a[2];
     unsigned delay=a[5]*2+20;
-    UINT32 *slot=xcontext(s,0,0);
-    slot[0]|=1<<26;slot[1]|=s->ports<<24;
-    if(s->speed==3)slot[2]|=((a[3]>>5)&3)<<16;
-    xendpoint(s,&s->rx,f.in,X_INTERRUPT_IN,f.bytes,f.interval);
-    if(!xcommit_endpoints(s))return 0;
+    if(!usb_host_hub(s,f,a[3]))return 0;
     // Power one port per topology turn. Start power-good timing only
     // after the last successful request, before any port status reads.
-    *hub_state(s)=(HubState){.power=1,.delay=delay,
-        .notice={.data=s->data+3072,.bytes=bytes,.context=s,.done=hub_notice}};
+    UsbPipe pipe=usb_host_pipe(s,usb_address_from_dci(f.in),3072,bytes);
+    if(!pipe.data)return 0;
+    *hub_state(s)=(HubState){.power=1,.delay=delay,.status=pipe,
+        .notice={.data=pipe.data,.bytes=bytes,.context=s,.done=hub_notice}};
     s->host->due=1;
     return 1;
 }
@@ -94,7 +92,7 @@ static void hub_port(XSlot *h,unsigned j,UINT32 st){
     if(index>=hc->slots){h->waiting|=bit;*p=(HubPort){0};return;}
     if(p->phase==HUB_DEBOUNCE){
         *p=(HubPort){0};
-        if(xctrl(h,0x323,4,j,0)&&!h->retiring){
+        if(usb_host_setup(h,(UsbSetup){0x23,3,4,j,0})&&!h->retiring){
             hc->address_hub=h;hc->address_port=j;
             p->phase=HUB_RESET;p->due=ticks()+ticks_ms(10);
         }
@@ -139,7 +137,7 @@ static unsigned hub_pick(XSlot *h,UINT64 now){
 static void xhub_service(XSlot *h){
     HubState *b=hub_state(h);
     if(b->power){
-        if(!xctrl(h,0x323,8,b->power,0))goto failed;
+        if(!usb_host_setup(h,(UsbSetup){0x23,3,8,b->power,0}))goto failed;
         if(++b->power>h->ports){
             b->power=0;b->due=ticks()+ticks_ms(b->delay);
         }
@@ -152,17 +150,17 @@ static void xhub_service(XSlot *h){
     }
     unsigned j=hub_pick(h,now);
     if(!j){
-        if(!xctrl(h,0xa0,0,0,4))goto failed;
+        if(!usb_host_setup(h,(UsbSetup){0xa0,0,0,0,4}))goto failed;
         unsigned changes=h->data[2];
         for(unsigned i=0;i<2;i++)if((changes>>i)&1)
-            if(!xctrl(h,0x120,i,0,0))goto failed;
+            if(!usb_host_setup(h,(UsbSetup){0x20,1,i,0,0}))goto failed;
     }else if(j<=h->ports){
         UINT32 st;
         if(!hub_status(h,j,&st))goto failed;
         if(!h->retiring)hub_port(h,j,st);
     }
     if(!h->retiring&&!b->notice.queued&&!h->changes&&
-       !usb_host_enqueue(h,usb_address_from_dci(h->in),&b->notice))goto failed;
+       !usb_pipe_submit(&b->status,&b->notice))goto failed;
     return;
 failed:
     // A failed status endpoint cannot tell us which children are still live.

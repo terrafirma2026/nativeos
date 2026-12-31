@@ -36,42 +36,54 @@ static HidReport *hid_id(HidLayout *layout,unsigned id){
 }
 // Account for all Input bits, including constants and unrelated collections.
 // Output and Feature reports have their own independent offsets.
-static int hid_input(HidLayout *layout,HidGlobals g,const HidLocal *l,unsigned flags,unsigned app){
+static int hid_input(HidLayout *layout,uint16_t *offset,HidGlobals g,const HidLocal *l,unsigned flags,unsigned app){
     if(!g.size||!g.count||g.size>HID_PACKET*8||g.count>HID_PACKET*8/g.size)return 0;
-    HidReport *r=hid_id(layout,g.id);
-    if(!r)return 0;
-    unsigned bit=r->bits,end=bit+g.size*g.count;
+    unsigned bit=offset[g.id],end=bit+g.size*g.count;
     if(end>HID_PACKET*8)return 0;
-    r->bits=end;
-    unsigned bytes=(end+7)/8+!!g.id;
-    if(bytes>layout->bytes)layout->bytes=bytes;
+    offset[g.id]=end;
+    // Vendor reports and padding advance their own bit cursors. They
+    // never consume a slot in the hot input dispatch table.
+    if((flags&1)||!app)return 1;
+    HidReport *r=0;
     // Recognise the standard modifier byte and six-key array, including
     // numbered reports. Only the descriptor can establish these offsets.
     if(app==HID_KEYS&&g.page==7&&!g.minimum){
         if(!bit&&g.size==1&&g.count==8&&(flags&7)==2&&
-           l->first==0x700e0&&l->last==0x700e7)r->keys=1;
-        if(bit==16&&r->keys==1&&g.size==8&&g.count==6&&!(flags&7)&&
-           l->first==0x70000&&l->last>=0x70004&&l->last<=0x700ff)r->keys=2;
+           l->first==0x700e0&&l->last==0x700e7){
+            r=hid_id(layout,g.id);
+            if(!r)return 0;
+            r->keys=1;
+        }
+        if(bit==16&&g.size==8&&g.count==6&&!(flags&7)&&
+           l->first==0x70000&&l->last>=0x70004&&l->last<=0x700ff){
+            for(unsigned i=0;i<layout->count;i++)
+                if(layout->report[i].id==g.id&&layout->report[i].keys==1)layout->report[i].keys=2;
+        }
     }
     if(app!=HID_POINTER||(flags&3)!=2)return 1;
     for(unsigned i=0;i<g.count&&i<64;i++,bit+=g.size){
         unsigned u=hid_usage(l,i);
         if(u>0x90000&&u<=0x90000+HID_BUTTONS&&g.size==1){
+            if(!r&&!(r=hid_id(layout,g.id)))return 0;
             unsigned j=u-0x90001;
             r->buttons|=1u<<j;r->button_bit[j]=bit;
         }
         if(!(flags&4)||g.size<2||g.size>16)continue;
-        HidAxis *a=u==0x10030?&r->x:u==0x10031?&r->y:u==0x10038?&r->wheel:0;
-        if(a)*a=(HidAxis){bit,g.size};
+        if(u!=0x10030&&u!=0x10031&&u!=0x10038)continue;
+        if(!r&&!(r=hid_id(layout,g.id)))return 0;
+        HidAxis *a=u==0x10030?&r->x:u==0x10031?&r->y:&r->wheel;
+        *a=(HidAxis){bit,g.size};
     }
     return 1;
 }
 static int hid_parse(HidLayout *layout,const uint8_t *d,unsigned len,unsigned packet){
     *layout=(HidLayout){0};
-    if(!len||len>HID_MAX_DESCRIPTOR||!packet||packet>HID_PACKET)return 0;
+    if(!d||!len||len>HID_MAX_DESCRIPTOR||!packet||packet>HID_PACKET)return 0;
     HidGlobals g={0},stack[4];
     HidLocal local={0};
-    unsigned depth=0,sp=0,app=0,app_depth=0,numbered=0,plain=0,output=0;
+    unsigned depth=0,sp=0,app=0,app_depth=0,numbered=0,plain=0;
+    uint16_t input[256]={0};
+    uint8_t output[256]={0};
     for(unsigned pos=0;pos<len;){
         unsigned tag=d[pos++],n=tag&3,v=0;
         if(n==3)n=4;
@@ -83,12 +95,14 @@ static int hid_parse(HidLayout *layout,const uint8_t *d,unsigned len,unsigned pa
         case 0x14:g.minimum=v;break;
         case 0x74:g.size=v;break;
         case 0x94:g.count=v;break;
-        case 0x84:if(!v||v>255)return 0;g.id=v;break;
-        case 0xa4:if(sp==4)return 0;stack[sp++]=g;break;
-        case 0xb4:if(!sp)return 0;g=stack[--sp];break;
+        case 0x84:if(n!=1||!v||v>255)return 0;g.id=v;break;
+        case 0xa4:if(n||sp==4)return 0;stack[sp++]=g;break;
+        case 0xb4:if(n||!sp)return 0;g=stack[--sp];break;
         case 0x08:if(local.used<32)local.usage[local.used++]=usage;break;
         case 0x18:local.first=usage;break;
-        case 0x28:local.last=usage;break;
+        case 0x28:
+            if(usage<local.first||((usage^local.first)>>16))return 0;
+            local.last=usage;break;
         case 0xa0:
             if(++depth>32)return 0;
             if(!app&&v==1){
@@ -103,30 +117,37 @@ static int hid_parse(HidLayout *layout,const uint8_t *d,unsigned len,unsigned pa
             depth--;break;
         case 0x80:
             if(g.id)numbered=1;else plain=1;
-            if(!hid_input(layout,g,&local,v,app))return 0;
+            if(!depth||!hid_input(layout,input,g,&local,v,app))return 0;
             break;
-        case 0x90:
+        case 0x90:{
+            unsigned bit=output[g.id];
             // Only drive a verified one-byte lock LED report.
-            if(!output&&app==HID_KEYS&&(v&7)==2&&g.size==1&&g.count>=3&&g.count<=8&&
+            if(!bit&&app==HID_KEYS&&(v&7)==2&&g.size==1&&g.count>=3&&g.count<=8&&
                local.first==0x80001&&local.last==0x80000+g.count){
                 layout->key.led=1;layout->key.led_id=g.id;
             }
-            if(g.size>8||g.count>8||g.id!=layout->key.led_id||output+g.size*g.count>8||
-               (output&&!(v&1)))layout->key.led=0;
-            output=g.size>8||g.count>8?9:output+g.size*g.count;
+            if(!depth||!g.size||!g.count)return 0;
+            unsigned end=g.size>8||g.count>8?9:bit+g.size*g.count;
+            if(g.id==layout->key.led_id&&(end>8||(bit&&!(v&1))))layout->key.led=0;
+            output[g.id]=end>8?9:end;
             break;
+        }
         case 0xb0:break;
         default:if(!(tag&12))return 0;
         }
         if(!(tag&12))local=(HidLocal){0};
     }
-    if(sp||depth||(numbered&&plain)||layout->bytes>packet)return 0;
+    if(sp||depth||(numbered&&plain))return 0;
     unsigned roles=0;
     for(unsigned i=0;i<layout->count;i++){
         HidReport *r=layout->report+i;
+        r->bits=input[r->id];
+        unsigned bytes=(r->bits+7)/8+!!r->id;
+        if(bytes>packet)return 0;
+        if(bytes>layout->bytes)layout->bytes=bytes;
         if(r->x.width&&r->y.width)roles|=HID_POINTER;
         if(r->keys==2&&!(roles&HID_KEYS)){
-            layout->key.bytes=(r->bits+7)/8+!!r->id;
+            layout->key.bytes=bytes;
             layout->key.id=r->id;roles|=HID_KEYS;
         }
     }

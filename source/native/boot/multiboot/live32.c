@@ -2,6 +2,7 @@
 // x86-64 modules or host ABI are linked into this image.
 #include <string.h>
 #define DISPLAY_SIMD 1
+#define NATIVE_USB_MODULES 1
 #include "core/cpu/vector.h"
 #include "info.h"
 #include "core/memory/pages.h"
@@ -40,6 +41,9 @@ void device_turn(void);
 #include "drivers/nvme/storage.h"
 #include "drivers/nvme/nv_irq.h"
 #include "storage.h"
+extern int ws_ready(void);
+#include "drivers/modules/runtime.h"
+#include "drivers/modules/installed.h"
 static unsigned long long ui_ms(void){return (ticks()-epoch)/(hz/1000);}
 void device_turn(void){ps_service();}
 static void arm(unsigned count){
@@ -78,6 +82,7 @@ static int ui_diagnostic(unsigned code,unsigned char *out,unsigned cap){
 static const char *ui_power(int off){
     if(off&&!pm_control[0])return "ACPI shutdown unavailable.";
     if(!usb_flush_all())return "USB storage is busy.";
+    if(!module_shutdown())return "Driver service busy.";
     if(!ether_irq_stop())return "Ethernet shutdown unconfirmed.";
     power_pending=1;
     drivers_quiesce();
@@ -110,6 +115,7 @@ static void start_link(void){
 }
 static void open_desktop(void){
     storage_start();
+    driver_restore();
     if(!lab_enabled)mb_fail("Workspace unavailable");
     foreground_open();
     if(virt.common)wired_start(&net);

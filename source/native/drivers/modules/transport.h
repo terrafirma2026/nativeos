@@ -1,11 +1,11 @@
-// One binding record per PCI function, allocated only while a driver is
-// installed. Callbacks are synchronous ring-0 calls; there is no host DMA
-// transport, interrupt queue or watchdog state.
+// One control page per registered USB driver or bound PCI function.
 #ifndef NATIVE_MODULE_TRANSPORT_H
 #define NATIVE_MODULE_TRANSPORT_H
+#include "../usb/class.h"
 typedef struct {
     ModuleImage image;
-    Device *device;
+    Device *device; // NULL for an exact USB VID/PID registration
+    UsbClass usb;
     unsigned index,command,install;
 } Module;
 _Static_assert(sizeof(Module)<=4096,"driver control page");
@@ -15,5 +15,7 @@ static struct {
     uint8_t owner[MAX_DEVICES];
     unsigned count,generation,locked;
 } modules;
+#ifndef NATIVE_USB_MODULES
 #include "pci.h"
+#endif
 #endif

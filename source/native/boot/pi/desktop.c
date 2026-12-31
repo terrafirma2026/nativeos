@@ -1,5 +1,6 @@
 // The shell owns the foreground. Board callbacks only enqueue input.
 #define DISPLAY_SIMD 1
+#define NATIVE_USB_MODULES 1
 #include <string.h>
 #include "ui/adapters/live.h"
 #include "network/host.h"
@@ -14,6 +15,7 @@ void device_turn(void);
 #include "drivers/usb/keys.h"
 #define LIFE_NOW() pi_ticks()
 #include "core/lifecycle.h"
+#include "core/memory/pages.h"
 #include "ui/desktop/desktop.h"
 #include "ui/adapters/framebuffer.h"
 #define USB_WORKSPACE
@@ -88,9 +90,12 @@ static void ui_wifi_stop(void){}
 static int ui_wifi_join(const char *name,const char *pass){(void)name;(void)pass;return 0;}
 static const char *ui_wifi_status(void){return "No supported radio";}
 static unsigned long long ui_ms(void){return pi_ms();}
+static int module_shutdown(void);
+static int power_pending;
 static const char *ui_power(int off){
     if(!ws_all_idle()||!usb_idle())return "Storage busy";
     if(!usb_flush_all())return "Storage flush failed";
+    if(!module_shutdown())return "Driver service busy.";
     audio_quiesce();
     usb_quiesce();
     return pi_power(off);
@@ -116,6 +121,19 @@ void device_turn(void){pi_events();}
 static uint8_t ram[LIVE_SECTORS*512] __attribute__((aligned(4096)));
 #include "drivers/sd/sdhci.h"
 #include "workspace.h"
+extern int ws_ready(void);
+enum { MAX_DEVICES=128 };
+extern int crypto_hash_sha256(unsigned char *,const unsigned char *,unsigned long long);
+void boot_image_sha256(const uint8_t *p,uintptr_t n,uint8_t *out){
+    crypto_hash_sha256(out,p,n);
+}
+static int firmware_sha256(const uint8_t *p,uintptr_t n,const uint8_t *expected){
+    uint8_t digest[32];
+    boot_image_sha256(p,n,digest);
+    return !memcmp(expected,digest,sizeof digest);
+}
+#include "drivers/modules/runtime.h"
+#include "drivers/modules/installed.h"
 static const PiBoard *boot_board;
 static void sample_due(NativeTimer *timer,uint64_t late){
     uint64_t now=timer->due+late;
@@ -129,6 +147,7 @@ uint64_t pi_io_deadline(uint64_t now){
 }
 static void start_ui(void){
     open_workspace(boot_board);
+    driver_restore();
     canvas_init((uint32_t *)&canvas);
     foreground_open();
     pi_log(panel_valid?"Desktop ready\n":"Display unavailable\n");

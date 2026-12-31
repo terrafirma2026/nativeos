@@ -22,6 +22,24 @@ An endpoint address belongs to one device on one bus. A hub routes traffic to th
 
 Each role dispatches its own callbacks. Direct streaming drivers can prepost several hardware descriptors and refill a completed slice without a software callback per packet. A successful DMA completion on one bus does not establish DMA accessibility or coherency on another.
 
+## One data pipe API
+
+Host bindings supply a [UsbPipe](pipe.h) for each direction. A device function obtains one with `usb_device_pipe(port, address)` after configuration. Use the same submission code in either role.
+
+```c
+// The request must outlive the transfer. Use a separate slice for each active request.
+static int start(const UsbPipe *pipe, UsbTransfer *r, unsigned bytes) {
+    if (r->queued) return 0;
+    r->data = pipe->data;
+    r->bytes = bytes;
+    return usb_pipe_submit(pipe, r);  // caller has set r->done
+}
+```
+
+The default device slice holds one service payload. Use `usb_pipe_region(pipe, data, capacity)` for a larger DMA allocation. Submission checks the requested span and the controller checks its DMA and packet constraints. Call `usb_pipe_cancel(&pipe)` from a task that can park. Wait for all returns before releasing the storage. Discard borrowed pipes on detach or reconfiguration.
+
+EP0 and enumeration belong to each role. The [host input adapter](host_input.h) and [isochronous adapter](iso.h) keep DMA slices posted for streaming. [HID report processing](input.h), [audio processing](audio.h) and [storage commands](usb_bot.h) use those host facilities without programming ring entries.
+
 ## DMA ownership
 
 The x86-64, i686 and Pi 4 builds use the same xHCI driver, [DMA page allocator](../../core/memory/dma_pages.h) and [channel lifecycle](../../core/dma.h). The host checks address width, cache policy and any active requester mapping when admitting a buffer. Controller-owned pages are admitted once. A stop request leaves storage pinned until the hardware confirms completion.
@@ -30,19 +48,23 @@ On Pi 4, xHCI uses the non-cacheable PCIe window. DWC2 uses the SoC bus alias. T
 
 ## Host class drivers
 
+[Installable USB drivers for x86-64, i686 and Pi 4](../modules/README.md#match-a-usb-device) register an exact VID/PID. The [registry](class.h) schedules a match on registration and connection. The [host binding](class_host.h) owns queued requests until completion, including after an unload. The [configuration parser](config.h) checks every alternate before binding. It tracks endpoint ownership across interfaces and decodes SuperSpeed companion descriptors. Built-in drivers claim functions first. A module can use the remaining interfaces, with a shared control endpoint. Each endpoint direction owns a queue. Interrupt and isochronous requests post directly to the hardware ring so later service intervals can run before the first callback returns. Bulk reuses the shared FIFO. A failed periodic transfer fences the remaining DMA until the stop completes.
+
+The [class adapter](class.h) keeps the first 24 request records in the binding page. Deeper queues add CPU-only pages. DMA allocations hold payloads in power-of-two sizes from 64 bytes through 64 KiB. Small transfers share a page. Each transfer fits one 64 KiB xHCI window. Completed buffers return to their size class for reuse.
+
 The [host adapter](host.h) is internal to the xHCI driver. The binding supplies a live slot. The shared binding selects the configuration once. A class driver can then select an alternate setting. Use ordinary USB endpoint addresses with the host API.
 
 | Call | Purpose |
 | --- | --- |
 | `usb_host_path(slot)` | Read controller, root port, downstream route, speed and transaction translator. |
 | `usb_host_control(slot, setup)` | Send a control request from an I/O task using the slot's shared control page. Respect the class driver's page layout. |
-| `usb_host_open(slot, desc, available, alt)` | Add a USB 2.0 data pipe from an endpoint descriptor. The controller must accept the endpoint context and periodic bandwidth. |
-| `usb_host_endpoint(slot, address)` | Look up a configured endpoint in that slot. |
+| `usb_host_open(slot, desc, available, alt)` | Add a USB data pipe from an endpoint descriptor and its SuperSpeed companion when present. The controller must accept the endpoint context and periodic bandwidth. |
+| `usb_host_pipe(slot, address, offset, bytes)` | Borrow a configured endpoint with a slice of the slot DMA page. |
 | `usb_host_enqueue(slot, address, request)` | Queue a transfer on an exclusively owned pipe. |
 | `usb_host_cancel(slot, address)` | Stop an active queued pipe from an I/O task. Returns follow confirmation of the stop. |
 | `usb_host_close(slot, address)` | Drop an additional pipe after all its requests and callbacks return. |
 
-Open, control, cancel and close may park the calling I/O task. Do not invoke them in a completion callback. The slot must remain live during use. The built-in streaming and bulk storage paths own their rings exclusively. Use a buffer from the host’s DMA32 allocation or its slot data page. A queued host request uses one data TRB and must fit inside one 64 KiB DMA window. Split larger operations at the class layer with the appropriate packet and protocol boundaries.
+Open, control, cancel and close may park the calling I/O task. Do not invoke them in a completion callback. The slot must remain live during use. The built-in streaming and bulk storage paths own their rings exclusively. Use a buffer from the hostâ€™s DMA32 allocation or its slot data page. A queued host request uses one data TRB and must fit inside one 64 KiB DMA window. Split larger operations at the class layer with the appropriate packet and protocol boundaries.
 
 - [Hub](hub.h) status changes use the shared queue. Root ports use xHCI port events. The topology task handles power, debounce, reset, address zero and downstream removal. Descendants retire before their parent. A failed stop keeps the affected memory quarantined.
 - [Storage](usb_bot.h) serializes Bulk-Only Transport command, data and status stages. A flash drive can take much longer than a periodic service interval.
@@ -54,3 +76,9 @@ Open, control, cancel and close may park the calling I/O task. Do not invoke the
 The [device API](DEVICE.md) describes DWC2 limits, configuration trees and lifecycle. The Pi's separate DWC2 host path is a limited boot-input implementation. The general host path uses xHCI. Built-in host binding currently examines configuration zero and selects supported classes. The xHCI route representation permits five downstream hops and port numbers 1 through 15. High-speed hubs use a shared transaction translator setting. Full multi-TT, all composite combinations, hub power management, wider storage and audio class coverage and sustained periodic timing remain outside the verified scope.
 
 Before claiming conformance, exercise USB Chapter 9 requests, class-specific behaviour, mixed-speed nested hubs, periodic bandwidth admission, simultaneous transfers, suspend and wake, removal under load and controller recovery. The [USB-IF compliance program](https://www.usb.org/usb2) also covers electrical behaviour and interoperability. A simulated register trace cannot establish either.
+
+## Exercising a mixed hub tree
+
+The [topology test](../../tests/usb/topology_test.c) runs two companion trees with five hub tiers and 70 leaf devices. It injects downstream port changes and xHCI completions, including stale events. It checks every accepted request, branch isolation, inherited transaction translators and deepest-first retirement. The harness supplies stop acknowledgements and repopulates slots. The PC VM separately exercises enumeration, real guest commands and controller teardown.
+
+The [transfer test](../../tests/usb/multiplex_test.c) covers interrupt, bulk, ISO, short controls, concurrent built-in input and module traffic, active unload and burst fields. The [descriptor test](../../tests/usb/hid_test.c) mutates every byte of sample configurations and HID reports. These tests do not cover electrical timing, every descriptor dialect or USB-IF certification. Extended SuperSpeedPlus isochronous companion descriptors, streams and configurations larger than 4096 bytes remain unsupported.
