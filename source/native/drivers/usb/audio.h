@@ -15,9 +15,10 @@ static int ua_bind(XSlot *s,const AudioFormat *fmt,unsigned cfg){
     if(!xctrl(s,0x900,cfg,0,0)||s->retiring)return 0;
     s->audio=(void *)(s->data+1024);
     zero((UINT8*)s->audio,sizeof(*s->audio));
+    UsbHostPath path=usb_host_path(s);
     char *p=number(append_text(s->audio->label,"USB "),s->host-xhosts+1);
-    p=number(append_text(p,"."),s->port);
-    for(unsigned route=s->route;route;route>>=4)p=number(append_text(p,"."),route&15);
+    p=number(append_text(p,"."),path.root);
+    for(unsigned route=path.route;route;route>>=4)p=number(append_text(p,"."),route&15);
     unsigned added=0;
     for(unsigned in=0;in<2;in++)if(fmt[in].alt){
         s->audio->stream[in].fmt=fmt[in];
@@ -54,7 +55,7 @@ static void ua_fill(UsbPcm *a,unsigned i){
     AudioFormat *f=&a->fmt;
     if(f->ep&1)iso_post(&a->pipe,i,f->packet);
     else if(a->frames<PCM_FRAMES){
-        int16_t *p=(void *)(a->pipe.dma+i*ISO_STRIDE);
+        int16_t *p=(void *)(iso_buffer(&a->pipe,i));
         pcm_ping(p,a->frames,48,f->channels,sound.channels[0].level);
         a->frames+=48;
         iso_post(&a->pipe,i,96*f->channels);
@@ -81,7 +82,7 @@ static void ua_event(XSlot *s,UINT64 ptr,unsigned ep,unsigned result,unsigned le
     }
     a->packets++;
     if(in){
-        unsigned peak=pcm_peak((void *)(a->pipe.dma+i*ISO_STRIDE),bytes/2);
+        unsigned peak=pcm_peak((void *)(iso_buffer(&a->pipe,i)),bytes/2);
         if(peak>a->peak)a->peak=peak;
         a->samples+=bytes/2;
         if(!(a->packets%32)){
@@ -103,7 +104,7 @@ static int ua_start_locked(XSlot *s,unsigned in){
     }
     a->frames=a->packets=a->finished=a->error=a->peak=a->samples=0;
     a->active=1;
-    for(unsigned i=0;i<ISO_DEPTH;i++)ua_fill(a,i);
+    for(unsigned i=0;i<a->pipe.depth;i++)ua_fill(a,i);
     if(!channel_arm(ua_channel(a),channel_deadline(ticks(),ticks_ms(250))))goto failed;
     xkick(s,f.ep);
     if(in)sound.listening=1;else sound.playing=1;

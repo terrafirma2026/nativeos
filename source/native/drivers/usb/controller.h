@@ -20,7 +20,7 @@ static void *xtable(XHost *hc,LinePage *tables,unsigned bytes){
 }
 // Reuse is allowed only after the previous endpoint has been dropped.
 static int xring(XHost *hc,XRing *r){
-    if(channel_busy(&r->channel))return 0;
+    if(channel_busy(&r->channel)||r->queue.head||r->queue.first)return 0;
     if(r->p)zero((UINT8*)r->p,4096);
     else r->p=xpage(hc,1);
     r->tail=0;r->cycle=1;
@@ -31,18 +31,24 @@ static int xring(XHost *hc,XRing *r){
 static void xcancel(XRing *r){
     channel_cancel(&r->channel,channel_ticket(&r->channel));
 }
-static void xslot_stop(XSlot *s,int stopped){
-    XRing *rings[]={&s->ep0,&s->rx,&s->tx};
-    for(unsigned i=0;i<3;i++){
-        if(stopped)channel_quiesce(&rings[i]->channel);
-        else xcancel(rings[i]);
+static void xring_stop(XRing *r,int stopped){
+    if(!stopped){xcancel(r);return;}
+    channel_quiesce(&r->channel);
+    r->active=0;
+    if(r->queue.head){
+        usb_queue_retire(&host_returns,&r->queue,USB_DEV_CANCELLED,0);
+        usb_more=1;
     }
+}
+static void xslot_stop(XSlot *s,int stopped){
+    xring_stop(&s->ep0,stopped);xring_stop(&s->rx,stopped);xring_stop(&s->tx,stopped);
+    for(unsigned m=s->extra_mask;m;m&=m-1)xring_stop(s->extra+__builtin_ctz(m),stopped);
 }
 static UINT64 xpush(XRing *r,UINT64 ptr,unsigned len,unsigned flags){
     volatile UINT32 *p=r->p[r->tail++];
     p[0]=ptr;p[1]=ptr>>32;p[2]=len;dma_publish32(p+3,flags|r->cycle);
-    if(r->tail==255){
-        volatile UINT32 *link=r->p[255];link[0]=(UINTN)r->p;link[1]=0;link[2]=0;
+    if(r->tail==X_RING_DATA){
+        volatile UINT32 *link=r->p[X_RING_DATA];link[0]=(UINTN)r->p;link[1]=0;link[2]=0;
         dma_publish32(link+3,(6<<10)|2|r->cycle);r->cycle^=1;r->tail=0;
     }
     return (UINTN)p;
@@ -73,7 +79,7 @@ static XCompletion xcompletion(XHost *hc,XRing *r,UINT64 target,unsigned id,unsi
 static int xcontrol_fault(XRing *r,UINT64 ptr,unsigned code){
     if(!((code>=2&&code<=6)||code==36))return 0;
     for(unsigned i=2;i<=r->stages;i++){
-        unsigned j=r->tail>=i?r->tail-i:r->tail+255-i;
+        unsigned j=r->tail>=i?r->tail-i:r->tail+X_RING_DATA-i;
         if(ptr==(UINTN)r->p[j])return 1;
     }
     return 0;

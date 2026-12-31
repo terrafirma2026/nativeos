@@ -25,7 +25,7 @@ static int xctrl(XSlot *s,unsigned req,unsigned val,unsigned index,unsigned len)
     s->host->code=code;
     return 0;
 }
-enum { X_ISO_OUT=1,X_BULK_OUT=2,X_CONTROL=4,X_ISO_IN=5,X_BULK_IN=6,X_INTERRUPT_IN=7 };
+enum { X_ISO_OUT=1,X_BULK_OUT=2,X_INTERRUPT_OUT=3,X_CONTROL=4,X_ISO_IN=5,X_BULK_IN=6,X_INTERRUPT_IN=7 };
 // The slot context tracks the highest enabled endpoint. EP0 (DCI 1)
 // always remains present. A duplex stream can keep its opposite direction
 // enabled without adding that endpoint again or resetting its ring.
@@ -33,24 +33,32 @@ static UINT32 *xcontext(XSlot *s,unsigned keep,unsigned drop){
     zero(s->input,4096);
     UINT32 *ctl=(void *)s->input,*slot=(void *)(s->input+s->host->stride);
     ctl[0]=drop?1u<<drop:0;
+    unsigned others=s->extra_mask&~ctl[0];
+    if(others){
+        unsigned high=31u-__builtin_clz(others);
+        if(high>keep)keep=high;
+    }
     ctl[1]=1;
     slot[0]=s->route|(s->speed<<20)|((keep?keep:1u)<<27);
     slot[1]=s->port<<16;slot[2]=s->tt;
     return slot;
 }
-static void xendpoint(XSlot *s,XRing *r,unsigned ep,unsigned type,unsigned bytes,unsigned interval){
-    r->ep=ep;
+static void xendpoint(XSlot *s,XRing *r,unsigned ep,unsigned type,unsigned max_packet,unsigned interval){
+    // USB 2 wMaxPacketSize encodes additional transactions in bits 12:11.
+    unsigned bytes=max_packet&2047,burst=max_packet>>11,payload=bytes*(burst+1);
+    r->ep=ep;r->payload=payload;
+    r->kind=type&3; // xHCI data endpoint type matches USB bmAttributes[1:0]
     unsigned stride=s->host->stride;
     UINT32 *ctl=(void *)s->input,*slot=(void *)(s->input+stride);
     UINT32 *ctx=(void *)(s->input+stride*(ep+1));
     ctl[1]|=1u<<ep;
     if(ep>(slot[0]>>27))slot[0]=(slot[0]&0x07ffffffu)|(ep<<27);
     int iso=type==X_ISO_OUT||type==X_ISO_IN;
-    unsigned periodic=iso||type==X_INTERRUPT_IN;
+    unsigned periodic=iso||r->kind==USB_PIPE_INTERRUPT;
     ctx[0]=interval<<16;
-    ctx[1]=(bytes<<16)|(type<<3)|(iso?0:3u<<1);
+    ctx[1]=(bytes<<16)|(burst<<8)|(type<<3)|(iso?0:3u<<1);
     ctx[2]=(UINTN)r->p|1;ctx[3]=0;
-    ctx[4]=(periodic?bytes<<16:0)|(iso?bytes:8u);
+    ctx[4]=(periodic?payload<<16:0)|(iso?payload:8u);
 }
 static int xcommit_endpoints(XSlot *s){
     return xep_command(s,12,0,(UINTN)s->input);

@@ -46,6 +46,10 @@ static void formats(void){
 static XTrb iso_ring[256];
 static UINT32 db[2];
 static UINT8 dma[4096] __attribute__((aligned(4096)));
+static UINT64 posted_trb(IsoPipe *p,unsigned i){
+    assert(p->posted[i]);
+    return (UINTN)p->ring->p[p->posted[i]-1];
+}
 static void capture(void){
     struct UsbAudio state={0};
     XHost host={.db=(UINT8*)db};
@@ -53,33 +57,34 @@ static void capture(void){
     UsbPcm *a=state.stream+1;
     a->fmt=(AudioFormat){.alt=1,.channels=1,.packet=100,.ep=7};
     a->pipe=(IsoPipe){.dma=dma,.ring=&s.rx,.configured=1,.ep=7};
+    iso_layout(&a->pipe,a->fmt.packet);
     a->active=1;
     hz=3000000000ULL;
     assert(sound_add(1,"USB test",&s,0));
     sound.listening=1;sound.channels[1].muted=0;
-    for(unsigned i=0;i<ISO_DEPTH;i++)ua_fill(a,i);
-    UINT64 next=a->pipe.trb[0];
+    for(unsigned i=0;i<a->pipe.depth;i++)ua_fill(a,i);
+    UINT64 next=posted_trb(&a->pipe,0);
     EngineChannel *c=ua_channel(a);
     ua_event(&s,next,5,13,0);
-    assert(!a->packets&&a->pipe.trb[0]==next);
+    assert(!a->packets&&posted_trb(&a->pipe,0)==next);
     ua_event(&s,next,7,15,0);
-    assert(a->xruns==1&&!a->finished&&!a->error&&!a->packets&&channel_pending(c)==ISO_DEPTH);
-    assert(a->pipe.trb[0]==next&&db[1]==7);
+    assert(a->xruns==1&&!a->finished&&!a->error&&!a->packets&&channel_pending(c)==a->pipe.depth);
+    assert(posted_trb(&a->pipe,0)==next&&db[1]==7);
     ua_event(&s,next,7,14,0);
-    assert(a->xruns==1&&a->pipe.trb[0]==next);
+    assert(a->xruns==1&&posted_trb(&a->pipe,0)==next);
     for(unsigned i=0;i<1024;i++){
-        unsigned k=i%ISO_DEPTH;
-        ((int16_t*)(dma+k*ISO_STRIDE))[1]=-32768;
-        UINT64 ptr=a->pipe.trb[k];
+        unsigned k=i%a->pipe.depth;
+        ((int16_t*)(dma+k*a->pipe.stride))[1]=-32768;
+        UINT64 ptr=posted_trb(&a->pipe,k);
         assert(ptr==(UINTN)iso_ring[i%255]);
         assert(((iso_ring[i%255][3]>>10)&63)==5);
         ua_event(&s,ptr,7,13,4);
-        assert(a->pipe.trb[k]!=ptr&&channel_pending(c)==ISO_DEPTH&&db[1]==7);
+        assert(posted_trb(&a->pipe,k)!=ptr&&channel_pending(c)==a->pipe.depth&&db[1]==7);
     }
     assert(sound.peak==50&&a->samples==1024*48&&a->packets==1024);
     assert(c->end&&channel_expired(c,c->end));
-    ua_event(&s,a->pipe.trb[0],7,13,101);
-    assert(a->finished&&a->error&&channel_pending(c)==ISO_DEPTH-1);
+    ua_event(&s,posted_trb(&a->pipe,0),7,13,101);
+    assert(a->finished&&a->error&&channel_pending(c)==a->pipe.depth-1);
     ua_disconnect(&s);
     assert(!sound.listening&&!sound.peak&&sound.channels[1].muted&&!sound_usb(1));
 }

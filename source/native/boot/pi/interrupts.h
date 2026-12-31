@@ -55,7 +55,7 @@ uint64_t pi_wait(void){
     if(!hw.gic||!hw.cpu)return 0;
     uint64_t idle=0;
     __asm__ volatile("msr daifset,#2":::"memory");
-    if(head==tail&&!usb.event&&!net.event){
+    if(head==tail&&!usb_pending()&&!net.event){
         uint64_t deadline=pi_io_deadline(pi_ticks());
         if(usb.due&&usb.due<deadline)deadline=usb.due;
         if(net.due&&net.due<deadline)deadline=net.due;

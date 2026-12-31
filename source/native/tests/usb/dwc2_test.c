@@ -8,7 +8,7 @@ static struct {unsigned usb_irq,usb_vid,usb_pid;} hw={.usb_irq=105};
 static struct {const char *driver;} pi_device[1];
 static unsigned pi_controller,irqs;
 static uint8_t packet[1024] __attribute__((aligned(64)));
-static uint8_t arena[32768] __attribute__((aligned(64)));
+static uint8_t arena[65536] __attribute__((aligned(64)));
 static uint64_t clock_us,hz=1000000;
 static uint64_t pi_ticks(void){return clock_us;}
 static int dwc_dma_range(uint8_t *p,unsigned n){return !n||((uintptr_t)p-(uintptr_t)arena<=sizeof arena&&n<=sizeof arena-(p-arena));}
@@ -34,6 +34,7 @@ static void pi_log(const char *s){(void)s;}
 static void irq(unsigned status){
     regs[DWC_STATUS/4]=status;
     dwc_device_step();
+    usb_dispatch(&udc.returns);
     regs[DWC_STATUS/4]=0;
 }
 static void complete(unsigned i,unsigned flags,unsigned left){
@@ -139,6 +140,12 @@ static void done(UsbDeviceTransfer *r,enum UsbDeviceEvent e,unsigned n){
     if(e==USB_DEV_CANCELLED){assert(!n);cancelled++;return;}
     assert(e==USB_DEV_COMPLETE);completed++;actual=n;
 }
+static unsigned returned;
+static void ordered(UsbDeviceTransfer *r,enum UsbDeviceEvent e,unsigned n){
+    assert(!r->queued&&!r->next&&e==USB_DEV_CANCELLED&&!n);
+    assert(r->data==arena+16384+64*returned);
+    returned++;
+}
 static void queued_bulk(UsbDevicePort *d){
     UsbDeviceTransfer a={.data=arena+8192,.bytes=4096,.done=done};
     UsbDeviceTransfer b={.data=arena+12288,.bytes=600,.done=done};
@@ -158,20 +165,40 @@ static void queued_bulk(UsbDevicePort *d){
     assert(d->enqueue(1,&a)&&d->enqueue(1,&b)&&d->cancel(1));
     assert(!d->enqueue(1,&b));irq(DWC_NAK);complete(17,2,0);
     assert(cancelled==2&&!a.queued&&!b.queued&&!d->endpoint(1)->busy);
-    UsbDeviceTransfer list[USB_DEVICE_QUEUE_DEPTH+1]={0};
-    for(unsigned k=0;k<=USB_DEVICE_QUEUE_DEPTH;k++){
-        list[k].data=arena+16384+k*64;list[k].bytes=1;list[k].done=done;
-        assert(d->enqueue(129,&list[k])==(k<USB_DEVICE_QUEUE_DEPTH));
+    // Cross the former limit and an 8-bit counter boundary. No payload pool is reserved.
+    enum { COUNT=513 };
+    UsbDeviceTransfer list[COUNT]={0};
+    for(unsigned k=0;k<COUNT;k++){
+        list[k].data=arena+16384+k*64;list[k].bytes=1;list[k].done=ordered;
+        assert(d->enqueue(129,&list[k]));
     }
     irq(DWC_BUS_RESET|DWC_IN_IRQ);
-    assert(cancelled==2+USB_DEVICE_QUEUE_DEPTH&&!d->configured);
+    assert(returned==USB_CALLBACK_BUDGET&&!d->configured&&!d->connect(0));
+    assert(list[returned].queued&&udc.returns.first->first==&list[returned]);
     complete(1,1,0);assert(completed==4);
     irq(DWC_ENUM);request(0x500,5,0,0);request(0x900,1,0,0);
+    // The same endpoint preserves order across reset. Another endpoint
+    // gets its callback on this turn even with hundreds of old requests.
+    assert(d->enqueue(1,&a));complete(17,1,0);
+    assert(!a.queued&&actual==4096&&returned<COUNT);
+    assert(!d->enqueue(129,&list[COUNT-1])&&d->enqueue(129,&b));
+    complete(1,1,0);assert(b.queued&&!d->endpoint(129)->busy);
+    assert(d->enqueue(1,&a));irq(DWC_BUS_RESET);
+    assert(returned<COUNT&&!a.queued&&cancelled==3&&!d->connect(0));
+    for(unsigned turns=0;udc.returns.first;turns++){
+        assert(turns<COUNT);
+        unsigned before=returned;
+        usb_dispatch(&udc.returns);
+        assert(returned-before<=USB_CALLBACK_BUDGET);
+    }
+    assert(returned==COUNT&&!udc.returns.last&&completed==6&&actual==1024&&cancelled==3);
+    assert(!a.queued&&!b.queued&&d->connect(0)&&d->connect(1));
+    irq(DWC_ENUM);request(0x500,5,0,0);request(0x900,1,0,0);
     assert(d->enqueue(1,&a)&&d->enqueue(1,&b));
-    complete(17,4,0);assert(failures==1&&cancelled==3+USB_DEVICE_QUEUE_DEPTH);
+    complete(17,4,0);assert(failures==1&&cancelled==4);
     assert(!d->endpoint(1)->busy&&!a.queued&&!b.queued);
     a.bytes=d->caps.max_bytes+1;assert(!d->enqueue(129,&a));
-    puts("PASS queued bulk DMA, short OUT, explicit ZLP, queue bound, cancellation and reset");
+    puts("PASS queued bulk DMA, short OUT, explicit ZLP, 513 requests, bounded returns and repeated reset");
 }
 static void composite(void){
     static const uint8_t id[]={18,1,0,2,0,0,0,64,0x34,0x12,1,0,0,1,0,0,0,2};
@@ -298,7 +325,7 @@ static void composite(void){
     assert(!d->configured&&!d->endpoint(129)&&!usb.due);
     request(0x500,1,0,0);request(0x900,1,0,0);
     regs[4/4]=4;
-    irq(DWC_OTG);assert(d->connected&&!d->configured&&events[USB_DEV_DETACH]==3&&!usb_read(4));
+    irq(DWC_OTG);assert(d->connected&&!d->configured&&events[USB_DEV_DETACH]==4&&!usb_read(4));
     request(0x500,1,0,0);request(0x900,1,0,0);
     assert(d->submit(129,1)&&d->cancel(129));clock_us=usb.due;irq(0);
     assert(!d->submit(1,64)&&!d->connect(1));

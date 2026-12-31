@@ -84,7 +84,7 @@ static void report(void){
         pi_pointer((int8_t)packet[1],(int8_t)packet[2],packet[0]&7,bytes>3?(int8_t)packet[3]:0);
     usb.pid^=2;
 }
-static void usb_step(void){
+static void dwc_step(void){
     if(!usb.event&&(!usb.due||pi_ticks()<usb.due))return;
     __asm__ volatile("msr daifset,#2":::"memory");
     unsigned event=usb.event;usb.event=0;
@@ -183,4 +183,9 @@ static void usb_step(void){
         pi_log(usb.iface.protocol==1?"USB keyboard ready\n":"USB mouse ready\n");
         usb.pid=0;usb_schedule(READY,1);break;
     }
+}
+static inline int usb_pending(void){return usb.event||udc.returns.first;}
+static inline void usb_step(void){
+    dwc_step();
+    usb_dispatch(&udc.returns);
 }

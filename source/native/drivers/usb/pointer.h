@@ -12,9 +12,9 @@ _Static_assert(sizeof(MouseInput)<=3072-MOUSE_STATE,"HID page overlap");
 static void desktop_mouse(int,int,int,int);
 static void mouse_post(XSlot *s,unsigned i){
     MouseInput *m=s->mouse;
-    if(m->posted[i]||s->retiring||!channel_enqueue(&s->rx.channel))return;
+    if(m->posted[i]||s->retiring)return;
     UINT8 *data=s->data+i*m->packet;
-    m->posted[i]=xpush(&s->rx,(UINTN)data,m->packet,(1<<10)|32|4);
+    m->posted[i]=usb_host_post(&s->rx,USB_PIPE_INTERRUPT,1,data,m->packet,0);
 }
 static void mouse_start(XSlot *s,UsbInterface ep){
     MouseInput *m=s->mouse;
@@ -43,10 +43,10 @@ static void mouse_input(XSlot *s,UINT64 ptr,unsigned result,unsigned left){
         if(ptr!=m->posted[i])continue;
         if(!channel_retire(&s->rx.channel,channel_ticket(&s->rx.channel)))return;
         m->posted[i]=0;
-        if((result!=1&&result!=13)||left>m->packet){
+        int got=usb_host_actual(result,left,m->packet,1);
+        if(got<0){
             xcancel(&s->rx);s->ready=0;s->diag=result;return;
         }
-        unsigned got=m->packet-left;
         const UINT8 *p=s->data+i*m->packet;
         HidMotion motion={.buttons=m->buttons};
         int ok=0;

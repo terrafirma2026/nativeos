@@ -6,7 +6,8 @@
 
 static XTrb events[256],commands[256],rx[256],tx[256];
 static UINT32 regs[16],db[4];
-static UINT8 data[4096],input[4096],output[4096];
+static _Alignas(4096) UINT8 data[4096];
+static UINT8 input[4096],output[4096];
 static XHost hc;
 static XSlot disk,peer,*slots[2];
 static unsigned pass;
@@ -101,6 +102,34 @@ static int timeout(IoRequest *r){
     Engine e={((ProbeWait *)r->ctx)->end,r->cap};
     return io_resume(r,&e);
 }
+static unsigned returned;
+static void bulk_done(UsbTransfer *r,enum UsbDeviceEvent result,unsigned bytes){
+    assert(!r->queued&&!r->next&&r->data==data+returned*64);
+    assert(result==(returned?USB_DEV_CANCELLED:USB_DEV_COMPLETE));
+    assert(bytes==(returned?0u:57u));
+    returned++;
+}
+static void queued_host(void){
+    setup();hc.stride=32;disk.output=output;returned=0;
+    disk.rx.ep=3;disk.rx.kind=USB_PIPE_BULK;disk.rx.payload=64;
+    disk.rx.tail=X_RING_DATA-1;
+    UsbTransfer req[3];
+    for(unsigned i=0;i<3;i++){
+        req[i]=(UsbTransfer){.data=data+i*64,.bytes=64,.done=bulk_done};
+        assert(usb_host_enqueue(&disk,0x81,req+i));
+        assert(!usb_host_enqueue(&disk,0x81,req+i));
+    }
+    assert(disk.rx.active==(UINTN)rx[X_RING_DATA-1]&&channel_pending(&disk.rx.channel)==1);
+    xinput_event(&hc,disk.rx.active,1,3,13,7);
+    assert(!returned&&disk.rx.active==(UINTN)rx[0]&&disk.rx.queue.head==req+1);
+    output[3*32]=1;
+    event(0,(UINTN)commands[0],33,1,0,1u<<24);
+    event(1,(UINTN)commands[1],33,1,0,1u<<24);
+    assert(usb_host_cancel(&disk,0x81)&&!channel_busy(&disk.rx.channel));
+    assert(!returned&&!disk.rx.active&&usb_host_callbacks(&disk));
+    assert(!usb_dispatch(&host_returns)&&returned==3&&!usb_host_callbacks(&disk));
+    puts("PASS queued host bulk, ring wrap, short IN and ordered cancellation");
+}
 static void endpoints(void){
     setup();hc.stride=32;disk.output=output;
     // EP0: setup crosses the link, then the data stage stalls. A
@@ -120,18 +149,20 @@ static void endpoints(void){
     setup();hc.stride=32;disk.output=output;
     disk.rx.ep=7;output[7*32]=1;
     IsoPipe pipe={.ring=&disk.rx,.ep=7,.dma=data,.configured=1};
+    iso_layout(&pipe,96);
     iso_post(&pipe,0,96);iso_post(&pipe,1,96);
     EngineChannel *c=&disk.rx.channel;
     assert(channel_pending(c)==2);
     data[0]=42;
-    event(0,pipe.trb[0],32,1,7,26u<<24);
+    assert(pipe.posted[0]);
+    event(0,(UINTN)pipe.ring->p[pipe.posted[0]-1],32,1,7,26u<<24);
     event(1,(UINTN)commands[0],33,2,0,1u<<24);
     event(2,(UINTN)commands[0],33,1,0,1u<<24);
     event(3,(UINTN)commands[1],33,1,0,1u<<24);
     assert(iso_close(&disk,&pipe,0)&&hc.head==4&&!channel_busy(c)&&!data[0]);
     assert((commands[0][3]>>10&63)==X_STOP_EP&&(commands[0][3]>>16&31)==7);
     assert((commands[1][3]>>10&63)==12&&!pipe.configured);
-    pipe.configured=1;
+    pipe.configured=1;disk.rx.ep=7;
     iso_post(&pipe,2,96);data[0]=42;
     event(0,(UINTN)commands[2],33,1,0,1u<<24);
     event(1,(UINTN)commands[3],33,1,0,19u<<24);
@@ -230,6 +261,7 @@ static void shutdown_hosts(void){
 }
 int main(void){
     hz=3000000000ULL;
+    queued_host();
     endpoints();
     setup();io_park=nested;
     unsigned left=0;

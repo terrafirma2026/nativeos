@@ -5,6 +5,7 @@ typedef struct {
     UINT64 due;
     unsigned power,delay,cursor;
     HubPort port[USB_HUB_PORTS+1];
+    UsbTransfer notice;
 } HubState;
 static HubState *hub_state(XSlot *s){return (void *)(s->data+1024);}
 _Static_assert(sizeof(HubState)<=2048,"hub page layout");
@@ -29,18 +30,33 @@ static int xhub_bind(XSlot *s,UsbInterface f,unsigned cfg){
     s->host->due=1;
     return 1;
 }
-// External hub ports use USB class requests and a change bitmap. There is
-// one interrupt IN transfer per hub. Consume it before borrowing the same
-// DMA page for GET_STATUS, or use a separate address while it is posted.
+// The interrupt bitmap owns a separate slice from hub control requests.
+// Dismiss stale completions after branch removal, even on rapid replug.
+static void hub_notice(UsbTransfer *t,enum UsbDeviceEvent event,unsigned got){
+    XSlot *h=t->context;
+    h->pending=0;
+    if(h->retiring)return;
+    if(event!=USB_DEV_COMPLETE){retire_branch(h->host,h->port,h->route);return;}
+    if(got)h->changes|=(t->data[0]|(got>1?t->data[1]<<8:0))&((2u<<h->ports)-1);
+    h->host->due=1;
+}
+static int hub_listen(XSlot *h){
+    UsbTransfer *t=&hub_state(h)->notice;
+    if(t->queued)return 0;
+    *t=(UsbTransfer){.data=h->data+3072,.bytes=h->packet,.context=h,.done=hub_notice};
+    if(!usb_host_enqueue(h,usb_address_from_dci(h->in),t))return 0;
+    h->pending=h->rx.active;
+    return 1;
+}
 static int hub_status(XSlot *h,unsigned port,UINT32 *status){
-    if(h->retiring||!xctrl(h,0xa3,0,port,4))return 0;
+    if(!usb_host_control(h,(UsbSetup){0xa3,0,0,port,4}))return 0;
     UINT32 st=u32le(h->data);*status=st;
     // USB 2 changes 0..4 use features 16..20. USB 3 assigns distinct
     // selectors to warm reset, link state and configuration error.
     static const UINT8 ss_features[8]={16,0,0,19,20,29,25,26};
     for(unsigned k=0;k<8;k++)if(st&(1u<<(16+k))){
         unsigned f=h->speed>=4?ss_features[k]:k<5?16+k:0;
-        if(f&&!xctrl(h,0x123,f,port,0))return 0;
+        if(f&&!usb_host_control(h,(UsbSetup){0x23,1,f,port,0}))return 0;
     }
     return 1;
 }
@@ -153,7 +169,7 @@ static void xhub_service(XSlot *h){
         if(!hub_status(h,j,&st))goto failed;
         if(!h->retiring)hub_port(h,j,st);
     }
-    if(!h->retiring&&!h->pending&&!h->changes)xinput_post(h);
+    if(!h->retiring&&!h->pending&&!h->changes&&!hub_listen(h))goto failed;
     return;
 failed:
     // A failed status endpoint cannot tell us which children are still live.

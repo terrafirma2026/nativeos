@@ -3,7 +3,7 @@
 static int bulk_resume(XSlot *s,int in){
     unsigned ep=in?s->in:s->out;
     XRing *q=in?&s->rx:&s->tx;
-    if(s->retiring||!xctrl(s,0x102,0,(ep>>1)|(in?128:0),0))return 0;
+    if(s->retiring||!xctrl(s,0x102,0,usb_address_from_dci(ep),0))return 0;
     // The stalled TD has been consumed. Reset the xHC endpoint and skip
     // the failed TD, retaining the producer cycle across a link TRB.
     if(!xep_command(s,X_RESET_EP,ep,0))return 0;
@@ -14,12 +14,14 @@ static int bulk_resume(XSlot *s,int in){
 static int xbulk(XSlot *s,int in,UINT8 *a,unsigned len){
     XRing *q=in?&s->rx:&s->tx;
     // Flash erase and cache flush can take seconds.
-    if(s->retiring||!channel_begin(&q->channel,channel_deadline(ticks(),10*hz)))return -1;
+    if(s->retiring)return -1;
     unsigned ep=in?s->in:s->out;
-    UINT64 p=xpush(q,(UINTN)a,len,(1<<10)|32|4);
+    UINT64 p=usb_host_post(q,USB_PIPE_BULK,in,a,len,channel_deadline(ticks(),10*hz));
+    if(!p)return -1;
     xkick(s,ep);
     unsigned left=0,code=xtransfer(s,q,ep,p,&left);
-    if((code==1||code==13)&&left<=len)return (int)(len-left);
+    int actual=usb_host_actual(code,left,len,in);
+    if(actual>=0)return actual;
     s->diag=code;
     if(code==6&&bulk_resume(s,in))return -2;
     return -1;

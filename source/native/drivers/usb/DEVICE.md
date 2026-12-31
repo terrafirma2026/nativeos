@@ -1,6 +1,6 @@
 # USB device functions
 
-Include [device.h](device.h) from built-in C code. Call `usb_device_port()` on the I/O foreground after controller discovery. A null result means no device controller is ready. The Pi 4 backend uses USB-C. The USB-A host stack runs independently.
+See the [shared USB transfer engine](README.md) for host pipes, hubs and DMA ownership. Include [device.h](device.h) from built-in C code. Call `usb_device_port()` on the I/O foreground after controller discovery. A null result means no device controller is ready. The Pi 4 backend uses USB-C. The USB-A host stack runs independently.
 
 ## Register a function
 
@@ -29,9 +29,9 @@ Call `submit(out_address, ep->payload)` to arm a receive. After a successful sub
 
 ## Queue DMA transfers
 
-Use `port->enqueue(address, &request)` for a stream. Each endpoint direction has room for 16 caller-owned requests including the active one. The driver arms the next request before invoking the completed request's `done` callback. It uses the supplied data buffer directly. The engine allocates no payload storage.
+Use `port->enqueue(address, &request)` for a stream. Each endpoint direction has its own FIFO of caller-owned requests. Queue depth depends on the memory the caller supplies. The driver arms the next request before invoking the completed request's `done` callback. It uses the supplied data buffer directly. The engine allocates no payload storage.
 
-- Zero-initialize each `UsbDeviceTransfer`. Set `data`, `bytes`, `done` and optionally `context`. Use separate DMA-accessible buffers aligned and padded to 64-byte cache lines. Keep the request and its entire buffer unchanged until `done`. A zero return leaves the request with its current owner.
+- Zero-initialize each `UsbTransfer`. Set `data`, `bytes`, `done` and optionally `context`. Use separate DMA-accessible buffers aligned and padded to 64-byte cache lines. Keep the request and its entire buffer unchanged until `done`. A zero return leaves the request with its current owner.
 - A bulk request can span multiple packets up to the smaller of `caps.max_bytes` and `caps.max_packets * ep->size`. Queue a separate zero-byte IN request with a valid buffer when the protocol needs a terminating zero-length packet.
 - OUT requests need positive whole-packet capacity. A short packet ends the request. The callback reports actual bytes. Each periodic request covers at most one service interval. For high-speed interrupt and isochronous endpoints the engine decodes up to three transactions per microframe from `wMaxPacketSize`. The default alternate setting cannot reserve isochronous bandwidth or interrupt payloads above 64 bytes.
 - Use one submission method at a time on each endpoint. Queued requests receive completion through `done`. The profile event callback receives single-buffer completions and bus events. Cancellation, reset and detach return queued requests in order with `USB_DEV_CANCELLED`. On transfer failure the head receives `USB_DEV_ERROR` and remaining requests are cancelled. Wait for all cancellation callbacks to return before restarting that endpoint.
@@ -48,9 +48,9 @@ Use `port->enqueue(address, &request)` for a stream. Each endpoint direction has
 | `USB_DEV_RESET`, `USB_DEV_DETACH` | 0 | 0 |
 | `USB_DEV_SUSPEND`, `USB_DEV_RESUME` | 0 | 0 |
 
-Callbacks run in the foreground. Keep them short. Defer profile and connection changes until the callback returns. A reset or detach invalidates every active endpoint at once. Reacquire endpoint pointers after configuration or interface changes. A controller stop timeout withdraws the port. Keep the arena reserved on that fault until hardware reset.
+Callbacks run in the foreground. Keep them short. Defer profile and connection changes until the callback returns. A reset or detach invalidates every active endpoint at once. Keep queued requests, callback contexts and data alive through their individual returns, which can span several turns. Reacquire endpoint pointers after configuration or interface changes. A controller stop timeout withdraws the port. Keep the arena reserved on that fault until hardware reset.
 
-Use `cancel(address)` to request an asynchronous stop. Wait for the event before reusing storage. Call `halt(address, 1)` or `halt(address, 0)` on an idle bulk or interrupt endpoint. Cancel outstanding packets before `connect(0)`. A busy disconnect returns zero. Remote wake requires configuration attribute bit 5, host permission and at least 5 ms of suspend. A successful `wake()` starts a timed pulse.
+Use `cancel(address)` to request an asynchronous stop. Wait for the event before reusing storage. Call `halt(address, 1)` or `halt(address, 0)` on an idle bulk or interrupt endpoint. Cancel outstanding packets before `connect(0)`. A disconnect returns zero while DMA or callback returns are outstanding. Remote wake requires configuration attribute bit 5, host permission and at least 5 ms of suspend. A successful `wake()` starts a timed pulse.
 
 ## Control transfers and limits
 

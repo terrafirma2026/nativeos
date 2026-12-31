@@ -3,6 +3,7 @@
 #ifndef NATIVE_USB_CONFIG_H
 #define NATIVE_USB_CONFIG_H
 #include <stdint.h>
+#include "transfer.h"
 #include "route.h"
 #include "audio_format.h"
 enum { USB_AUDIO=1, USB_HID=3, USB_STORAGE=8, USB_HUB=9 };
@@ -26,6 +27,15 @@ static int usb_interval(unsigned speed,unsigned b,unsigned *exp){
         *exp=b-1;
     }
     return 1;
+}
+// xHCI speed IDs 1, 2 and 3 select full, low and high speed respectively.
+// The active class matcher consumes only alternate zero. Larger periodic
+// payloads must be selected explicitly through an alternate setting.
+static inline unsigned usb_host_payload(const uint8_t *p,unsigned speed,unsigned alt){
+    if(!speed||speed>3)return 0;
+    int bytes=usb_payload(p,speed==3,alt,3);
+    if(bytes<=0||(speed==2&&((p[3]&3)!=USB_PIPE_INTERRUPT||bytes>8)))return 0;
+    return (unsigned)bytes;
 }
 static int usb_config(UsbConfig *cfg,const uint8_t *a,unsigned n,unsigned speed,unsigned route){
     *cfg=(UsbConfig){0};
@@ -65,7 +75,7 @@ static int usb_config(UsbConfig *cfg,const uint8_t *a,unsigned n,unsigned speed,
             if(b[1]!=5)continue;
             if(b[0]<7)return 0;
             if((b[3]&3)!=(f.cls==USB_STORAGE?2:3))continue;
-            unsigned ep=(b[2]&15)*2+(b[2]>>7),bytes=b[4]|(unsigned)b[5]<<8;
+            unsigned ep=usb_dci(b[2]),bytes=speed<=3?usb_host_payload(b,speed,0):usb_word(b+4);
             if(ep<2||(b[2]&0x70)||!bytes||bytes>1024)return 0;
             if((ep&1)&&!f.in){
                 unsigned exp=0;

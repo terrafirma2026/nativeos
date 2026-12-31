@@ -39,7 +39,7 @@ static void dwc_open(unsigned iface,unsigned alt){
         if(!ep->size||udc.owner[i]!=iface)continue;
         unsigned ctl=DWC_ACTIVE|DWC_SNAK|ep->size|(ep->type<<18);
         if(i<16)ctl|=dwc.fifo[i]<<22;
-        if(ep->type==USB_DEVICE_ISO)dwc.iso|=1u<<i;
+        if(ep->type==USB_PIPE_ISO)dwc.iso|=1u<<i;
         else ctl|=DWC_DATA0;
         usb_write(dwc_reg(i)+8,~0u);
         usb_write(dwc_reg(i),ctl);
@@ -123,7 +123,7 @@ static void dwc_bus_reset(void){
     for(unsigned i=1;i<32;i++)if(udc.ep[i].size){
         usb_write(dwc_reg(i),0);usb_write(dwc_reg(i)+8,~0u);
         dwc_clear_ep(i);
-        usb_queue_drain(&udc.queue[i],USB_DEV_CANCELLED);
+        usb_queue_retire(&udc.returns,&udc.queue[i],USB_DEV_CANCELLED,0);
     }
     usb_write(DWC_IN+8,~0u);usb_write(DWC_OUT+8,~0u);
     usb_write(0x810,15);usb_write(0x814,15);
@@ -133,6 +133,7 @@ static void dwc_bus_reset(void){
 static int dwc_connect(int on){
     if(usb.phase!=DWC_READY||!udc.profile.device||!!on==udc.port.connected)return 0;
     if(!on){
+        if(udc.returns.first)return 0;
         for(unsigned i=1;i<32;i++)if(udc.ep[i].busy)return 0;
         usb_write(DWC_MASK,0);usb_write(DWC_CTL,DWC_DISCONNECT);
         udc.port.connected=0;dwc_bus_reset();

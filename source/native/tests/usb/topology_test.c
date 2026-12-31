@@ -95,7 +95,7 @@ static void hub(void){
     XHost hc={.op=(void*)regs,.intr=(void*)intr,.db=(void*)db,.events=events,
               .cycle=1,.state=X_RUNNING,.mode=1,.used=1};
     XSlot h={.host=&hc,.cls=USB_HUB,.ready=1,.ports=3,.slot=1,.data=data,
-             .packet=1,.in=3,.ep0={control,0,1},.rx={interrupt,0,1}};
+             .packet=1,.in=3,.ep0={control,0,1},.rx={.p=interrupt,.cycle=1,.ep=3,.payload=1,.kind=USB_PIPE_INTERRUPT}};
     XSlot *slot=&h;hc.slots_used=&slot;
     HubState *b=hub_state(&h);
     b->power=1;b->delay=40;
@@ -123,6 +123,7 @@ static void hub(void){
     data[3072]=0xfe;
     assert(channel_pending(&h.rx.channel)==1);
     xinput_event(&hc,h.pending,h.slot,h.in,1,0);
+    usb_dispatch(&host_returns);
     assert(!channel_busy(&h.rx.channel));
     assert(h.changes==14&&!h.pending&&hub_due(&h)==1);
     assert(hub_pick(&h,1)==1);h.changes|=2;

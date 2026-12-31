@@ -1,13 +1,14 @@
 // Portable USB 2.0 request engine. The controller owns packet DMA and status stages.
 #pragma once
-#include "device_queue.h"
+#include "device.h"
 #include <string.h>
 
 enum { USB_APPLY_CONFIG=1, USB_APPLY_ALT, USB_APPLY_HALT };
 typedef struct {
     UsbDevicePort port;
     UsbDeviceProfile profile;
-    UsbDeviceQueue queue[32];
+    UsbQueue queue[32];
+    UsbDispatch returns;
     UsbDeviceEndpoint ep[32]; // IN bits 0..15, OUT bits 16..31
     uint8_t owner[32],alt[16];
     const uint8_t *config;
@@ -16,25 +17,21 @@ typedef struct {
     uint8_t action,other,test;
 } UsbFunction;
 
-static inline unsigned usb_word(const uint8_t *p){return p[0]|((unsigned)p[1]<<8);}
 static inline unsigned usb_slot(unsigned a){return (a&15)+(a&128?0:16);}
 static inline unsigned usb_address(unsigned i){return (i&15)|(i<16?128:0);}
-static inline int usb_valid_ep(unsigned a){return !(a&~0x8fu)&&(a&15);}
 static inline void usb_notify(UsbFunction *f,enum UsbDeviceEvent e,unsigned k,unsigned v){
     if(f->profile.event)f->profile.event(f->profile.context,e,k,v);
 }
-// USB 2.0 table 9-14. The upper bits encode additional transactions, not bytes.
-static unsigned usb_payload(const uint8_t *p,int high,unsigned limit){
-    unsigned t=p[3]&3,w=usb_word(p+4),n=w&2047,m=1+(w>>11),interval=p[6];
-    if(!n||!usb_valid_ep(p[2])||!t||m>limit||m>3)return 0;
-    if(t==USB_DEVICE_ISO){
-        if((p[3]&192)||(p[3]&48)==48)return 0;
-    }else if(p[3]&252)return 0;
-    if(t==USB_DEVICE_BULK)return (high?w==512:w==8||w==16||w==32||w==64)?w:0;
-    if(!interval||((high||t==USB_DEVICE_ISO)&&interval>16))return 0;
-    if(!high)return w<=(t==USB_DEVICE_ISO?1023:64)?w:0;
-    if(n>1024||(m>1&&interval!=1)||(m==2&&n<513)||(m==3&&n<683))return 0;
-    return n*m;
+// The host chooses OUT length. Reserve complete receive packets and one
+// service interval for periodic transfers. Direct submits use the arena.
+static inline int usb_device_accept(UsbFunction *f,unsigned i,UsbTransfer *r,unsigned bytes){
+    UsbDeviceEndpoint *ep=&f->ep[i];
+    const UsbDeviceCaps *caps=&f->port.caps;
+    UsbQueue *q=&f->queue[i];
+    if(ep->halted||!ep->size||bytes>caps->max_bytes||bytes>caps->max_packets*ep->size||
+       (i>=16&&(!bytes||bytes%ep->size))||(ep->type!=USB_PIPE_BULK&&bytes>ep->payload))return 0;
+    if(!r)return !ep->busy&&!q->first&&bytes<=ep->payload;
+    return (!ep->busy||q->head)&&usb_queue_push(q,r);
 }
 // Reserve the largest packet for each endpoint across speeds and alternate settings.
 // Interfaces may share an address only across alternate settings of the same interface.
@@ -55,12 +52,8 @@ static int usb_tree(const UsbDeviceCaps *c,UsbDescriptor tree,int high,uint16_t 
             if(!p[3])defaults|=1u<<iface;
         }else if(p[1]==5){
             if(p[0]<7||!left)return 0;
-            unsigned n=usb_payload(p,high,c->transactions);
-            unsigned type=p[3]&3;
-            int disabled=!alt&&type==USB_DEVICE_ISO&&!usb_word(p+4)&&usb_valid_ep(p[2])&&
-                         p[6]&&p[6]<=16&&!(p[3]&192)&&(p[3]&48)!=48;
-            if((!n&&!disabled)||n>c->max_bytes||
-               (!alt&&((type==USB_DEVICE_ISO&&n)||(type==USB_DEVICE_INTERRUPT&&n>64))))return 0;
+            int n=usb_payload(p,high,alt,c->transactions);
+            if(n<0||(unsigned)n>c->max_bytes)return 0;
             unsigned i=usb_slot(p[2]),bit=1u<<i;
             if(!(((unsigned)c->out<<16|c->in)&bit)||(seen&bit)||
                ((used&bit)&&owner[i]!=iface))return 0;
@@ -70,6 +63,7 @@ static int usb_tree(const UsbDeviceCaps *c,UsbDescriptor tree,int high,uint16_t 
     }
     return !left&&defaults==(1u<<interfaces)-1;
 }
+static inline unsigned usb_device_stride(unsigned n){return (n+63)&~63u;}
 static int usb_plan(const UsbDeviceCaps *c,const UsbDeviceProfile *p,uint16_t *need){
     if(!p||!p->device||!p->full||!p->count||p->count>255||
        (c->high_speed&&!p->high)||p->device[0]!=18||p->device[1]!=1||
@@ -84,7 +78,7 @@ static int usb_plan(const UsbDeviceCaps *c,const UsbDeviceProfile *p,uint16_t *n
     }
     unsigned bytes=0,tx=0;
     for(unsigned i=0;i<32;i++)if(need[i]){
-        bytes+=(need[i]+63)&~63u;
+        bytes+=usb_device_stride(need[i]);
         tx+=i<16;
     }
     return tx<=c->tx_fifos&&(!bytes||(p->arena&&!((uintptr_t)p->arena&63)&&bytes<=p->bytes));
@@ -144,7 +138,7 @@ static int usb_request(UsbFunction *f,uint8_t *data){
         if(!d->address||!n||(v>>8)<1||(v>>8)>3||((v>>8)!=3&&x))return -1;
         break;
     case 0x0c82: // SYNCH_FRAME needs the function's pattern start frame
-        if(!active||ep->type!=USB_DEVICE_ISO||v||n!=2)return -1;
+        if(!active||ep->type!=USB_PIPE_ISO||v||n!=2)return -1;
         break;
     case 0x0500:
         if(v>127||x||n||d->configured)return -1;
@@ -167,7 +161,7 @@ static int usb_request(UsbFunction *f,uint8_t *data){
         if(v!=1||x||n||!f->config||!(f->config[7]&32))return -1;
         d->wakeup=s->request==3;return 0;
     case 0x0102:case 0x0302:
-        if(v||n||!active||ep->type==USB_DEVICE_ISO)return -1;
+        if(v||n||!active||ep->type==USB_PIPE_ISO)return -1;
         f->action=USB_APPLY_HALT;return 0;
     case 0x0a81:
         if(!iface||v||n!=1)return -1;
