@@ -117,10 +117,10 @@ static void open_desktop(void){
 }
 void multiboot_main(uint8_t *mb){
     mb_log("NativeOS i686\n");
-    mb_parse(mb);
+    mb_parse(mb,32);
     acpi_root(info.root);
     acpi_power_prepare();
-    mb_memory(admit_ram,1ULL<<32);
+    mb_memory(admit_ram);
     boot_pages=((uintptr_t)image_end-0x200000+4095)/4096;
     if(info.wall)boot_pages+=1920*1080*4/4096;
     pc_input();

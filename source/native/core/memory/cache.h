@@ -9,9 +9,9 @@ static unsigned frame_type=MT_UNKNOWN;
 static uint64_t cache_excluded;
 static uint64_t frame_bytes(void){return (uint64_t)screen.pitch*screen.height*4;}
 static void cache_snapshot(MemoryTypes *m,CpuId cpu){
-    if((cpu.d&0x11020)!=0x11020||
-       cpu_leaf(0x80000000,0).a<0x80000008)return;
-    unsigned bits=cpu_leaf(0x80000008,0).a&255;
+    if((cpu.d&0x11020)!=0x11020)return;
+    unsigned bits=cpu_physical_bits();
+    if(!bits)return;
     uint64_t cr0,cr3,cr4;
     __asm__ volatile("mov %%cr0,%0;mov %%cr3,%1;mov %%cr4,%2":"=r"(cr0),"=r"(cr3),"=r"(cr4));
     if((cr0&(3ULL<<29))||(cr4&(1u<<12)))return;
@@ -41,7 +41,6 @@ static void cache_init(void){
     (void)inherited_types;
 #endif
     cache_snapshot(&policy,cpu);
-    if(policy.root)frame_type=span_type(&policy,(uintptr_t)screen.pixels,frame_bytes());
 }
 static int display_mapping(uint64_t address,uint64_t bytes,int registers){
     unsigned type=span_type(mapping_types,address,bytes);

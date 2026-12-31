@@ -2,6 +2,10 @@
 #include <stdio.h>
 #include <assert.h>
 #include "native.c"
+#include "boot/multiboot/info.h"
+#include "boot/multiboot/paging.h"
+char image_end[1];
+_Alignas(4096) uint64_t tables[512];
 static uint64_t pml4[512] __attribute__((aligned(4096)));
 static uint64_t pdpt[512] __attribute__((aligned(4096)));
 static uint64_t pd[512] __attribute__((aligned(4096)));
@@ -71,6 +75,40 @@ static void test_large(void){
     __builtin_memset(pd,0,sizeof pd);__builtin_memset(pt,0,sizeof pt);
     puts("PASS 2 MiB and 1 GiB promotion, private path, holes, permissions and cache attributes");
 }
+static void frame_tag(unsigned bits,unsigned upper,unsigned limit){
+    // A 1024-pixel row with 64 bytes of padding, starting inside a PCI aperture.
+    static uint32_t tags[]={
+        96,0, 6,40,24,0, 0x100000,0,0x4000000,0,1,0,
+        8,38,0x10104,0,4160,1024,768,0x120,0x08080810,0x800, 0,8
+    };
+    tags[15]=upper;
+    info=(BootInfo){0};
+    screen=(Display){0};
+    mb_parse((const uint8_t *)tags,bits);
+    uint64_t end=1ULL<<limit,bytes=frame_bytes();
+    assert(mb_range(end-bytes,bytes)&&!mb_range(end-bytes+4,bytes));
+}
+static void test_high_frame(void){
+    frame_tag(0,0,32);
+    frame_tag(32,0,32);
+    frame_tag(52,0x3800,47);
+    frame_tag(46,0x3800,46);
+    uint64_t fb=0x380000010104ULL,bytes=4160*768;
+    assert((uintptr_t)screen.pixels==fb&&screen.pitch==1040&&frame_bytes()==bytes);
+    assert(info.reserved[2].first==(fb&~4095ULL)&&info.reserved[2].end==((fb+bytes+4095)&~4095ULL));
+    assert(!mb_range(UINT64_MAX-3,bytes)&&!mb_range(fb,0));
+    used_ranges=managed=available=0;
+    policy=(MemoryTypes){0};
+    assert(pages_add((uintptr_t)copy_tables,2));
+    inherited_types=(MemoryTypes){.root=(uintptr_t)tables,.mask=(1ULL<<46)-4096,.def=MT_UC,.pat=MT_WB};
+    mapping_types=&inherited_types;
+    assert(span_type(mapping_types,fb,bytes)==MT_UNKNOWN);
+    assert(mb_map_range(fb,bytes)&&!available);
+    display_cache_start();
+    assert(frame_type==MT_UC&&mb_map_range(fb,bytes));
+    assert(!mb_map_range(1ULL<<46,4096));
+    puts("PASS high Multiboot framebuffer, padded pitch, physical bounds and cache detection");
+}
 int main(void){
     test_large();
     test_boot_ram();
@@ -126,4 +164,5 @@ int main(void){
     pdpt[2]=pdpt[1];
     assert(!scan_pat(&policy,&region,policy.root,0,39));
     puts("PASS 4K/2M/1G pages, PAT, MTRR boundaries, WB-only pool and MMIO guards");
+    test_high_frame();
 }

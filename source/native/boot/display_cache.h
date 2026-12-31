@@ -74,7 +74,13 @@ static int display_clone(MemoryTypes *m,DisplayRange s,uint64_t *root,unsigned s
 static int display_aperture(uint64_t fb,uint64_t bytes){
     for(unsigned i=0;i<device_count;i++){
         const Device *d=devices+i;
-        if(!d->assigned||d->class_rev>>24!=3)continue;
+        if(d->class_rev>>24!=3)continue;
+#ifdef NATIVE_MULTIBOOT
+        // The boot display stays live. Check memory decoding without resizing its BARs.
+        if(!(pci_read(d->key,4)&2))continue;
+#else
+        if(!d->assigned)continue;
+#endif
 #ifdef NATIVE_VM_TEST
         if(d->id==0x11111234&&pci_base(d,0)==fb&&bytes<=16*1024*1024)return 1;
 #endif
@@ -86,6 +92,8 @@ static int display_aperture(uint64_t fb,uint64_t bytes){
 }
 static void display_cache_start(void){
     uint64_t fb=(uintptr_t)screen.pixels,bytes=frame_bytes();
+    // The Multiboot framebuffer may only have become addressable after boot_ram.
+    if(mapping_types->root)frame_type=span_type(mapping_types,fb,bytes);
     if(!policy.root||frame_type!=MT_UC||!bytes||bytes>64*1024*1024||
        ((fb|bytes)&4095)||!display_aperture(fb,bytes)||!worker_count)return;
     uint64_t cr3,cr4;

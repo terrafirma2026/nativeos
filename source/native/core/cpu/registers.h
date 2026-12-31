@@ -7,6 +7,11 @@ static CpuId cpu_leaf(uint32_t leaf,uint32_t sub){
                      :"a"(leaf),"c"(sub):"memory");
     return r;
 }
+static inline unsigned cpu_physical_bits(void){
+    if(cpu_leaf(0x80000000,0).a<0x80000008)return 0;
+    unsigned bits=cpu_leaf(0x80000008,0).a&255;
+    return bits>=32&&bits<=52?bits:0;
+}
 static inline uint64_t cpu_counter(uint32_t reg){
     uint32_t a,d;
     __asm__ volatile("rdmsr":"=a"(a),"=d"(d):"c"(reg):"memory");

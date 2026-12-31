@@ -2,7 +2,7 @@
 #include "paging.h"
 #else
 static int mb_map_range(uint64_t base,uint64_t bytes){
-    return base<=UINT32_MAX&&bytes<=0x100000000ULL-base;
+    return mb_range(base,bytes);
 }
 #endif
 // No EFI PCI I/O handles on this path. Size only assigned memory BARs
@@ -19,7 +19,7 @@ static void mb_bars(Device *d){
             int wide=(raw&7)==4;
             if(wide&&i==5)break;
             UINT64 base=pci_base(d,i);
-            if(base>=0x100000&&base<(1ULL<<47)&&!(raw&3)){
+            if(base>=0x100000&&base<info.limit&&!(raw&3)){
                 pci_write32(key,off,~0u);
                 if(wide)pci_write32(key,off+4,~0u);
                 UINT64 mask=pci_read(key,off)&~15u;
@@ -27,7 +27,7 @@ static void mb_bars(Device *d){
                 if(wide)pci_write32(key,off+4,d->bar[i+1]);
                 pci_write32(key,off,raw);
                 UINT64 size=~mask+1;
-                if(size&&!(size&(size-1))&&!(base&(size-1))&&size<=(1ULL<<47)-base&&mb_map_range(base,size)){
+                if(size&&!(size&(size-1))&&!(base&(size-1))&&mb_map_range(base,size)){
                     d->length[i]=size;d->assigned=1;
                 }
             }

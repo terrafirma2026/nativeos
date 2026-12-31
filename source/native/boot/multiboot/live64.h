@@ -64,7 +64,7 @@ static void mb_processors(void){
 static void mb_exception(void){mb_fail("CPU exception");}
 void multiboot_main(uint8_t *mb){
     mb_log("NativeOS x86-64\n");
-    mb_parse(mb);
+    mb_parse(mb,cpu_physical_bits());
     acpi_root(info.root);
     acpi_power_prepare();
     if(cpu_leaf(0x80000000,0).a>=0x80000004)cpu_brand((uint8_t*)hardware.processor);
@@ -84,7 +84,7 @@ void multiboot_main(uint8_t *mb){
         cp(seed_data,info.catalog,info.catalog_size);
         seed_size=info.catalog_size;
     }
-    mb_memory(mb_extent,1ULL<<47);
+    mb_memory(mb_extent);
     boot_pages=((uintptr_t)image_end-0x200000+4095)/4096+worker_count;
     if(info.wall)boot_pages+=1920*1080*4/4096;
     // Multiboot supplies no IDT. Set a non-returning exception gate first.

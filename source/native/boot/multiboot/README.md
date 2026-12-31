@@ -43,8 +43,10 @@ use the same two desktop slots on all three boot paths.
 ## Hardware and input
 
 Limine ends boot services and hands Native a Multiboot2 memory map, ACPI
-tables, a 32-bit RGB framebuffer below 4 GiB and the Live assets. The desktop
-uses the supplied framebuffer dimensions at 100%. The Live FAT16 workspace
+tables, a 32-bit RGB framebuffer and the Live assets. The x86-64 build maps
+the framebuffer at its reported physical address, including above 4 GiB.
+On i686 the whole framebuffer must fit below 4 GiB. Both builds use the
+reported row pitch and display dimensions at 100%. The Live FAT16 workspace
 occupies 32 MiB of RAM and clears at shutdown.
 
 Both builds share PCI discovery, xHCI rings, hub enumeration, HID descriptors,

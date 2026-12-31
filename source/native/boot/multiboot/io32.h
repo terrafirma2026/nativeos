@@ -20,8 +20,8 @@ static void cache_direct(unsigned features){
     __asm__ volatile("mov %%cr0,%0":"=r"(cr0));
     // No paging or PAT translation on this path. Require enabled caches.
     if((cr0&0xe0000000u)||!(features&(1u<<12)))return;
-    unsigned bits=features&64?36:32;
-    if(cpu_leaf(0x80000000,0).a>=0x80000008)bits=cpu_leaf(0x80000008,0).a&255;
+    unsigned bits=cpu_physical_bits();
+    if(!bits)bits=features&64?36:32;
     if(mtrr_snapshot(&physical_types,bits))mapping_types=&physical_types;
 }
 static int cache_dma(const void *p,UINT64 n,int strict){

@@ -22,6 +22,9 @@ static void boot_ram(const EFI_MEMORY_DESCRIPTOR *map,UINTN bytes,UINTN stride){
 static __attribute__((noreturn)) void native_start(EFI_MEMORY_DESCRIPTOR *map,UINTN bytes,UINTN ds){
     cache_init();
     boot_ram(map,bytes,ds);
+#ifdef NATIVE_MULTIBOOT
+    if(!mb_map_range((uintptr_t)screen.pixels,frame_bytes()))mb_fail("Cannot map framebuffer");
+#endif
     iommu_start(map,bytes,ds);
     pci_discover();
 #ifdef NATIVE_MULTIBOOT
