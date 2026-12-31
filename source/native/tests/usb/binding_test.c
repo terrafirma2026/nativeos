@@ -24,7 +24,6 @@ static const uint8_t mouse[]={5,1,9,2,161,1,9,48,9,49,117,8,149,2,129,6,192};
 static unsigned desc_fail,refuse[2],request[2],detach;
 static int xctrl(XSlot *s,unsigned req,unsigned val,unsigned index,unsigned bytes){
     assert(!s->retiring);
-    if(req==0x900)return 1;
     if(req==0x681){
         assert(val==0x2200);
         if(detach)s->retiring=1;
@@ -60,7 +59,7 @@ static XSlot slot;
 static int bind_device(const UsbConfig *cfg){
     slot=(XSlot){.data=page};
     request[0]=request[1]=0;
-    return xhid(&slot,cfg,1);
+    return xhid(&slot,cfg);
 }
 int main(void){
     UsbConfig c={.count=2,.hid={

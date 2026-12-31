@@ -9,14 +9,23 @@ typedef struct {
 } HubState;
 static HubState *hub_state(XSlot *s){return (void *)(s->data+1024);}
 _Static_assert(sizeof(HubState)<=2048,"hub page layout");
-static int xhub_bind(XSlot *s,UsbInterface f,unsigned cfg){
-    if(!xring(s->host,&s->rx)||!xctrl(s,0x900,cfg,0,0))return 0;
-    s->packet=f.bytes<2?f.bytes:2;
+// The interrupt bitmap owns a separate slice from hub control requests.
+// Dismiss stale completions after branch removal, even on rapid replug.
+static void hub_notice(UsbTransfer *t,enum UsbDeviceEvent event,unsigned got){
+    XSlot *h=t->context;
+    if(h->retiring)return;
+    if(event!=USB_DEV_COMPLETE){retire_branch(h->host,h->port,h->route);return;}
+    if(got)h->changes|=(t->data[0]|(got>1?t->data[1]<<8:0))&((2u<<h->ports)-1);
+    h->host->due=1;
+}
+static int xhub_bind(XSlot *s,UsbInterface f){
+    if(!xring(s->host,&s->rx))return 0;
+    unsigned bytes=f.bytes<2?f.bytes:2;
     unsigned ss=s->speed>=4;
     if(ss&&!xctrl(s,0xc20,usb_depth(s->route),0,0))return 0;
     UINT8 *a=s->data;
     if(!xctrl(s,0x6a0,ss?0x2a00:0x2900,0,ss?12:7)||
-       a[1]!=(ss?0x2a:0x29)||!a[2]||a[2]>USB_HUB_PORTS||s->packet*8<=a[2])return 0;
+       a[1]!=(ss?0x2a:0x29)||!a[2]||a[2]>USB_HUB_PORTS||bytes*8<=a[2])return 0;
     s->ports=a[2];
     unsigned delay=a[5]*2+20;
     UINT32 *slot=xcontext(s,0,0);
@@ -26,26 +35,9 @@ static int xhub_bind(XSlot *s,UsbInterface f,unsigned cfg){
     if(!xcommit_endpoints(s))return 0;
     // Power one port per topology turn. Start power-good timing only
     // after the last successful request, before any port status reads.
-    *hub_state(s)=(HubState){.power=1,.delay=delay};
+    *hub_state(s)=(HubState){.power=1,.delay=delay,
+        .notice={.data=s->data+3072,.bytes=bytes,.context=s,.done=hub_notice}};
     s->host->due=1;
-    return 1;
-}
-// The interrupt bitmap owns a separate slice from hub control requests.
-// Dismiss stale completions after branch removal, even on rapid replug.
-static void hub_notice(UsbTransfer *t,enum UsbDeviceEvent event,unsigned got){
-    XSlot *h=t->context;
-    h->pending=0;
-    if(h->retiring)return;
-    if(event!=USB_DEV_COMPLETE){retire_branch(h->host,h->port,h->route);return;}
-    if(got)h->changes|=(t->data[0]|(got>1?t->data[1]<<8:0))&((2u<<h->ports)-1);
-    h->host->due=1;
-}
-static int hub_listen(XSlot *h){
-    UsbTransfer *t=&hub_state(h)->notice;
-    if(t->queued)return 0;
-    *t=(UsbTransfer){.data=h->data+3072,.bytes=h->packet,.context=h,.done=hub_notice};
-    if(!usb_host_enqueue(h,usb_address_from_dci(h->in),t))return 0;
-    h->pending=h->rx.active;
     return 1;
 }
 static int hub_status(XSlot *h,unsigned port,UINT32 *status){
@@ -121,7 +113,7 @@ static UINT64 hub_due(XSlot *h){
     HubState *b=hub_state(h);
     if(b->power)return 1;
     if(b->due)return b->due;
-    if(h->changes||!h->pending)return 1;
+    if(h->changes||!b->notice.queued)return 1;
     UINT64 next=0;
     for(unsigned j=1;j<=h->ports;j++){
         UINT64 due=hub_deadline(h,b->port+j);
@@ -169,7 +161,8 @@ static void xhub_service(XSlot *h){
         if(!hub_status(h,j,&st))goto failed;
         if(!h->retiring)hub_port(h,j,st);
     }
-    if(!h->retiring&&!h->pending&&!h->changes&&!hub_listen(h))goto failed;
+    if(!h->retiring&&!b->notice.queued&&!h->changes&&
+       !usb_host_enqueue(h,usb_address_from_dci(h->in),&b->notice))goto failed;
     return;
 failed:
     // A failed status endpoint cannot tell us which children are still live.

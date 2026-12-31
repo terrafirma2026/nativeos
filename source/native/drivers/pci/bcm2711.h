@@ -13,7 +13,7 @@ static void pi_host_map(const void *dt,int node,uintptr_t rc,unsigned slot){
         if(fdt32_to_cpu(p[i+3])==pin&&!p[i+5])irq=fdt32_to_cpu(p[i+6])+32;
     if(irq<32||irq>=1020)return;
     p=fdt_getprop(dt,node,"dma-ranges",&len);
-    if(!p||len!=28||cells(p+1,2)||cells(p+3,2)||cells(p+5,2)<(64u<<20))return;
+    if(!p||len!=28||cells(p+1,2)||cells(p+3,2)||cells(p+5,2)<IO_END)return;
     p=fdt_getprop(dt,node,"ranges",&len);
     if(!p||len!=28||fdt32_to_cpu(p[0])!=0x2000000||cells(p+5,2)<(1u<<20))return;
     uint64_t bus=cells(p+1,2),cpu=cells(p+3,2);

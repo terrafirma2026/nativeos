@@ -1,13 +1,12 @@
 // One page per active direction. Size the slices from the endpoint's service
 // payload. The xHCI ring position maps directly back to an outstanding slice.
 enum { ISO_PAGE=4096, ISO_ALIGNMENT=64, ISO_SLICES=ISO_PAGE/ISO_ALIGNMENT };
-_Static_assert(X_RING_DATA<=255&&ISO_SLICES<=255,"ISO indices must fit a byte");
+_Static_assert((unsigned)ISO_SLICES<=X_STREAM_SLICES,"ISO page exceeds stream index");
 typedef struct {
     XRing *ring;
     UINT8 *dma;
     UINT16 length[ISO_SLICES];
-    UINT8 posted[ISO_SLICES]; // ring index + 1, zero means available
-    UINT8 slice[X_RING_DATA];
+    XStream stream;
     unsigned ep,configured,fault,stride,depth,packet;
 } IsoPipe;
 static void iso_layout(IsoPipe *q,unsigned packet){
@@ -49,21 +48,14 @@ failed:
     q->fault=1;return 0;
 }
 static void iso_post(IsoPipe *q,unsigned i,unsigned bytes){
-    if(i>=q->depth||bytes>q->packet||q->posted[i]||!q->configured||q->fault)return;
-    unsigned tail=q->ring->tail;
-    if(!usb_host_post(q->ring,USB_PIPE_ISO,q->ep&1,iso_buffer(q,i),bytes,0))return;
-    q->length[i]=bytes;q->posted[i]=tail+1;q->slice[tail]=i;
+    if(i>=q->depth||bytes>q->packet||!q->configured||q->fault)return;
+    if(usb_stream_post(q->ring,&q->stream,i,iso_buffer(q,i),bytes))q->length[i]=bytes;
 }
 static int iso_complete(IsoPipe *q,UINT64 ptr,unsigned result,unsigned left,unsigned *bytes){
-    if(!ptr||!q->configured)return -1;
-    UINT64 offset=ptr-(UINTN)q->ring->p;
-    if(offset>=X_RING_DATA*sizeof(XTrb)||offset%sizeof(XTrb))return -1;
-    unsigned slot=offset/sizeof(XTrb),i=q->slice[slot];
-    if(i>=q->depth||q->posted[i]!=slot+1)return -1;
-    EngineChannel *c=&q->ring->channel;
-    if(!channel_retire(c,channel_ticket(c)))return -1;
-    q->posted[i]=0;
+    if(!q->configured)return -1;
+    int i=usb_stream_retire(q->ring,&q->stream,ptr);
+    if(i<0)return -1;
     int actual=usb_host_actual(result,left,q->length[i],q->ep&1);
     if(actual<0)return -2;
-    *bytes=actual;return (int)i;
+    *bytes=actual;return i;
 }

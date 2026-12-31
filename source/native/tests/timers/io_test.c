@@ -129,7 +129,7 @@ static void usb_backlog(XHost *hc){
     puts("PASS xHCI target and batch limit preserve pending events without a second IRQ");
 }
 static void usb_timeout(XHost *hc){
-    XSlot hub={.host=hc,.ready=1,.port=2,.route=1,.pending=123};
+    XSlot hub={.host=hc,.ready=1,.port=2,.route=1,.key_pending=123};
     XSlot child={.host=hc,.ready=1,.port=2,.route=0x21,.probe_due=42};
     XSlot peer={.host=hc,.ready=1,.port=2,.route=3};
     XSlot *slots[]={&hub,&child,&peer};
@@ -138,7 +138,7 @@ static void usb_timeout(XHost *hc){
     assert(channel_begin(&hub.ep0.channel,ticks()+100));
     assert(!xtransfer(&hub,&hub.ep0,1,0x1230,NULL)&&parks==1);
     assert(channel_draining(&hub.ep0.channel));
-    assert(hub.retiring&&!hub.ready&&!hub.pending&&hc->due==1);
+    assert(hub.retiring&&!hub.ready&&!hub.key_pending&&hc->due==1);
     assert(child.retiring&&!child.ready&&!child.probe_due);
     assert(!peer.retiring&&peer.ready);
     io_park=NULL;hc->slots_used=NULL;hc->used=0;

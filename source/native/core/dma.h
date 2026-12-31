@@ -28,10 +28,14 @@ static inline void dma_publish8(volatile uint8_t *reg,uint8_t value){
     dma_release();
     *reg=value;
 }
-static inline int dma_span32(const void *p,uint64_t bytes){
+static inline int dma_range32(const void *p,uint64_t bytes){
     uint64_t base=(uintptr_t)p;
-    return base&&!(base&4095)&&bytes&&base<UINT64_C(0x100000000)&&
+    return base&&bytes&&base<UINT64_C(0x100000000)&&
         bytes<=UINT64_C(0x100000000)-base;
+}
+
+static inline int dma_span32(const void *p,uint64_t bytes){
+    return !((uintptr_t)p&4095)&&dma_range32(p,bytes);
 }
 
 // The boot CPU checks the complete buffer before a device sees its address.

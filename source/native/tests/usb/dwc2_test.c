@@ -21,13 +21,20 @@ static void usb_write(unsigned off,uint32_t v){
 }
 static void gic_enable(unsigned n){assert(n==105);irqs++;}
 static void usb_schedule(unsigned phase,unsigned us){usb.phase=phase;usb.due=us;}
-static uint32_t usb_dma(uint8_t *p,unsigned n){
+static unsigned rx_prepare,rx_complete;
+static uint32_t dwc_dma(uint8_t *p,unsigned n,int receive){
+    if(p==packet||p==packet+64)assert(receive==(p==packet));
     if(p!=packet&&p!=packet+64){
         assert(p>=arena&&p+n<=arena+sizeof arena&&!((uintptr_t)p&63));
+        if(receive)rx_prepare=n;
         return 0xc0020000u+(unsigned)(p-arena);
     }
     assert(n<=64);
     return 0xc0010000u+(unsigned)(p-packet);
+}
+static void dwc_dma_complete(uint8_t *p,unsigned n){
+    assert(p==packet||(p>=arena&&p+n<=arena+sizeof arena));
+    if(p!=packet)rx_complete=n;
 }
 static void pi_log(const char *s){(void)s;}
 #include "drivers/usb/dwc2_device.h"
@@ -152,6 +159,7 @@ static void queued_bulk(UsbDevicePort *d){
     UsbDeviceTransfer c={.data=arena+16384,.bytes=0,.done=done};
     assert(!d->enqueue(1,&b)&&!d->enqueue(1,&c));
     b.data++;assert(!d->enqueue(129,&b));b.data--;
+    rx_prepare=rx_complete=0;
     assert(d->enqueue(129,&a)&&!d->enqueue(129,&a)&&!d->enqueue(1,&a));
     assert(d->enqueue(129,&b)&&d->enqueue(129,&c)&&!d->submit(129,0));
     unsigned reg=dwc_reg(1);
@@ -160,7 +168,9 @@ static void queued_bulk(UsbDevicePort *d){
     assert(usb_read(reg+16)==((2u<<19)|600)&&usb_read(reg+20)==0xc0023000);
     complete(1,1,0);assert(actual==600&&usb_read(reg+16)==1u<<19);
     complete(1,1,0);assert(completed==3&&!actual&&!d->endpoint(129)->busy);
-    assert(d->enqueue(1,&a));complete(17,1,3040);assert(actual==1056);
+    assert(!rx_prepare&&!rx_complete);
+    assert(d->enqueue(1,&a)&&rx_prepare==4096&&!rx_complete);
+    complete(17,1,3040);assert(actual==1056&&rx_complete==actual);
     b.bytes=1024;
     assert(d->enqueue(1,&a)&&d->enqueue(1,&b)&&d->cancel(1));
     assert(!d->enqueue(1,&b));irq(DWC_NAK);complete(17,2,0);

@@ -51,9 +51,7 @@ static void genet_start(void){
     gen_set(0x814,1536);
     gen_set(0x300,3);gen_set(0x600,1);
     gen_set(0x8c,(gen_get(0x8c)&~0x10020u)|0x50);
-    for(unsigned i=0;i<COUNT;i++)
-        for(unsigned j=0;j<FRAME;j+=64)__asm__ volatile("dc civac,%0"::"r"(rx_mem[i]+j):"memory");
-    __asm__ volatile("dsb sy":::"memory");
+    pi_dma_sync(rx_mem,sizeof rx_mem,PI_RX_PREPARE);
     genet_ring(RX,rx_mem);genet_ring(TX,tx_mem);
     gic_enable(hw.genet_irq);
     gen_set(0x214,EVENTS);
@@ -72,8 +70,7 @@ static int send(size_t n){
     uint8_t *p=tx_mem[i];
     if(n<60){zero(p+STATUS+n,60-n);n=60;}
     n+=STATUS;
-    for(unsigned j=0;j<n;j+=64)__asm__ volatile("dc cvac,%0"::"r"(p+j):"memory");
-    __asm__ volatile("dsb sy":::"memory");
+    pi_dma_sync(p,n,PI_TX);
     gen_set(TX+i*12,(n<<16)|0x6000|(63u<<7)|64);
     gen_set(TX+RING+12,++net.producer);
     return 1;
@@ -133,8 +130,7 @@ static void genet_step(void){
     uint16_t ready=gen_get(RX+RING+8);
     for(unsigned k=0;k<COUNT&&net.consumer!=ready;k++){
         uint8_t *p=rx_mem[net.consumer%COUNT];
-        for(unsigned j=0;j<FRAME;j+=64)__asm__ volatile("dc ivac,%0"::"r"(p+j):"memory");
-        __asm__ volatile("dsb sy":::"memory");
+        pi_dma_sync(p,FRAME,PI_RX_COMPLETE);
         uint32_t status;memcpy(&status,p,4);
         unsigned n=(status>>16)&4095;
         if((status&0x601f)==0x6000&&n>=STATUS+PAD+14&&n<=STATUS+PAD+1514){

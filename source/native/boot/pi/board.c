@@ -1,4 +1,5 @@
 #include "board.h"
+#include "dma.h"
 #include "tree.h"
 #include "util.h"
 static PiDevices hw;
@@ -21,7 +22,7 @@ static void memory(void){
     // Cache the image and its low RAM. MMIO stays device memory.
     for(unsigned i=0;i<64;i++)table[i]=((uint64_t)i<<30)|0x401;
     table[0]=(uintptr_t)low|3;
-    for(unsigned i=0;i<512;i++)low[i]=((uint64_t)i<<21)|(i<IO_BASE/(1<<21)?0x705:i<32?0x709:0x401);
+    for(unsigned i=0;i<512;i++)low[i]=((uint64_t)i<<21)|(i<IO_BASE/(1<<21)?0x705:i<IO_END/(1<<21)?0x709:0x401);
     // Release page tables to secondary CPUs before they enable translation.
     for(unsigned i=0;i<512;i+=8)
         __asm__ volatile("dc cvac,%0; dc cvac,%1"::"r"(table+i),"r"(low+i):"memory");
@@ -51,10 +52,7 @@ void pi_log(const char *s){
 }
 static volatile uint32_t mail[64] __attribute__((aligned(256)));
 static void cache_mail(int clean){
-    for(int i=0;i<64;i+=16)
-        if(clean)__asm__ volatile("dc cvac,%0"::"r"(mail+i):"memory");
-        else __asm__ volatile("dc ivac,%0"::"r"(mail+i):"memory");
-    __asm__ volatile("dsb sy":::"memory");
+    pi_dma_sync(mail,sizeof mail,clean?PI_TX:PI_RX_COMPLETE);
 }
 static int property(const uint32_t *data,unsigned words){
     if(!hw.mbox||words>64)return 0;

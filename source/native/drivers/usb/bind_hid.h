@@ -1,7 +1,6 @@
 // One attach-time selection per receiver. A supported report wins over
 // every boot alternate. Never send SET_PROTOCOL to a generic interface.
-static int xhid(XSlot *s,const UsbConfig *cfg,unsigned value){
-    if(!xctrl(s,0x900,value,0,0)||s->retiring)return 0;
+static int xhid(XSlot *s,const UsbConfig *cfg){
     UsbInterface key={0},mouse={0};
     MouseInput *m=(void *)(s->data+MOUSE_STATE);
     zero((UINT8*)m,sizeof(*m));

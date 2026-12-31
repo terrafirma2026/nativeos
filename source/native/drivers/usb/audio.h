@@ -11,8 +11,7 @@ struct UsbAudio {
 };
 _Static_assert(sizeof(struct UsbAudio)<=3072,"USB audio state exceeds control page");
 // EP0 accesses only the three-byte sampling control after configuration.
-static int ua_bind(XSlot *s,const AudioFormat *fmt,unsigned cfg){
-    if(!xctrl(s,0x900,cfg,0,0)||s->retiring)return 0;
+static int ua_bind(XSlot *s,const AudioFormat *fmt){
     s->audio=(void *)(s->data+1024);
     zero((UINT8*)s->audio,sizeof(*s->audio));
     UsbHostPath path=usb_host_path(s);

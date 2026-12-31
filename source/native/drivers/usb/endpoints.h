@@ -20,7 +20,7 @@ static int xctrl(XSlot *s,unsigned req,unsigned val,unsigned index,unsigned len)
     // A halted control pipe may still contain a data or status stage.
     // Clear Halt and skip the remaining stages before admitting another.
     XRing *r=&s->ep0;
-    if(!xstop_endpoint(s,r)||!xep_command(s,X_SET_DEQUEUE,1,(UINTN)&r->p[r->tail]|r->cycle))
+    if(!xstop_endpoint(s,r)||!xskip(s,r))
         retire_branch(s->host,s->port,s->route);
     s->host->code=code;
     return 0;

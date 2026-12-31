@@ -3,11 +3,17 @@
 static int driver_bind_usb(XSlot *s,const UsbConfig *config,unsigned cfg){
     UsbInterface f=config->function;
     s->cls=f.cls;s->in=f.in;s->out=f.out;s->protocol=f.protocol;
-    switch(s->cls){
-    case USB_HID:return xhid(s,config,cfg);
-    case USB_AUDIO:return ua_bind(s,config->audio,cfg);
-    case USB_STORAGE:return xstorage_bind(s,f,cfg);
-    case USB_HUB:return xhub_bind(s,f,cfg);
+    // Storage prepares both bulk rings before SET_CONFIGURATION. HID and
+    // hubs need class descriptors from the configured device first.
+    if(f.cls==USB_STORAGE&&!xstorage_pipes(s,f))return 0;
+    if(!xctrl(s,0x900,cfg,0,0)||s->retiring)return 0;
+    switch(f.cls){
+    case USB_HID:return xhid(s,config);
+    case USB_AUDIO:return ua_bind(s,config->audio);
+    case USB_STORAGE:
+        s->storage_probe=1;s->probe_due=ticks()+ticks_ms(50);
+        return 0; // Defer readiness until capacity and write policy are known.
+    case USB_HUB:return xhub_bind(s,f);
     default:return 0;
     }
 }

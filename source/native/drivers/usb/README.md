@@ -22,9 +22,15 @@ An endpoint address belongs to one device on one bus. A hub routes traffic to th
 
 Each role dispatches its own callbacks. Direct streaming drivers can prepost several hardware descriptors and refill a completed slice without a software callback per packet. A successful DMA completion on one bus does not establish DMA accessibility or coherency on another.
 
+## DMA ownership
+
+The x86-64, i686 and Pi 4 builds use the same xHCI driver, [DMA page allocator](../../core/memory/dma_pages.h) and [channel lifecycle](../../core/dma.h). The host checks address width, cache policy and any active requester mapping when admitting a buffer. Controller-owned pages are admitted once. A stop request leaves storage pinned until the hardware confirms completion.
+
+On Pi 4, xHCI uses the non-cacheable PCIe window. DWC2 uses the SoC bus alias. The [Pi DMA adapter](../../boot/pi/dma.h) handles direction-specific cache maintenance for cached buffers. A class driver never converts a CPU pointer into a bus address.
+
 ## Host class drivers
 
-The [host adapter](host.h) is internal to the xHCI driver. The binding supplies a live slot. The class owner selects the configuration and alternate setting. Use ordinary USB endpoint addresses with the host API.
+The [host adapter](host.h) is internal to the xHCI driver. The binding supplies a live slot. The shared binding selects the configuration once. A class driver can then select an alternate setting. Use ordinary USB endpoint addresses with the host API.
 
 | Call | Purpose |
 | --- | --- |
@@ -36,12 +42,12 @@ The [host adapter](host.h) is internal to the xHCI driver. The binding supplies 
 | `usb_host_cancel(slot, address)` | Stop an active queued pipe from an I/O task. Returns follow confirmation of the stop. |
 | `usb_host_close(slot, address)` | Drop an additional pipe after all its requests and callbacks return. |
 
-Open, control, cancel and close may park the calling I/O task. Do not invoke them in a completion callback. The slot must remain live during use. The built-in streaming and bulk storage paths own their rings exclusively. A queued host request uses one data TRB and must fit inside one 64 KiB DMA window. Split larger operations at the class layer with the appropriate packet and protocol boundaries.
+Open, control, cancel and close may park the calling I/O task. Do not invoke them in a completion callback. The slot must remain live during use. The built-in streaming and bulk storage paths own their rings exclusively. Use a buffer from the host’s DMA32 allocation or its slot data page. A queued host request uses one data TRB and must fit inside one 64 KiB DMA window. Split larger operations at the class layer with the appropriate packet and protocol boundaries.
 
 - [Hub](hub.h) status changes use the shared queue. Root ports use xHCI port events. The topology task handles power, debounce, reset, address zero and downstream removal. Descendants retire before their parent. A failed stop keeps the affected memory quarantined.
 - [Storage](usb_bot.h) serializes Bulk-Only Transport command, data and status stages. A flash drive can take much longer than a periodic service interval.
 - [Audio](iso.h) sizes DMA slices from the packet size in a page per direction. The completed TRB position identifies the slice. The current audio class supports a subset of 48 kHz USB Audio Class 1 PCM.
-- [Input](pointer.h) keeps interrupt buffers posted. The controller schedules service according to the endpoint interval.
+- [Input](input.h) and audio share a direct ring-to-slice lookup. Input keeps interrupt buffers posted. The controller schedules service according to the endpoint interval.
 
 ## Scope and qualification
 

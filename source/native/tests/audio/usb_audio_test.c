@@ -47,13 +47,13 @@ static XTrb iso_ring[256];
 static UINT32 db[2];
 static UINT8 dma[4096] __attribute__((aligned(4096)));
 static UINT64 posted_trb(IsoPipe *p,unsigned i){
-    assert(p->posted[i]);
-    return (UINTN)p->ring->p[p->posted[i]-1];
+    assert(p->stream.posted[i]);
+    return (UINTN)p->ring->p[p->stream.posted[i]-1];
 }
 static void capture(void){
     struct UsbAudio state={0};
     XHost host={.db=(UINT8*)db};
-    XSlot s={.host=&host,.slot=1,.audio=&state,.ready=1,.rx={iso_ring,0,1}};
+    XSlot s={.host=&host,.slot=1,.audio=&state,.ready=1,.rx={.p=iso_ring,.cycle=1,.ep=7,.kind=USB_PIPE_ISO}};
     UsbPcm *a=state.stream+1;
     a->fmt=(AudioFormat){.alt=1,.channels=1,.packet=100,.ep=7};
     a->pipe=(IsoPipe){.dma=dma,.ring=&s.rx,.configured=1,.ep=7};

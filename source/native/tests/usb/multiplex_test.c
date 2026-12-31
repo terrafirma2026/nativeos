@@ -28,7 +28,8 @@ static void setup(void){
     slots[0]=&disk;slots[1]=&peer;
     disk=(XSlot){.host=&hc,.slot=1,.port=1,.ready=1,.cls=USB_STORAGE,
                  .capacity=8192,.sector_size=512,.writable=1,.data=data,.input=input,
-                 .rx={rx,0,1},.tx={tx,0,1},.in=3,.out=4};
+                 .rx={.p=rx,.cycle=1,.ep=3,.kind=USB_PIPE_BULK,.payload=64},
+                 .tx={.p=tx,.cycle=1,.ep=4,.kind=USB_PIPE_BULK,.payload=64},.in=3,.out=4};
     peer=(XSlot){.host=&hc,.slot=2,.port=2,.ready=1};
     pass=io_again=0;
     assert(usb_idle());
@@ -111,7 +112,6 @@ static void bulk_done(UsbTransfer *r,enum UsbDeviceEvent result,unsigned bytes){
 }
 static void queued_host(void){
     setup();hc.stride=32;disk.output=output;returned=0;
-    disk.rx.ep=3;disk.rx.kind=USB_PIPE_BULK;disk.rx.payload=64;
     disk.rx.tail=X_RING_DATA-1;
     UsbTransfer req[3];
     for(unsigned i=0;i<3;i++){
@@ -147,22 +147,22 @@ static void endpoints(void){
     // Stop Endpoint may emit a stopped event before its completion.
     // Keep slices fenced until the subsequent Configure Endpoint succeeds.
     setup();hc.stride=32;disk.output=output;
-    disk.rx.ep=7;output[7*32]=1;
+    disk.rx.ep=7;disk.rx.kind=USB_PIPE_ISO;output[7*32]=1;
     IsoPipe pipe={.ring=&disk.rx,.ep=7,.dma=data,.configured=1};
     iso_layout(&pipe,96);
     iso_post(&pipe,0,96);iso_post(&pipe,1,96);
     EngineChannel *c=&disk.rx.channel;
     assert(channel_pending(c)==2);
     data[0]=42;
-    assert(pipe.posted[0]);
-    event(0,(UINTN)pipe.ring->p[pipe.posted[0]-1],32,1,7,26u<<24);
+    assert(pipe.stream.posted[0]);
+    event(0,(UINTN)pipe.ring->p[pipe.stream.posted[0]-1],32,1,7,26u<<24);
     event(1,(UINTN)commands[0],33,2,0,1u<<24);
     event(2,(UINTN)commands[0],33,1,0,1u<<24);
     event(3,(UINTN)commands[1],33,1,0,1u<<24);
     assert(iso_close(&disk,&pipe,0)&&hc.head==4&&!channel_busy(c)&&!data[0]);
     assert((commands[0][3]>>10&63)==X_STOP_EP&&(commands[0][3]>>16&31)==7);
     assert((commands[1][3]>>10&63)==12&&!pipe.configured);
-    pipe.configured=1;disk.rx.ep=7;
+    pipe.configured=1;disk.rx.ep=7;disk.rx.kind=USB_PIPE_ISO;
     iso_post(&pipe,2,96);data[0]=42;
     event(0,(UINTN)commands[2],33,1,0,1u<<24);
     event(1,(UINTN)commands[3],33,1,0,19u<<24);

@@ -195,6 +195,11 @@ enum { X_RESET_EP=14, X_STOP_EP=15, X_SET_DEQUEUE=16 };
 static int xep_command(XSlot *s,unsigned type,unsigned ep,UINT64 input){
     return xcommand(s->host,s,(type<<10)|(ep<<16)|(s->slot<<24),input,NULL)&&!s->retiring;
 }
+// The producer points past the last submitted TD, including a link wrap.
+static inline UINT64 xproducer(XRing *r){return (UINTN)&r->p[r->tail]|r->cycle;}
+static int xskip(XSlot *s,XRing *r){
+    return xep_command(s,X_SET_DEQUEUE,r->ep,xproducer(r));
+}
 // A Stop Endpoint completion follows any final transfer event on this
 // interrupter (xHCI 4.6.9). Halted and Error need different transitions
 // to Stopped (4.8). On command failure the owner must retain DMA.
@@ -211,7 +216,7 @@ static int xstop_endpoint(XSlot *s,XRing *r){
         state=mm32(s->output,off)&7;
     }
     if(state==2)return xcommand(hc,owner,flags|(X_RESET_EP<<10),0,NULL);
-    if(state==4)return xcommand(hc,owner,flags|(X_SET_DEQUEUE<<10),(UINTN)&r->p[r->tail]|r->cycle,NULL);
+    if(state==4)return xcommand(hc,owner,flags|(X_SET_DEQUEUE<<10),xproducer(r),NULL);
     return !state||state==3;
 }
 static int xstart(XHost *hc){

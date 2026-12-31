@@ -33,5 +33,12 @@ int main(void){
     assert((uintptr_t)dma_alloc32(0x80000800,1,1)==next&&!freed);
     assert(!dma_span32((void *)(uintptr_t)next,0));
     assert(!dma_span32((void *)(uintptr_t)next,UINT64_MAX));
+    assert(dma_buffer32(0x80000800,(void *)(uintptr_t)next,4096));
+    assert(!dma_buffer32(0x80000900,(void *)(uintptr_t)next,4096));
+    dma_guard.allows=NULL;
+    next=0xfffffff0;
+    assert(dma_buffer32(0,(void *)(uintptr_t)next,16));
+    assert(!dma_buffer32(0,(void *)(uintptr_t)next,17));
+    writable=0;assert(!dma_buffer32(0,(void *)(uintptr_t)next,1));
     puts("PASS DMA32 boundaries, alignment, rejected cache type and unpublished page release");
 }

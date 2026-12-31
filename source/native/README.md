@@ -258,7 +258,7 @@ Each open application window has a [lifecycle record](core/lifecycle.h). Minimis
 
 Use Left and Right to change views. In Processes, Up and Down select a row, Space toggles Properties, Enter focuses the app and Delete requests close.
 
-[Pointer transfers](drivers/usb/pointer.h) reuse one existing DMA page. At intervals of 1 ms or faster the controller can keep up to eight buffers posted within 1,024 bytes. A second HID interface needs one additional 4 KiB transfer ring. The keyboard, LED and pointer buffers do not overlap. Device Manager and `usb` report the scheduled interval and average accepted reports per second. The latter can fall to zero at rest. The [ring fixture](tests/usb/mouse_ring_test.c) simulates completions and time, so use a moving physical mouse to measure sustained throughput.
+[Pointer transfers](drivers/usb/input.h) reuse one existing DMA page. At intervals of 1 ms or faster the controller can keep up to eight buffers posted within 1,024 bytes. A second HID interface needs one additional 4 KiB transfer ring. The keyboard, LED and pointer buffers do not overlap. Device Manager and `usb` report the scheduled interval and average accepted reports per second. The latter can fall to zero at rest. The [ring fixture](tests/usb/mouse_ring_test.c) simulates completions and time, so use a moving physical mouse to measure sustained throughput.
 
 ### Where to make a change
 

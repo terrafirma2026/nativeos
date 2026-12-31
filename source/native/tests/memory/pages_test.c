@@ -25,5 +25,10 @@ int main(void){
     assert(pages_aligned(16,0,16)==high+65536);
     assert(pages_get(15,0)==high+4096);
     assert(pages_put(high)&&pages_put(high+4096)&&pages_put(high+65536)&&available==managed);
+    assert(pages_add_dma(0x200000,2));
+    assert(pages_get(2,1)==0x200000&&!pages_get(1,1));
+    assert(pages_put(0x200000)&&pages_get(32,0)==high&&pages_get(4,0)==low);
+    assert(!pages_get(1,0)&&pages_get(2,1)==0x200000);
+    puts("PASS dedicated DMA pool, CPU and DMA exhaustion stay independent");
     puts("PASS page pool low-memory exclusions, DMA32, reuse, exhaustion, double free");
 }

@@ -35,7 +35,7 @@ typedef struct XSlot {
     XRing ep0,rx,tx;
     XRing *extra; // lazy DCI table for class drivers with additional endpoints
     unsigned extra_mask;
-    UINT64 pending,probe_due;
+    UINT64 key_pending,probe_due;
     unsigned probe_tries,storage_probe;
     unsigned retiring,packet,route,tt,ports,changes,waiting;
     BootKeyboard keyboard;
@@ -165,7 +165,7 @@ static void retire_branch(XHost *hc,unsigned root,unsigned route){
             if(hc->address_hub==s)xrelease_address(hc);
             xslot_stop(s,0);
             s->probe_due=0;
-            s->retiring=1;s->pending=0;s->ready=0;
+            s->retiring=1;s->key_pending=0;s->ready=0;
             if(hc->waits)io_again=1;
         }
     }
@@ -201,42 +201,7 @@ static void xchange(XHost *hc,unsigned port){
     *p=(RootPort){.due=(st&1)?ticks()+ticks_ms(100):0};
     hc->due=1;
 }
-static int xkey(XSlot *s,const UINT8 *data,unsigned n){
-    const UINT8 *report=hid_keyboard(&s->key_plan,data,n);
-    if(!report)return 0;
-    s->keys+=keyboard_report(&s->keyboard,report,ticks(),hz);
-    desktop_keys_changed();
-    repeat_hint(s->keyboard.due);
-    return 1;
-}
-#include "pointer.h"
-static void xinput_post(XSlot *s){
-    XRing *ring=s->mouse?&s->tx:&s->rx;
-    if(s->retiring||s->pending||channel_busy(&ring->channel))return;
-    s->pending=usb_host_post(ring,USB_PIPE_INTERRUPT,1,s->data+KEY_DATA,s->packet,0);
-    if(s->pending)xkick(s,s->in);
-}
-// Asynchronous HID SET_REPORT. Keep OUT data separate from interrupt IN.
-static unsigned lock_leds=1;
-static void xled(XSlot *s){
-    if(s->led_pending||s->led_sent==lock_leds||s->retiring||s->cls!=USB_HID||!(s->protocol&1)||
-       channel_busy(&s->ep0.channel))return;
-    if(s->key_plan.bytes&&!s->key_plan.led)return;
-    unsigned id=s->key_plan.led_id;
-    UINT8 *out=s->data+3072;
-    if(id)out[0]=id;
-    out[!!id]=lock_leds;s->led_sent=lock_leds;
-    s->led_pending=xcontrol_post(s,0x921,0x200|id,s->iface,out,1+!!id);
-    UINT64 due=s->ep0.channel.end;
-    if(s->led_pending&&(!s->host->due||tick_before(due,s->host->due)))s->host->due=due;
-}
-static void ui_locks(unsigned locks){
-    lock_leds=locks;
-    for(unsigned j=0;j<xhost_count;j++){
-        XHost *hc=xhosts+j;
-        for(unsigned i=0;i<hc->used;i++)if(hc->slots_used[i]&&hc->slots_used[i]->ready)xled(hc->slots_used[i]);
-    }
-}
+#include "input.h"
 #include "audio.h"
 static void xinput_event(XHost *hc,UINT64 ptr,unsigned slot,unsigned ep,unsigned result,unsigned left){
     if(!slot||slot>hc->used||(!ptr&&result!=14&&result!=15))return;
@@ -245,25 +210,7 @@ static void xinput_event(XHost *hc,UINT64 ptr,unsigned slot,unsigned ep,unsigned
     if(ep>1&&usb_host_event(s,ptr,ep,result,left))return;
     if(s->audio){ua_event(s,ptr,ep,result,left);return;}
     if(!ptr)return;
-    if(ep==1){
-        if(!s->led_pending||(ptr!=s->led_pending&&!xcontrol_fault(&s->ep0,ptr,result)))return;
-        if(result!=1)xcancel(&s->ep0);
-        s->led_pending=0;
-        if(channel_retire(&s->ep0.channel,channel_ticket(&s->ep0.channel)))xled(s);
-        return;
-    }
-    if(s->mouse&&ep==s->mouse->endpoint){
-        if(s->ready)mouse_input(s,ptr,result,left);
-        return;
-    }
-    if(s->pending!=ptr||ep!=s->in)return;
-    EngineChannel *c=s->mouse?&s->tx.channel:&s->rx.channel;
-    if(!channel_retire(c,channel_ticket(c)))return;
-    s->pending=0;
-    int got=usb_host_actual(result,left,s->packet,1);
-    if(got<0){s->ready=0;s->diag=result;return;}
-    xkey(s,s->data+KEY_DATA,got);
-    xinput_post(s);
+    hid_event(s,ptr,ep,result,left);
 }
 #include "bind_hid.h"
 #include "mass_storage.h"
@@ -404,7 +351,7 @@ static void xdetach(XHost *hc,unsigned index){
 #endif
         ws_usb_remove(i);usb_disk[i]=NULL;
     }
-    s->pending=0;
+    s->key_pending=0;
     if(!disabled){
         // A timeout does not prove that the controller stopped bus mastering.
         // Never release those pages or reuse this entry until a controller reset.

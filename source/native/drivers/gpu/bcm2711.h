@@ -26,7 +26,7 @@ static int bcm_encode(BcmList *list,const Display *out,const SceneList *scene,
         unsigned copy=src?BCM_INC_SOURCE:0,skip=0;
         if(src){
             // Only the uncached, contiguous I/O pool has a proven DMA alias.
-            uintptr_t addr=(uintptr_t)src,end=IO_BASE+IO_PAGES*4096u;
+            uintptr_t addr=(uintptr_t)src,end=IO_END;
             if((addr&3)||addr<IO_BASE||addr>=end||pitch>8191||
                ((r.h-1)*pitch+r.w)*4>end-addr)return 0;
             skip=(pitch-r.w)*4;

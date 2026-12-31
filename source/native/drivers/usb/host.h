@@ -34,17 +34,45 @@ static int usb_host_callbacks(XSlot *s){
 static inline int usb_host_span(const void *data,unsigned bytes){
     return data&&bytes<=65536u-((UINTN)data&65535u);
 }
-static inline UINT64 usb_host_post(XRing *r,unsigned kind,unsigned in,UINT8 *data,unsigned bytes,UINT64 end){
+static inline UINT64 usb_host_post(XRing *r,UINT8 *data,unsigned bytes,UINT64 end){
     if(!r->p||!usb_host_span(data,bytes)||channel_pending(&r->channel)>=X_RING_CAPACITY)return 0;
     if(end){
         if(!channel_begin(&r->channel,end))return 0;
     }else if(!channel_enqueue(&r->channel))return 0;
-    unsigned flags=kind==USB_PIPE_ISO?(5u<<10)|(1u<<31):1u<<10;
-    return xpush(r,(UINTN)data,bytes,flags|32|(in?4:0));
+    unsigned flags=r->kind==USB_PIPE_ISO?(5u<<10)|(1u<<31):1u<<10;
+    return xpush(r,(UINTN)data,bytes,flags|32|((r->ep&1)?4:0));
 }
 static inline int usb_host_actual(unsigned code,unsigned left,unsigned bytes,unsigned in){
     if(left>bytes||(code!=1&&!(in&&code==13))||(!in&&left))return -1;
     return (int)(bytes-left);
+}
+// Preposted DMA slices share one ring. The reverse map finds a slice in
+// constant time. Its forward entry must still own this TRB (zero means free).
+enum { X_STREAM_SLICES=4096/64 };
+_Static_assert(X_RING_DATA<=255&&X_STREAM_SLICES<=255,"stream indices must fit a byte");
+typedef struct {
+    UINT8 posted[X_STREAM_SLICES],slice[X_RING_DATA];
+} XStream;
+static inline int usb_stream_post(XRing *r,XStream *m,unsigned i,UINT8 *data,unsigned bytes){
+    if(i>=X_STREAM_SLICES||m->posted[i])return 0;
+    unsigned slot=r->tail;
+    if(!usb_host_post(r,data,bytes,0))return 0;
+    m->posted[i]=slot+1;m->slice[slot]=i;
+    return 1;
+}
+static inline int usb_stream_retire(XRing *r,XStream *m,UINT64 ptr){
+    UINT64 offset=ptr-(UINTN)r->p;
+    if(offset>=X_RING_DATA*sizeof(XTrb)||offset%sizeof(XTrb))return -1;
+    unsigned slot=offset/sizeof(XTrb),i=m->slice[slot];
+    if(m->posted[i]!=slot+1||!channel_retire(&r->channel,channel_ticket(&r->channel)))return -1;
+    m->posted[i]=0;
+    return (int)i;
+}
+// The caller owns the slot lock. Clear the device halt, then discard the
+// consumed transfer at the controller without resetting the producer cycle.
+static int usb_host_clear_halt(XSlot *s,XRing *r){
+    return !s->retiring&&xctrl(s,0x102,0,usb_address_from_dci(r->ep),0)&&
+        xep_command(s,X_RESET_EP,r->ep,0)&&xskip(s,r);
 }
 // EP0 class requests park the owning I/O task while other endpoints run.
 // Data resides in the slot's control page. Serialize with other control users.
@@ -55,7 +83,7 @@ static inline int usb_host_control(XSlot *s,UsbSetup setup){
 }
 static int usb_host_arm(XSlot *s,XRing *r){
     UsbTransfer *t=r->queue.head;
-    r->active=usb_host_post(r,r->kind,r->ep&1,t->data,t->bytes,0);
+    r->active=usb_host_post(r,t->data,t->bytes,0);
     if(!r->active)return 0;
     xkick(s,r->ep);
     return 1;
@@ -71,7 +99,7 @@ static int usb_host_enqueue(XSlot *s,unsigned address,UsbTransfer *t){
     // Slot-owned storage was admitted when the slot was created.
     UINTN off=(UINTN)t->data-(UINTN)s->data;
     if((off>=4096||t->bytes>4096-off)&&
-       (!s->host->dev||!dma_access(s->host->dev->key,t->data,t->bytes?t->bytes:1)))return 0;
+       (!s->host->dev||!dma_buffer32(s->host->dev->key,t->data,t->bytes?t->bytes:1)))return 0;
     if(!usb_queue_push(&r->queue,t))return 0;
     if(r->active||usb_host_arm(s,r))return 1;
     r->queue.head=r->queue.tail=NULL;t->queued=0;
@@ -96,8 +124,7 @@ static inline int usb_host_cancel(XSlot *s,unsigned address){
     XRing *r=usb_host_endpoint(s,address);
     if(!r||!r->active||channel_draining(&r->channel)||!xpin(s))return 0;
     xcancel(r);
-    int ok=xstop_endpoint(s,r)&&!s->retiring&&
-        xep_command(s,X_SET_DEQUEUE,r->ep,(UINTN)&r->p[r->tail]|r->cycle);
+    int ok=xstop_endpoint(s,r)&&!s->retiring&&xskip(s,r);
     if(ok)xring_stop(r,1);
     else retire_branch(s->host,s->port,s->route);
     xunpin(s);

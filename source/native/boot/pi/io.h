@@ -16,9 +16,13 @@ static void stop(const char *why){
 #include "network/wire.h"
 static uint32_t mm32(volatile uint8_t *p,unsigned off){return *(volatile uint32_t *)(p+off);}
 static void fence(void){dma_release();}
-static void *dma_pages(unsigned key,unsigned n){
-    (void)key;return (void *)pages_get(n,1);
+// PCIe xHCI uses the uncached direct window. The shared allocator checks
+// this once per allocation. CPU stacks and scheduling state stay cached.
+static int cache_dma(const void *p,uint64_t bytes,int strict){
+    (void)strict;
+    return pi_dma_window(p,bytes);
 }
+#include "core/memory/dma_pages.h"
 typedef struct {unsigned line;} IntxSource;
 static volatile UINT64 usb_irqs;
 #include "filesystem/disk.h"
@@ -71,7 +75,9 @@ static int header_step(void *ctx,Engine *turn){
     return IO_PENDING;
 }
 static void pi_io_start(void){
-    if(!pages_add(IO_BASE,IO_PAGES))stop("No I/O memory");
+    uint64_t first=boot_pages*4096;
+    if(first>=IO_BASE||!pages_add(first,(IO_BASE-first)/4096)||
+       !pages_add_dma(IO_BASE,IO_PAGES))stop("No I/O memory");
     io_park=task_park;
     if(pi_header_start()){
         static IoWork job;

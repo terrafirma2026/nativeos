@@ -3,7 +3,7 @@
 
 static void dwc_receive(unsigned bytes){
     usb_write(DWC_OUT+16,(1u<<29)|(1u<<19)|bytes);
-    usb_write(DWC_OUT+20,usb_dma(packet,64));
+    usb_write(DWC_OUT+20,dwc_dma(packet,64,1));
     usb_write(DWC_OUT,DWC_RUN|DWC_ACTIVE|DWC_CNAK);
 }
 static void dwc_stall(void){
@@ -19,7 +19,7 @@ static void dwc_send(void){
     if(!n)dwc.zlp=0;
     dwc.sent+=n;
     usb_write(DWC_IN+16,(1u<<19)|n);
-    usb_write(DWC_IN+20,usb_dma(packet+64,n));
+    usb_write(DWC_IN+20,dwc_dma(packet+64,n,0));
     usb_write(DWC_IN,DWC_RUN|DWC_ACTIVE|DWC_CNAK);
 }
 static void dwc_reply(unsigned n){
@@ -88,7 +88,7 @@ static void dwc_request(void){
     dwc_reply(n);
 }
 static void dwc_out(unsigned flags){
-    usb_dma(packet,64);
+    dwc_dma_complete(packet,64);
     if(flags&8){
         dwc.pending=dwc.sent=dwc.length=dwc.zlp=dwc.received=0;
         udc.test=0;

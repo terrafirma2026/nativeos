@@ -16,14 +16,6 @@ static void usb_write(unsigned off,uint32_t value){write32(hw.usb+off,value);}
 static void usb_schedule(unsigned phase,uint64_t us){
     usb.phase=phase;usb.due=pi_ticks()+hz*us/1000000;
 }
-static uint32_t usb_dma(uint8_t *p,unsigned bytes){
-    for(unsigned k=0;k<bytes;k+=64)__asm__ volatile("dc civac,%0"::"r"(p+k):"memory");
-    __asm__ volatile("dsb sy":::"memory");
-    return (uint32_t)(uintptr_t)p|0xc0000000u;
-}
-static int dwc_dma_range(uint8_t *p,unsigned n){
-    return (uintptr_t)p<0x40000000u&&n<=0x40000000u-(uintptr_t)p;
-}
 #include "dwc2_device.h"
 static void usb_irq(void){
     if(hw.peripheral){
@@ -60,7 +52,7 @@ static void usb_submit(unsigned in,unsigned pid,unsigned bytes){
     unsigned ep=usb.phase==INPUT?usb.iface.in>>1:0;
     unsigned size=ep?usb.iface.bytes:usb.packet;
     if(in&&bytes)bytes=size;
-    uint32_t dma=usb_dma(packet,bytes);
+    uint32_t dma=dwc_dma(packet,bytes,in);
     usb_write(0x508,0x3fff);
     usb_write(0x510,(pid<<29)|(1u<<19)|bytes);
     usb_write(0x514,dma);
@@ -125,9 +117,7 @@ static void dwc_step(void){
         usb_submit(1,usb.pid,usb.iface.bytes);return;
     }
     if(!(event&2))return;
-    for(unsigned k=0;k<(state==INPUT?usb.iface.bytes:usb.packet);k+=64)
-        __asm__ volatile("dc ivac,%0"::"r"(packet+k):"memory");
-    __asm__ volatile("dsb sy":::"memory");
+    dwc_dma_complete(packet,state==INPUT?usb.iface.bytes:usb.packet);
     if(state==INPUT){
         if(event&1)report();
         else if(!(event&16))return;

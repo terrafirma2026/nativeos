@@ -108,7 +108,7 @@ static void dwc_arm(unsigned i){
     }
     usb_write(reg+8,~0u);
     usb_write(reg+16,size);
-    usb_write(reg+20,usb_dma(r?r->data:ep->data,bytes));
+    usb_write(reg+20,dwc_dma(r?r->data:ep->data,bytes,i>=16));
     usb_write(reg,(ctl&~(DWC_DISABLE|DWC_SNAK))|DWC_RUN|DWC_CNAK);
 }
 static int dwc_offer(unsigned a,UsbDeviceTransfer *r,unsigned bytes){
@@ -205,6 +205,6 @@ static void dwc_transfer(unsigned i,unsigned flags){
         dwc_finish(i,USB_DEV_ERROR,0);return;
     }
     unsigned n=bytes-left;
-    if(i>=16)usb_dma(r?r->data:ep->data,n);
+    if(i>=16)dwc_dma_complete(r?r->data:ep->data,n);
     dwc_finish(i,USB_DEV_COMPLETE,n);
 }

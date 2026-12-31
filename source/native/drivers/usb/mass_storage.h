@@ -124,12 +124,10 @@ static void xmount(XSlot *s){
     }
     usb_mounting[i]=NULL;
 }
-static int xstorage_bind(XSlot *s,UsbInterface f,unsigned cfg){
+static int xstorage_pipes(XSlot *s,UsbInterface f){
     if(!xring(s->host,&s->rx)||!xring(s->host,&s->tx))return 0;
     xcontext(s,0,0);
     xendpoint(s,&s->rx,f.in,X_BULK_IN,f.bytes,0);
     xendpoint(s,&s->tx,f.out,X_BULK_OUT,f.out_bytes,0);
-    if(!xcommit_endpoints(s)||!xctrl(s,0x900,cfg,0,0))return 0;
-    if(!s->retiring){s->storage_probe=1;s->probe_due=ticks()+ticks_ms(50);}
-    return 0; // Capacity and write policy are still pending.
+    return xcommit_endpoints(s);
 }

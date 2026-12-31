@@ -31,7 +31,7 @@ Core 0 handles GIC interrupts, one-shot timers, networking and the desktop. Core
 
 For initial input, use a PL011 serial terminal at 115200 8N1 with software flow control off. The Pi 4 configuration uses the disable-bt overlay. Ctrl+A through Ctrl+H send F1 through F8. Ctrl+G opens Notepad. Type text, then Ctrl+S and Enter to save.
 
-Device Manager lists PCIe functions behind an active root port. A single idle xHCI endpoint with a free BAR on the Pi 4 direct DMA window can use the shared NativeOS driver. It uses INTx, an uncached page pool and the same I/O tasks and USB stack as the PC port. The separate USB-C controller uses DWC2. Its boot role comes from the device tree.
+Device Manager lists PCIe functions behind an active root port. A single idle xHCI endpoint with a free BAR on the Pi 4 direct DMA window can use the shared NativeOS driver. It uses INTx and the shared DMA allocator, I/O tasks and USB stack. The allocator reserves 60–64 MiB for uncached DMA pages. Task stacks and CPU-only allocations use cached memory between the end of the boot stack and 60 MiB. The separate USB-C controller uses DWC2. Its boot role comes from the device tree.
 
 ### USB-C device mode
 

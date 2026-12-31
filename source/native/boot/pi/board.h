@@ -46,7 +46,11 @@ int pi_intx(int on);
 void pi_xirq(void);
 void pi_hid_changed(void);
 uint64_t pi_io_deadline(uint64_t now);
-enum { IO_BASE=60u<<20,IO_PAGES=1024 };
+enum { IO_BASE=60u<<20,IO_PAGES=1024,IO_END=IO_BASE+IO_PAGES*4096 };
+static inline int pi_dma_window(const void *p,uint64_t bytes){
+    uintptr_t a=(uintptr_t)p;
+    return a>=IO_BASE&&a<IO_END&&bytes<=IO_END-a;
+}
 uint64_t pi_ms(void);
 void pi_events(void);
 int pi_transport(int working,int completed);

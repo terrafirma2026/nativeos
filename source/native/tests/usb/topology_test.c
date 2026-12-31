@@ -95,16 +95,17 @@ static void hub(void){
     XHost hc={.op=(void*)regs,.intr=(void*)intr,.db=(void*)db,.events=events,
               .cycle=1,.state=X_RUNNING,.mode=1,.used=1};
     XSlot h={.host=&hc,.cls=USB_HUB,.ready=1,.ports=3,.slot=1,.data=data,
-             .packet=1,.in=3,.ep0={control,0,1},.rx={.p=interrupt,.cycle=1,.ep=3,.payload=1,.kind=USB_PIPE_INTERRUPT}};
+             .in=3,.ep0={control,0,1},.rx={.p=interrupt,.cycle=1,.ep=3,.payload=1,.kind=USB_PIPE_INTERRUPT}};
     XSlot *slot=&h;hc.slots_used=&slot;
     HubState *b=hub_state(&h);
     b->power=1;b->delay=40;
+    b->notice=(UsbTransfer){.data=data+3072,.bytes=1,.context=&h,.done=hub_notice};
     UINT64 start=ticks();
     for(unsigned j=1;j<=3;j++){
         assert(xpick(&hc,start)==1&&b->power==j&&!b->due);
         complete(&hc,2*j-1);
         xhub_service(&h);
-        assert(h.ep0.tail==j*2&&!h.pending);
+        assert(h.ep0.tail==j*2&&!b->notice.queued);
         assert(control[2*j-2][0]==0x80323&&control[2*j-2][1]==j);
     }
     assert(!b->power&&b->due>=start+ticks_ms(40));
@@ -116,24 +117,27 @@ static void hub(void){
         complete(&hc,h.ep0.tail+2);
         xhub_service(&h);
         assert(h.ep0.tail==6+3*j&&b->cursor==j);
-        assert((h.pending!=0)==(j==3));
+        assert((b->notice.queued!=0)==(j==3));
     }
     assert(!hub_due(&h));
     // Ignore padding in a bitmap, rotate a noisy port behind its peers.
     data[3072]=0xfe;
     assert(channel_pending(&h.rx.channel)==1);
-    xinput_event(&hc,h.pending,h.slot,h.in,1,0);
+    xinput_event(&hc,h.rx.active,h.slot,h.in,1,0);
+    assert(!h.rx.active&&b->notice.queued&&!hub_due(&h));
     usb_dispatch(&host_returns);
     assert(!channel_busy(&h.rx.channel));
-    assert(h.changes==14&&!h.pending&&hub_due(&h)==1);
+    assert(h.changes==14&&!b->notice.queued&&hub_due(&h)==1);
     assert(hub_pick(&h,1)==1);h.changes|=2;
     assert(hub_pick(&h,1)==2&&hub_pick(&h,1)==3&&hub_pick(&h,1)==1);
-    h.pending=1;b->port[2]=(HubPort){.phase=HUB_DEBOUNCE,.due=10};
+    assert(usb_host_enqueue(&h,0x81,&b->notice));b->port[2]=(HubPort){.phase=HUB_DEBOUNCE,.due=10};
     hc.address_port=1;
     assert(!hub_due(&h)&&hub_pick(&h,10)>h.ports);
     h.changes=4;assert(hub_pick(&h,10)==2);
     xrelease_address(&hc);
     assert(hub_due(&h)==10&&hub_pick(&h,9)>h.ports&&hub_pick(&h,10)==2);
+    h.retiring=1;xring_stop(&h.rx,1);
+    assert(b->notice.queued&&!usb_dispatch(&host_returns)&&!b->notice.queued);
 }
 int main(void){
     hz=3000000000ULL;
