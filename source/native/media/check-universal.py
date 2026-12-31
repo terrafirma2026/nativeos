@@ -43,7 +43,10 @@ def boot(name, disk=None, stage="live", stick=None):
            "-debugcon", f"file:{log}", "-qmp", "stdio",
            "-vga", "none", "-device", "VGA,edid=on," + vga]
     if stick:
-        cmd += ["-netdev", "user,id=lan,restrict=on", "-device", "virtio-net-pci,netdev=lan,disable-legacy=on"]
+        # Cover both PCI IDs on each CPU using the two existing DHCP boots.
+        disable_legacy = "off" if medium == "ntfs" else "on"
+        cmd += ["-netdev", "user,id=lan,restrict=on", "-device",
+                f"virtio-net-pci,netdev=lan,disable-modern=off,disable-legacy={disable_legacy}"]
     else:
         cmd += ["-nic", "none"]
     if not disk and medium not in ("ps2", "p3"):

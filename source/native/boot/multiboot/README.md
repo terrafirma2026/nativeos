@@ -65,7 +65,7 @@ Device Manager reads the same binding state on both.
 | --- | --- |
 | Storage | AHCI and NVMe boot volumes, USB mass storage with FAT, exFAT or NTFS |
 | Audio | Intel HDA and compatible USB audio devices |
-| Wired | RTL8168H and modern VirtIO net, DHCP, ARP and ICMP |
+| Wired | RTL8168H and VirtIO net (modern or transitional PCI with modern capabilities), DHCP, ARP and ICMP |
 | Wireless | Intel 8265 and supported QuZ variants, with matching firmware and CPU entropy support |
 
 The i686 desktop runs on the boot CPU with a TSC, PIT and PIC. PCI drivers

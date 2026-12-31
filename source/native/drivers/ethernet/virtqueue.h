@@ -1,6 +1,6 @@
 // Virtio 1.2 sections 2.7, 4.1 and 5.1. Split rings. Each buffer includes a 12-byte virtio_net_hdr.
 // Keep CPU cursors and packet pointers out of the device's used ring.
-enum { VNET_HEADER=12 };
+enum { VNET_HEADER=12, VNET_DATA_VALID=2 };
 typedef struct { UINT64 addr; UINT32 bytes; UINT16 flags,next; } VDesc;
 typedef struct { UINT32 id,bytes; } VUsed;
 typedef struct {
@@ -58,7 +58,10 @@ static UINTN vnet_receive(UINT8 **packet){
     if(virt.failed||!channel_live(&eth_rx)||!vq_pop(&virt.rx,NR,&e))return 0;
     rd=e.id;
     UINT8 *p=ring->in[rd];
-    if(e.bytes<VNET_HEADER+14||e.bytes>VNET_HEADER+1514||p[-VNET_HEADER]||p[1-VNET_HEADER]){
+    // Some vhost backends report DATA_VALID even without guest checksum offload.
+    // Ignore only that hint. Software still checks the packet.
+    const UINT8 *h=p-VNET_HEADER;
+    if(e.bytes<VNET_HEADER+14||e.bytes>VNET_HEADER+1514||(h[0]&~VNET_DATA_VALID)||h[1]){
         dropped++;
         vq_post(&virt.rx,rd,p,RX_BYTES,1);
         vq_notify(&virt.rx,0);

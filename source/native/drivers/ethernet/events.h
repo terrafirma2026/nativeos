@@ -14,7 +14,7 @@ static void ether_bind(void){
         return;
     }
     for(unsigned i=0;i<device_count&&!nic_key;i++)
-        if(devices[i].id==0x10411af4)vnet_open(devices+i);
+        if(vnet_candidate(devices[i].id))vnet_open(devices+i);
 }
 static int ether_irq_stop(void){
     if(virt.common)return vnet_stop();

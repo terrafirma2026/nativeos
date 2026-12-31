@@ -168,19 +168,34 @@ static void virtual_ring(void){
     assert(rx.avail==NR&&rx.desc[0].flags==2&&rx.desc[0].bytes==VNET_HEADER+RX_BYTES);
     UINT8 *p=ring->in[7],*frame;
     memset(p-VNET_HEADER,0,VNET_HEADER);
+    p[-VNET_HEADER]=2; // DATA_VALID must not leak into the swapped TX buffer.
     rx.done[0]=(VUsed){7,VNET_HEADER+64};rx.used=1;
     assert(ether_ready()&&receive(&frame)==64&&frame==p);
     assert(send_reply(64)&&tx.avail==1&&bell[1]==1);
     assert(tx.desc[0].addr==(UINTN)(p-VNET_HEADER)&&tx.desc[0].bytes==64+VNET_HEADER);
+    assert(!p[-VNET_HEADER]);
     release_rx();
     assert(rx.avail==NR+1&&rx.ids[0]==7&&ring->in[7]!=p);
     tx.done[0]=(VUsed){0,0};tx.used=1;
     assert(ether_delay(0,10000)==10000&&!channel_busy(&eth_tx));
     assert(!ether_ready()&&!virt.failed);
-    rx.done[1]=(VUsed){NR,64};rx.used=2;
+    // Exercise every flag combination and a GSO packet across a ring wrap.
+    for(unsigned flags=0;flags<=256;flags++){
+        unsigned i=rx.used%NR,before=dropped;
+        UINT8 *h=ring->in[i]-VNET_HEADER;
+        h[0]=(UINT8)flags;
+        h[1]=flags==256;
+        rx.done[i]=(VUsed){i,VNET_HEADER+64};rx.used++;
+        if(flags==0||flags==2){
+            assert(receive(&frame)==64&&frame==ring->in[i]);
+            release_rx();
+        }else assert(!receive(&frame)&&!frame&&dropped==before+1);
+        assert(!rx_held&&!virt.failed&&rx.avail==NR+rx.used&&rx.ids[i]==i);
+    }
+    rx.done[rx.used%NR]=(VUsed){NR,64};rx.used++;
     assert(!receive(&frame)&&virt.failed);
     virt.common=NULL;
-    puts("PASS VirtIO RX borrow, TX swap, interrupt rearm and invalid completion");
+    puts("PASS VirtIO RX flags, GSO rejection, TX swap, ring wrap and invalid completion");
 }
 int main(int argc,char **argv){
     test_nic();
