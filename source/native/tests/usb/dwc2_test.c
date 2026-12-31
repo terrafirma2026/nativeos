@@ -8,10 +8,10 @@ static struct {unsigned usb_irq,usb_vid,usb_pid;} hw={.usb_irq=105};
 static struct {const char *driver;} pi_device[1];
 static unsigned pi_controller,irqs;
 static uint8_t packet[1024] __attribute__((aligned(64)));
-static uint8_t arena[4096] __attribute__((aligned(64)));
+static uint8_t arena[32768] __attribute__((aligned(64)));
 static uint64_t clock_us,hz=1000000;
 static uint64_t pi_ticks(void){return clock_us;}
-static int dwc_dma_range(uint8_t *p,unsigned n){return !n||(p==arena&&n<=sizeof arena);}
+static int dwc_dma_range(uint8_t *p,unsigned n){return !n||((uintptr_t)p-(uintptr_t)arena<=sizeof arena&&n<=sizeof arena-(p-arena));}
 #define NATIVE_PI 1
 static uint32_t regs[0xd00/4];
 static uint32_t usb_read(unsigned off){return regs[off/4];}
@@ -115,6 +115,13 @@ static void event(void *ctx,enum UsbDeviceEvent e,unsigned k,unsigned v){
 }
 static int control(void *ctx,const UsbSetup *r,uint8_t *data,unsigned cap){
     assert(ctx==arena);
+    if(r->type==130&&r->request==12&&cap==2){
+        data[0]=0x34;data[1]=2;return 2;
+    }
+    if(!r->type&&r->request==7&&cap==4&&r->value==0x301){
+        assert(data[0]==4&&data[1]==3&&data[2]==65&&!data[3]);
+        writes++;return 0;
+    }
     if(r->type==0xc0&&r->request==1&&cap>=128){
         for(unsigned i=0;i<128;i++)data[i]=i;
         return 128;
@@ -124,6 +131,47 @@ static int control(void *ctx,const UsbSetup *r,uint8_t *data,unsigned cap){
         writes++;return 0;
     }
     return -1;
+}
+static unsigned completed,cancelled,actual,failures;
+static void done(UsbDeviceTransfer *r,enum UsbDeviceEvent e,unsigned n){
+    assert(!r->queued&&!r->next);
+    if(e==USB_DEV_ERROR){assert(!n);failures++;return;}
+    if(e==USB_DEV_CANCELLED){assert(!n);cancelled++;return;}
+    assert(e==USB_DEV_COMPLETE);completed++;actual=n;
+}
+static void queued_bulk(UsbDevicePort *d){
+    UsbDeviceTransfer a={.data=arena+8192,.bytes=4096,.done=done};
+    UsbDeviceTransfer b={.data=arena+12288,.bytes=600,.done=done};
+    UsbDeviceTransfer c={.data=arena+16384,.bytes=0,.done=done};
+    assert(!d->enqueue(1,&b)&&!d->enqueue(1,&c));
+    b.data++;assert(!d->enqueue(129,&b));b.data--;
+    assert(d->enqueue(129,&a)&&!d->enqueue(129,&a)&&!d->enqueue(1,&a));
+    assert(d->enqueue(129,&b)&&d->enqueue(129,&c)&&!d->submit(129,0));
+    unsigned reg=dwc_reg(1);
+    assert(usb_read(reg+16)==((8u<<19)|4096)&&usb_read(reg+20)==0xc0022000);
+    complete(1,1,0);assert(completed==1&&actual==4096&&!a.queued&&b.queued);
+    assert(usb_read(reg+16)==((2u<<19)|600)&&usb_read(reg+20)==0xc0023000);
+    complete(1,1,0);assert(actual==600&&usb_read(reg+16)==1u<<19);
+    complete(1,1,0);assert(completed==3&&!actual&&!d->endpoint(129)->busy);
+    assert(d->enqueue(1,&a));complete(17,1,3040);assert(actual==1056);
+    b.bytes=1024;
+    assert(d->enqueue(1,&a)&&d->enqueue(1,&b)&&d->cancel(1));
+    assert(!d->enqueue(1,&b));irq(DWC_NAK);complete(17,2,0);
+    assert(cancelled==2&&!a.queued&&!b.queued&&!d->endpoint(1)->busy);
+    UsbDeviceTransfer list[USB_DEVICE_QUEUE_DEPTH+1]={0};
+    for(unsigned k=0;k<=USB_DEVICE_QUEUE_DEPTH;k++){
+        list[k].data=arena+16384+k*64;list[k].bytes=1;list[k].done=done;
+        assert(d->enqueue(129,&list[k])==(k<USB_DEVICE_QUEUE_DEPTH));
+    }
+    irq(DWC_BUS_RESET|DWC_IN_IRQ);
+    assert(cancelled==2+USB_DEVICE_QUEUE_DEPTH&&!d->configured);
+    complete(1,1,0);assert(completed==4);
+    irq(DWC_ENUM);request(0x500,5,0,0);request(0x900,1,0,0);
+    assert(d->enqueue(1,&a)&&d->enqueue(1,&b));
+    complete(17,4,0);assert(failures==1&&cancelled==3+USB_DEVICE_QUEUE_DEPTH);
+    assert(!d->endpoint(1)->busy&&!a.queued&&!b.queued);
+    a.bytes=d->caps.max_bytes+1;assert(!d->enqueue(129,&a));
+    puts("PASS queued bulk DMA, short OUT, explicit ZLP, queue bound, cancellation and reset");
 }
 static void composite(void){
     static const uint8_t id[]={18,1,0,2,0,0,0,64,0x34,0x12,1,0,0,1,0,0,0,2};
@@ -146,7 +194,7 @@ static void composite(void){
     UsbDevicePort *d=usb_device_port();
     assert(d&&d->connect(0));
     regs[0x48/4]=0x50|(4<<10)|(1u<<19);
-    regs[0x4c/4]=1024u<<16;
+    regs[0x4c/4]=(2048u<<16)|5|(5u<<4);
     regs[0x50/4]=(1u<<25)|(3u<<26);
     regs[0x44/4]=1u<<8;
     start();d=usb_device_port();
@@ -159,10 +207,16 @@ static void composite(void){
     hs[23]=10;assert(!d->configure(&p));hs[23]=2;
     p.bytes=1024;assert(!d->configure(&p));p.bytes=sizeof arena;
     p.arena++;assert(!d->configure(&p));p.arena--;
+    hs[77]=65;assert(!d->configure(&p));hs[77]=16;
     unsigned words=d->caps.fifo_words;
     d->caps.fifo_words=100;assert(!d->configure(&p));d->caps.fifo_words=words;
     assert(d->configure(&p)&&d->connect(1));
     irq(DWC_ENUM);assert(d->high);
+    regs[DWC_SPEED/4]=(0x345u<<11)|(7u<<8);assert(d->frame()==0x345);
+    setup(0x300,2,0x601,0);assert(usb_read(DWC_IN)&DWC_STALL);
+    setup(0x300,2,0x400,0);assert(!(usb_read(DWC_CTL)&112));
+    complete(0,1,0);assert((usb_read(DWC_CTL)&112)==64);
+    irq(DWC_BUS_RESET);irq(DWC_ENUM);assert(!(usb_read(DWC_CTL)&112));
     request(0x680,0x200,255,64);
     assert(!memcmp(packet+64,hs,64));
     complete(0,1,0);assert((usb_read(DWC_IN+16)&127)==23&&!memcmp(packet+64,hs+64,23));
@@ -178,6 +232,10 @@ static void composite(void){
     complete(0,1,0);assert(!dwc.zlp&&dwc.sent==128);
     request(0x500,5,0,0);request(0x900,1,0,0);
     assert(d->configured==1&&events[USB_DEV_CONFIG]==1);
+    setup(0x700,0x301,0x409,4);memcpy(packet,(uint8_t[]){4,3,65,0},4);
+    complete(16,1,60);assert(writes==2);
+    setup(0xc82,0,129,2);assert(usb_read(DWC_IN)&DWC_STALL);
+    queued_bulk(d);
     const UsbDeviceEndpoint *in=d->endpoint(129),*out=d->endpoint(1);
     assert(in&&out&&in->size==512&&out->size==512&&!d->endpoint(2)&&!d->endpoint(0x91));
     assert(!d->submit(1,1)&&!d->submit(129,513));
@@ -191,6 +249,7 @@ static void composite(void){
     setup(0x82,0,129,2);assert(packet[64]==1);
     setup(0x102,0,129,0);assert(!in->halted);
     setup(0xb01,1,1,0);assert(d->endpoint(2)&&!d->halt(2,1));
+    setup(0xc82,0,130,2);assert(usb_word(packet+64)==0x234);
     setup(0xa81,0,1,1);assert(packet[64]==1);
     assert(d->submit(130,100)&&d->submit(2,128));
     complete(2,1,0);complete(18,1,0);assert(events[USB_DEV_COMPLETE]==6);
@@ -209,13 +268,37 @@ static void composite(void){
     irq(DWC_WAKE);assert(usb_read(DWC_CTL)&1);
     clock_us=usb.due;irq(0);assert(!usb.due&&!(usb_read(DWC_CTL)&1)&&!d->suspended);
     request(0x900,7,0,0);assert(d->configured==7&&!d->endpoint(1)&&!d->wakeup);
+    assert(d->connect(0));
+    // Three 1024-byte transactions in both directions on alternate setting 1.
+    hs[54]=hs[61]=0;hs[55]=hs[62]=20;
+    hs[56]=2;assert(!d->configure(&p));hs[56]=1;
+    hs[55]=26;assert(!d->configure(&p));hs[55]=20;
+    hs[55]=18;assert(!d->configure(&p));hs[55]=20;
+    assert(d->configure(&p)&&d->connect(1));irq(DWC_ENUM);
+    request(0x500,1,0,0);request(0x900,1,0,0);setup(0xb01,1,1,0);
+    assert(d->endpoint(130)->size==1024&&d->endpoint(130)->payload==3072);
+    assert(!d->submit(130,3073)&&d->submit(130,3072)&&d->submit(2,3072));
+    assert(usb_read(dwc_reg(2)+16)==((3u<<29)|(3u<<19)|3072));
+    assert(usb_read(dwc_reg(18)+16)==((3u<<19)|3072));
+    complete(2,1,0);complete(18,1,17);assert(value==3055);
+    assert(d->submit(130,1100)&&usb_read(dwc_reg(2)+16)==((2u<<29)|(2u<<19)|1100));
+    complete(2,1,0);
+    assert(d->connect(0));
+    hs[53]=hs[60]=3;hs[55]=hs[62]=12; // alternate 1 now has double interrupt transactions
+    assert(d->configure(&p)&&d->connect(1));irq(DWC_ENUM);
+    request(0x500,1,0,0);request(0x900,1,0,0);setup(0xb01,1,1,0);
+    assert(d->endpoint(130)->payload==2048&&d->submit(130,2048)&&d->submit(2,2048));
+    assert(usb_read(dwc_reg(2)+16)==((2u<<29)|(2u<<19)|2048));
+    assert(usb_read(dwc_reg(18)+16)==((2u<<19)|2048));
+    complete(2,1,0);complete(18,1,1);assert(value==2047);
+    puts("PASS high-bandwidth periodic DMA, SYNCH_FRAME, optional descriptor write and deferred TEST_MODE");
     regs[DWC_SPEED/4]=6;irq(DWC_BUS_RESET);irq(DWC_ENUM);
     request(0x500,1,0,0);request(0x900,1,0,0);assert(d->endpoint(1)->size==64);
     assert(d->submit(129,1));irq(DWC_BUS_RESET|DWC_IN_IRQ);
     assert(!d->configured&&!d->endpoint(129)&&!usb.due);
     request(0x500,1,0,0);request(0x900,1,0,0);
     regs[4/4]=4;
-    irq(DWC_OTG);assert(d->connected&&!d->configured&&events[USB_DEV_DETACH]==1&&!usb_read(4));
+    irq(DWC_OTG);assert(d->connected&&!d->configured&&events[USB_DEV_DETACH]==3&&!usb_read(4));
     request(0x500,1,0,0);request(0x900,1,0,0);
     assert(d->submit(129,1)&&d->cancel(129));clock_us=usb.due;irq(0);
     assert(!d->submit(1,64)&&!d->connect(1));

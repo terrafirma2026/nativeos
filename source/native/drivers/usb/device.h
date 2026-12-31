@@ -30,13 +30,26 @@ typedef struct {
 } UsbDeviceProfile;
 typedef struct {
     uint16_t in,out,fifo_words,max_control;
-    uint8_t tx_fifos,high_speed,remote_wake;
+    uint8_t tx_fifos,high_speed,remote_wake,transactions;
+    unsigned max_bytes,max_packets;
 } UsbDeviceCaps;
 typedef struct {
     uint8_t *data;
     uint16_t size;
-    uint8_t type,interval,busy,halted;
+    uint8_t type,interval,busy,halted,transactions;
+    uint16_t payload; // bytes per service interval, or one bulk packet
 } UsbDeviceEndpoint;
+// Keep the buffer and request alive until done. Zero-initialize before first use.
+typedef struct UsbDeviceTransfer UsbDeviceTransfer;
+struct UsbDeviceTransfer {
+    uint8_t *data;
+    unsigned bytes;
+    void (*done)(UsbDeviceTransfer *,enum UsbDeviceEvent,unsigned actual);
+    void *context;
+    UsbDeviceTransfer *next; // engine-owned
+    uint8_t queued;
+};
+enum { USB_DEVICE_QUEUE_DEPTH=16 };
 typedef struct {
     UsbDeviceCaps caps;
     uint8_t connected,address,configured,high,suspended,wakeup;
@@ -44,9 +57,11 @@ typedef struct {
     int (*connect)(int on);
     const UsbDeviceEndpoint *(*endpoint)(unsigned address);
     int (*submit)(unsigned address,unsigned bytes);
+    int (*enqueue)(unsigned address,UsbDeviceTransfer *);
     int (*cancel)(unsigned address);
     int (*halt)(unsigned address,int on);
     int (*wake)(void);
+    unsigned (*frame)(void); // 11-bit frame, even at high speed
 } UsbDevicePort;
 
 static inline UsbDevicePort *usb_device_port(void){

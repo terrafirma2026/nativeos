@@ -91,9 +91,11 @@ static void dwc_out(unsigned flags){
     usb_dma(packet,64);
     if(flags&8){
         dwc.pending=dwc.sent=dwc.length=dwc.zlp=dwc.received=0;
+        udc.test=0;
         udc.setup=(UsbSetup){packet[0],packet[1],usb_word(packet+2),usb_word(packet+4),usb_word(packet+6)};
         if(!(udc.setup.type&128)&&udc.setup.length){
-            if(!(udc.setup.type&0x60)||!udc.profile.control||udc.setup.length>udc.port.caps.max_control)
+            if((!(udc.setup.type&0x60)&&udc.setup.request!=7)||!udc.profile.control||
+               udc.setup.length>udc.port.caps.max_control)
                 dwc_stall();
             else dwc_receive(64);
             return;
@@ -112,7 +114,7 @@ static void dwc_out(unsigned flags){
 }
 static void dwc_bus_reset(void){
     udc.port.address=udc.port.configured=udc.port.suspended=udc.port.wakeup=0;
-    udc.config=0;
+    udc.config=0;udc.test=0;udc.port.high=0;
     dwc.mask=0x10001;dwc.stopping=dwc.errors=dwc.disabling=dwc.iso=0;
     dwc.check=dwc.timeout=dwc.pulse=usb.due=0;
     dwc.flush=dwc.flushing=dwc.pending=dwc.sent=dwc.length=dwc.zlp=0;
@@ -121,6 +123,7 @@ static void dwc_bus_reset(void){
     for(unsigned i=1;i<32;i++)if(udc.ep[i].size){
         usb_write(dwc_reg(i),0);usb_write(dwc_reg(i)+8,~0u);
         dwc_clear_ep(i);
+        usb_queue_drain(&udc.queue[i],USB_DEV_CANCELLED);
     }
     usb_write(DWC_IN+8,~0u);usb_write(DWC_OUT+8,~0u);
     usb_write(0x810,15);usb_write(0x814,15);
@@ -168,7 +171,7 @@ static void dwc_ready(void){
     pi_device[pi_controller].driver="DWC2 device";
     pi_log("DWC2 device ready\n");
     udc.port=(UsbDevicePort){.caps=dwc_caps(),.configure=dwc_configure,.connect=dwc_connect,
-        .endpoint=dwc_endpoint,.submit=dwc_submit,.cancel=dwc_cancel,.halt=dwc_halt,.wake=dwc_wake};
+        .endpoint=dwc_endpoint,.submit=dwc_submit,.enqueue=dwc_enqueue,.frame=dwc_frame,.cancel=dwc_cancel,.halt=dwc_halt,.wake=dwc_wake};
     native_usb_device=&udc.port;
     if(!hw.usb_vid)return;
     id[8]=hw.usb_vid;id[9]=hw.usb_vid>>8;id[10]=hw.usb_pid;id[11]=hw.usb_pid>>8;
@@ -176,18 +179,23 @@ static void dwc_ready(void){
 }
 static void dwc_endpoints(unsigned status){
     unsigned bits=usb_read(DWC_DAINT)&dwc.mask;
+    unsigned missed=dwc.iso&((status&DWC_MISS_IN?65535u:0)|(status&DWC_MISS_OUT?0xffff0000u:0));
     while(bits){
         unsigned i=__builtin_ctz(bits),reg=dwc_reg(i);
         bits&=bits-1;
         unsigned flags=usb_read(reg+8);
         usb_write(reg+8,flags);
+        if(flags&15)missed&=~(1u<<i); // completion may immediately rearm the endpoint
         if(i==16)dwc_out(flags);
         else if(!i){
-            if(flags&12)dwc_stall();
+            if(flags&12){udc.test=0;dwc_stall();}
+            else if((flags&1)&&udc.test){
+                usb_write(DWC_CTL,(usb_read(DWC_CTL)&~(7u<<4))|(udc.test<<4));
+                udc.test=0;
+            }
             else if((flags&1)&&(dwc.sent<dwc.length||dwc.zlp))dwc_send();
         }else dwc_transfer(i,flags);
     }
-    unsigned missed=dwc.iso&((status&DWC_MISS_IN?65535u:0)|(status&DWC_MISS_OUT?0xffff0000u:0));
     for(;missed;missed&=missed-1){
         unsigned i=__builtin_ctz(missed);
         if(dwc_cancel(usb_address(i)))dwc.errors|=1u<<i;
