@@ -14,13 +14,12 @@ static void exercise(PixelOps ops){
     Display out={a,N,1,N,0};
     pixel_ops=ops;
     for(unsigned i=0;i<N;i++)s[i]=0xfabd723u*i;
-    for(unsigned n=0;n<=256;n++){
-        unsigned x=n%32?(n*7)%16+1:16;
+    for(unsigned x=1;x<=16;x++)for(unsigned n=0;n<=256;n++){
         uint32_t c=0x97ac11u*n;
         memcpy(a,s,sizeof a);memcpy(b,s,sizeof b);
-        pixel_fill(a+x,n,c);fill_base(b+x,n,c);
+        pixel_fill(a+x,n,c);for(unsigned i=0;i<n;i++)b[x+i]=c;
         assert(!memcmp(a,b,sizeof a));
-        pixel_copy(a+x,s+3,n);copy_base(b+x,s+3,n);
+        pixel_copy(a+x,s+3,n);memcpy(b+x,s+3,n*sizeof(*s));
         assert(!memcmp(a,b,sizeof a));
         for(unsigned i=0;i<n;i++)b[x+i]=tint(b[x+i],c,n);
         pixel_blend(a+x,n,c,n);

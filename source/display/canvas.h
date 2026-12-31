@@ -27,7 +27,8 @@ typedef struct {
 } DrawOp;
 _Static_assert(sizeof(DrawOp)==16,"draw command must have no padding");
 _Static_assert(MAX_LAYERS<=64,"scene cover mask");
-typedef struct { Damage bounds; unsigned first,count; } Layer;
+_Static_assert(MAX_OPS<=UINT16_MAX,"layer command count");
+typedef struct { Damage bounds; uint16_t first,count; } Layer;
 enum { OP_GROUP=32 };
 typedef struct {uint8_t top,bottom,left,right;} PixelBounds;
 typedef struct {

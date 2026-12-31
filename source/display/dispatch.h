@@ -25,6 +25,12 @@ static inline uint64_t pixel_time(void){
 // Choose per operation once, using private RAM. No scanout reads or
 // per-frame feature probes. The median rejects a single interrupted run.
 enum { PX_FILL,PX_BLEND,PX_COPY,PX_STREAM,PX_COMPARE,PX_COUNT };
+// Keep one timing routine instead of compiler-generated clones per operation.
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((noipa))
+#else
+__attribute__((noinline))
+#endif
 static uint64_t pixel_cost(const PixelOps *ops,unsigned op){
     enum { N=256 };
     _Alignas(64) uint32_t dst[N],src[N],old[N];
@@ -52,6 +58,19 @@ static uint64_t pixel_cost(const PixelOps *ops,unsigned op){
     }
     return times[1];
 }
+static int faster(const PixelOps *ops,unsigned op,uint64_t *best){
+    uint64_t t=pixel_cost(ops,op);
+    if(!t||t>=best[op])return 0;
+    best[op]=t;
+    return 1;
+}
+static void consider_pixels(const PixelOps *v,uint64_t *best){
+    if(v->fill&&faster(v,PX_FILL,best))pixel_ops.fill=v->fill;
+    if(v->blend&&faster(v,PX_BLEND,best))pixel_ops.blend=v->blend;
+    if(v->copy&&faster(v,PX_COPY,best))pixel_ops.copy=v->copy;
+    if(v->stream&&faster(v,PX_STREAM,best))pixel_ops.stream=v->stream;
+    if(v->compare&&faster(v,PX_COMPARE,best))pixel_ops.compare=v->compare;
+}
 static void pixel_select(unsigned features){
     pixel_ops=(PixelOps){0};
 #ifdef __i386__
@@ -62,54 +81,30 @@ static void pixel_select(unsigned features){
     uint64_t best[PX_COUNT];
     for(unsigned i=0;i<PX_COUNT;i++)best[i]=pixel_cost(&base,i);
 #ifdef __aarch64__
-    {
-        const PixelOps *v=&neon_pixels;
+    consider_pixels(&neon_pixels,best);
 #else
-    for(unsigned i=0;i<sizeof(pixel_candidates)/sizeof(*pixel_candidates);i++){
-        if(!(features&pixel_candidates[i].bit))continue;
-        const PixelOps *v=&pixel_candidates[i].ops;
+    for(unsigned i=0;i<sizeof(pixel_candidates)/sizeof(*pixel_candidates);i++)
+        if(features&pixel_candidates[i].bit)consider_pixels(&pixel_candidates[i].ops,best);
 #endif
-#define PICK(member,id) do{if(v->member){ \
-        uint64_t t=pixel_cost(v,id); \
-        if(t&&t<best[id]){best[id]=t;pixel_ops.member=v->member;} \
-    }}while(0)
-        PICK(fill,PX_FILL);
-        PICK(blend,PX_BLEND);
-        PICK(copy,PX_COPY);
-        PICK(stream,PX_STREAM);
-        PICK(compare,PX_COMPARE);
-#undef PICK
-    }
 }
+#else
+static const PixelOps pixel_ops={0};
 #endif
 
+// Each implementation accepts multiples of 16 pixels. Keep short runs inline.
+static inline unsigned pixel_bulk(unsigned n){return n>=32?n&~15u:0;}
 static inline void pixel_fill(uint32_t *d,unsigned n,uint32_t c){
-#ifdef DISPLAY_SIMD
-    if(n>=32&&pixel_ops.fill){
-        unsigned m=n&~15u;
-        pixel_ops.fill(d,m,c);d+=m;n-=m;
-        if(!n)return;
-    }
-#endif
-    fill_base(d,n,c);
+    unsigned m=pixel_ops.fill?pixel_bulk(n):0;
+    if(m)pixel_ops.fill(d,m,c);
+    fill_base(d+m,n-m,c);
 }
 static inline void pixel_blend(uint32_t *d,unsigned n,uint32_t c,unsigned a){
-#ifdef DISPLAY_SIMD
-    if(n>=32&&pixel_ops.blend){
-        unsigned m=n&~15u;
-        pixel_ops.blend(d,m,c,a);d+=m;n-=m;
-        if(!n)return;
-    }
-#endif
-    blend_base(d,n,c,a);
+    unsigned m=pixel_ops.blend?pixel_bulk(n):0;
+    if(m)pixel_ops.blend(d,m,c,a);
+    blend_base(d+m,n-m,c,a);
 }
 static inline void pixel_copy(uint32_t *d,const uint32_t *s,unsigned n){
-#ifdef DISPLAY_SIMD
-    if(n>=32&&pixel_ops.copy){
-        unsigned m=n&~15u;
-        pixel_ops.copy(d,s,m);d+=m;s+=m;n-=m;
-        if(!n)return;
-    }
-#endif
-    copy_base(d,s,n);
+    unsigned m=pixel_ops.copy?pixel_bulk(n):0;
+    if(m)pixel_ops.copy(d,s,m);
+    copy_base(d+m,s+m,n-m);
 }

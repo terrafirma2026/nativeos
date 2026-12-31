@@ -8,11 +8,8 @@ static void motion_base(const void *unused,unsigned x,unsigned y,unsigned n,uint
     raster_layers(recording,recording->nlayers-1,x,y,n,row);
 }
 static void motion_span(const void *source,unsigned x,unsigned y,unsigned n,uint32_t *row){
-    const DrawOp *op=source;
-    if(y-(unsigned)op->y>=(unsigned)op->h)return;
-    int l=(int)x>op->x?(int)x:op->x;
-    int r=(int)(x+n)<op->x+op->w?(int)(x+n):op->x+op->w;
-    if(l<r)pointer_span(op,l,y,r-l,row+(l-x));
+    int l=x,r=x+n;
+    if(clip_op(source,y,&l,&r))pointer_span(source,l,y,r-l,row+(l-x));
 }
 static int motion_start(void){
     if(!panel_valid||!surface->valid||!panel.pointer||panel.buttons||desk.drag)return 0;

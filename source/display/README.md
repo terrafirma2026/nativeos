@@ -51,7 +51,7 @@ For pointer motion alone, the desktop replays the underlying scene once within t
 
 Applications describe rectangles and images through the same API at every resolution. Give `gpu_blit` the actual source width, height and pitch in pixels, and the desired destination rectangle. The engine clips spans, handles partial vectors and scales images. Source pixels require ordinary 32-bit alignment. There is no vector padding or screen-size requirement for the image.
 
-At NativeOS startup the CPU enables its available vector state. The [renderer](dispatch.h) times fills, fixed-opacity blends, copies, full stores and changed-pixel stores separately on private RAM. It selects a function only if it beats the baseline. The sample uses 256-pixel strips. Actual framebuffer bandwidth can differ. Small operations retain the inline path. Only complete, aligned cache lines qualify for the optional wide store routines.
+At NativeOS startup the CPU enables its available vector state. The [renderer](dispatch.h) times fills, fixed-opacity blends, copies, full stores and changed-pixel stores separately on private RAM. It selects a function only if it beats the baseline. The sample uses 256-pixel strips. The AVX and AVX2 candidates share a 256-bit copy. The x86-64 baseline already includes SSE2 framebuffer writes, so only i686 needs to test them as an optional path. Actual framebuffer bandwidth can differ. Small operations retain the inline path. Only complete, aligned cache lines qualify for the optional wide store routines.
 
 - On x86 the candidates include SSE2, AVX copies and fills, AVX2, FMA blending and AVX-512F. The [CPU code](../native/core/cpu/vector.h) checks instruction and register-state support before dispatch. i686 retains a scalar path.
 - Pi 4 uses a separate [NEON translation unit](neon.c). Interrupt handlers and stack switching stay integer-only. The framebuffer DMA driver still handles eligible tiles first.
@@ -66,7 +66,7 @@ At NativeOS startup the CPU enables its available vector state. The [renderer](d
 | Total without wallpaper | 400 KiB | 600 KiB |
 | Total with the 8,100 KiB wallpaper | 8,500 KiB | 8,700 KiB |
 
-The 407,824-byte desktop canvas takes 100 pages of 4 KiB. It contains two command lists, plot samples, damage rectangles and 2,048 bytes of strip storage. When [page flipping](../native/drivers/gpu/driver.h) is available, a third 201,840-byte scene takes 50 more pages. The totals exclude application state, stacks, decoding, EFI code, hardware scanout buffers and temporary menu storage.
+The 407,312-byte desktop canvas takes 100 pages of 4 KiB. It contains two command lists, plot samples, damage rectangles and 2,048 bytes of strip storage. When [page flipping](../native/drivers/gpu/driver.h) is available, a third 201,584-byte scene takes 50 more pages. The totals exclude application state, stacks, decoding, EFI code, hardware scanout buffers and temporary menu storage.
 
 ## Backend boundary
 

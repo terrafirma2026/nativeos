@@ -37,9 +37,13 @@ static __attribute__((target("avx,fma"))) void blend_fma(uint32_t *d,unsigned n,
     }
 }
 static const struct {unsigned bit;PixelOps ops;} pixel_candidates[]={
+#ifdef __SSE2__
+    {SIMD_SSE2,{fill_sse2,blend_sse2,blit_sse2,NULL,NULL}},
+#else
     {SIMD_SSE2,{fill_sse2,blend_sse2,blit_sse2,store_sse2,store_sse2}},
+#endif
     {SIMD_AVX,{fill_avx,NULL,blit_avx,NULL,NULL}},
-    {SIMD_AVX2,{fill_avx2,blend_avx2,blit_avx2,store_avx2,store_avx2}},
+    {SIMD_AVX2,{fill_avx2,blend_avx2,NULL,store_avx2,store_avx2}},
     {SIMD_FMA,{.blend=blend_fma}},
     {SIMD_AVX512,{fill_avx512,blend_avx512,blit_avx512,store_avx512,store_avx512}}
 };

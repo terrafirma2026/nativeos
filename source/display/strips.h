@@ -62,7 +62,6 @@ static inline int compose_layers(Strips *work,const uint32_t *base,Layers underl
                 while(x<end){
                     unsigned n=end-x;
                     if(n>STRIP_WIDTH)n=STRIP_WIDTH;
-                    uint64_t pos=(uint64_t)y*screen.width+x;
                     uint32_t *old=work->before;
 #ifdef NATIVE_BACKGROUND
                     if(base&&outputs.wall_w&&outputs.wall_h&&
@@ -70,11 +69,11 @@ static inline int compose_layers(Strips *work,const uint32_t *base,Layers underl
                         output_background(base,x,y,n,work->after);
                     else
 #endif
-                    if(base&&n>=32)pixel_copy(work->after,base+pos,n);
-                    else for(unsigned k=0;k<n;k++)work->after[k]=base?base[pos+k]:0;
+                    if(base)pixel_copy(work->after,base+(size_t)y*screen.width+x,n);
+                    else pixel_fill(work->after,n,0);
                     if(underlay)underlay(NULL,x,y,n,work->after);
                     if(previous){
-                        for(unsigned k=0;k<n;k++)old[k]=work->after[k];
+                        pixel_copy(old,work->after,n);
                         paint(previous,x,y,n,old);
                     }
                     paint(next,x,y,n,work->after);

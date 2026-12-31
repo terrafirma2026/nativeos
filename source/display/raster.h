@@ -161,6 +161,13 @@ static __attribute__((noinline)) void image_span(const GpuImage *image,const Dra
         if(rem>=width){rem-=width;index++;}
     }
 }
+// Normal scenes and the pointer overlay share the same clipped command path.
+static inline int clip_op(const DrawOp *op,unsigned y,int *l,int *r){
+    if(y-(unsigned)op->y>=(unsigned)op->h)return 0;
+    *l = *l>op->x ? *l : op->x;
+    *r = *r<op->x+op->w ? *r : op->x+op->w;
+    return *l<*r;
+}
 static void raster_layers(const SceneList *s,unsigned layers,unsigned x,unsigned y,unsigned n,uint32_t *row){
     int start=x,end=x+n,line=y;
     unsigned band_y=y>>s->row_shift,lx=x>>s->col_shift,rx=(x+n-1)>>s->col_shift;
@@ -188,10 +195,8 @@ static void raster_layers(const SceneList *s,unsigned layers,unsigned x,unsigned
             if(next>last)next=last;
             for(;at<next;at++){
                 const DrawOp *op=s->ops+at;
-                if(y-(unsigned)op->y>=(unsigned)op->h)continue;
-                int l=start>op->x?start:op->x;
-                int e=end<op->x+op->w?end:op->x+op->w;
-                if(l>=e)continue;
+                int l=start,e=end;
+                if(!clip_op(op,y,&l,&e))continue;
                 uint32_t *p=row+(l-start);
                 switch(op->kind){
                 case FILL:pixel_fill(p,e-l,op->ink);break;
