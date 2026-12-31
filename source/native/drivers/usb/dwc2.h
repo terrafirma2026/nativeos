@@ -21,6 +21,9 @@ static uint32_t usb_dma(uint8_t *p,unsigned bytes){
     __asm__ volatile("dsb sy":::"memory");
     return (uint32_t)(uintptr_t)p|0xc0000000u;
 }
+static int dwc_dma_range(uint8_t *p,unsigned n){
+    return (uintptr_t)p<0x40000000u&&n<=0x40000000u-(uintptr_t)p;
+}
 #include "dwc2_device.h"
 static void usb_irq(void){
     if(hw.peripheral){
