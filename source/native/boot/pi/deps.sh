@@ -12,10 +12,9 @@ if [[ ! -d "$dtc" ]]; then
     mkdir -p "$(dirname "$dtc")"
     mv -T "$tmp/dtc-1.7.2" "$dtc"
 fi
-if [[ ! -d "$fw" ]]; then
-    mkdir -p "$tmp/fw/overlays" "$(dirname "$fw")"
-    for file in bcm2711-rpi-4-b.dtb start4.elf fixup4.dat LICENCE.broadcom overlays/disable-bt.dtbo; do
-        curl -fsSL --retry 3 "https://raw.githubusercontent.com/raspberrypi/firmware/$rev/boot/$file" -o "$tmp/fw/$file"
-    done
-    mv -T "$tmp/fw" "$fw"
-fi
+mkdir -p "$fw/overlays"
+for file in bcm2711-rpi-4-b.dtb start4.elf fixup4.dat LICENCE.broadcom overlays/{disable-bt,dwc2}.dtbo; do
+    [[ -s "$fw/$file" ]] && continue
+    curl -fsSL --retry 3 "https://raw.githubusercontent.com/raspberrypi/firmware/$rev/boot/$file" -o "$tmp/asset"
+    mv "$tmp/asset" "$fw/$file"
+done

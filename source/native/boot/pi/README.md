@@ -31,7 +31,15 @@ Core 0 handles GIC interrupts, one-shot timers, networking and the desktop. Core
 
 For initial input, use a PL011 serial terminal at 115200 8N1 with software flow control off. The Pi 4 configuration uses the disable-bt overlay. Ctrl+A through Ctrl+H send F1 through F8. Ctrl+G opens Notepad. Type text, then Ctrl+S and Enter to save.
 
-Device Manager lists PCIe functions behind an active root port. A single idle xHCI endpoint with a free BAR on the Pi 4 direct DMA window can use the shared NativeOS driver. It uses INTx, an uncached page pool and the same I/O tasks and USB stack as the PC port. DWC2 separately accepts one boot-protocol HID device on an enabled OTG host.
+Device Manager lists PCIe functions behind an active root port. A single idle xHCI endpoint with a free BAR on the Pi 4 direct DMA window can use the shared NativeOS driver. It uses INTx, an uncached page pool and the same I/O tasks and USB stack as the PC port. The separate USB-C controller uses DWC2. Its boot role comes from the device tree.
+
+### USB-C device mode
+
+Live and installed media include the Raspberry Pi `dwc2` overlay with `dr_mode=peripheral`. After the controller enters device mode and resets, Device Manager lists **DWC2 device**. The USB-A ports remain independent. If switching fails, the desktop continues without USB-C.
+
+The default image leaves USB-C logically disconnected. For an enumeration test on a separately powered board, a board integrator can supply two 32-bit device-tree cells in `/chosen/native,usb-identity`, an assigned USB vendor ID followed by a product ID. This enables one vendor-specific interface with only endpoint zero. It answers standard control requests. It provides no keyboard, mouse or relay. The driver uses buffer DMA for EP0 and a foreground event for interrupt completion. Use a data-capable cable and follow the [Raspberry Pi USB power guidance](https://www.raspberrypi.com/news/usb-gadget-mode-in-raspberry-pi-os-ssh-over-usb/).
+
+To use the USB-C port as a boot keyboard or mouse host instead, change the overlay parameter to `dr_mode=host` on a host-configured board. QEMU uses its host model directly. The register harness tests peripheral setup and reset separately. Physical USB-C enumeration still needs a board test.
 
 The Pi 4 USB-A ports depend on the physical VL805 controller. The bridge can reclaim an already assigned BAR only after the controller has halted. PCIe link training and firmware still need board tests. Keep serial available for the first boot. The shared xHCI audio driver supports compatible 48 kHz USB devices. Open Settings, choose Sound and press Space to preview the selected output. Settings last for the session. Playback has been exercised in QEMU. Input and physical USB audio still need hardware tests.
 
@@ -84,7 +92,7 @@ For the SSH, SFTP, worker and reconnect test, build the standalone card first. W
 
     unshare -n bash -c 'ip link set lo up && python3 -B boot/pi/network_test.py'
 
-DTC_DIR and PI_FIRMWARE select prepared source and firmware directories. ARM_HEADERS selects the ARM64 include directory. The dependency script uses a per-user cache and leaves existing directories alone.
+DTC_DIR and PI_FIRMWARE select prepared source and firmware directories. ARM_HEADERS selects the ARM64 include directory. The dependency script fills in missing files in the per-user cache.
 
 The universal ISO assembles the Pi boot files once. Debug boots the same kernel that Install copies to the destination. Install creates the boot and workspace filesystems directly on the selected drive.
 

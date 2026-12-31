@@ -5,7 +5,7 @@ pi_boot_tree() (
     fw=${PI_FIRMWARE:-$HOME/.cache/nativeos/pi4-fw-5ae53961}
     mkdir "$boot" "$boot/overlays"
     cp "$fw"/{bcm2711-rpi-4-b.dtb,start4.elf,fixup4.dat,LICENCE.broadcom} "$boot/"
-    cp "$fw/overlays/disable-bt.dtbo" "$boot/overlays/"
+    cp "$fw"/overlays/{disable-bt,dwc2}.dtbo "$boot/overlays/"
     cp boot/pi/config.txt "$out/kernel8.img" "$boot/"
     dtc=${DTC_DIR:-$HOME/.cache/nativeos/pi-tools/dtc-1.7.2}
     {

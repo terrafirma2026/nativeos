@@ -1,5 +1,4 @@
-// Optional OTG host. Only bind if enabled by the board description and
-// already in host mode. The USB-A ports use a separate PCIe controller.
+// One OTG controller, one role selected at boot. USB-A uses separate xHCI.
 #include "drivers/usb/config.h"
 PiHid pi_hid;
 enum { OFF,DEBOUNCE,RESET,RECOVER,FIRST,ADDRESS,ADDRESSED,DEVICE,CONFIG,SIZE,
@@ -14,7 +13,20 @@ static struct {
 static uint8_t packet[1024] __attribute__((aligned(64)));
 static uint32_t usb_read(unsigned off){return read32(hw.usb+off);}
 static void usb_write(unsigned off,uint32_t value){write32(hw.usb+off,value);}
+static void usb_schedule(unsigned phase,uint64_t us){
+    usb.phase=phase;usb.due=pi_ticks()+hz*us/1000000;
+}
+static uint32_t usb_dma(uint8_t *p,unsigned bytes){
+    for(unsigned k=0;k<bytes;k+=64)__asm__ volatile("dc civac,%0"::"r"(p+k):"memory");
+    __asm__ volatile("dsb sy":::"memory");
+    return (uint32_t)(uintptr_t)p|0xc0000000u;
+}
+#include "dwc2_device.h"
 static void usb_irq(void){
+    if(hw.peripheral){
+        // Mask until the foreground has consumed the endpoint status.
+        usb_write(0x18,0);usb.event=1;return;
+    }
     unsigned pending=usb_read(0x14)&usb_read(0x18);
     if(pending&(1u<<25)){
         uint32_t flags=usb_read(0x508);
@@ -27,12 +39,11 @@ static void usb_irq(void){
         if((port&2)||!(port&1))usb.event|=1u<<31;
     }
 }
-static void usb_schedule(unsigned phase,uint64_t us){
-    usb.phase=phase;usb.due=pi_ticks()+hz*us/1000000;
-}
 static void usb_start(void){
     if(!hw.usb||!hw.usb_irq||!hw.gic||!hw.cpu)return;
-    if(usb_read(0x40)>>16!=0x4f54||!(usb_read(0x14)&1))return;
+    if(pi_controller>=pi_count||usb_read(0x40)>>16!=0x4f54)return;
+    if(hw.peripheral){dwc_device_start();return;}
+    if(!(usb_read(0x14)&1))return;
     gic_enable(hw.usb_irq);
     pi_device[pi_controller].driver="DWC2";
     usb_write(8,0x21);
@@ -46,11 +57,10 @@ static void usb_submit(unsigned in,unsigned pid,unsigned bytes){
     unsigned ep=usb.phase==INPUT?usb.iface.in>>1:0;
     unsigned size=ep?usb.iface.bytes:usb.packet;
     if(in&&bytes)bytes=size;
-    for(unsigned k=0;k<bytes;k+=64)__asm__ volatile("dc civac,%0"::"r"(packet+k):"memory");
-    __asm__ volatile("dsb sy":::"memory");
+    uint32_t dma=usb_dma(packet,bytes);
     usb_write(0x508,0x3fff);
     usb_write(0x510,(pid<<29)|(1u<<19)|bytes);
-    usb_write(0x514,(uint32_t)(uintptr_t)packet|0xc0000000u);
+    usb_write(0x514,dma);
     unsigned odd=(usb_read(0x408)^1)&1;
     usb_write(0x500,0x80000000|(odd<<29)|(usb.address<<22)|(1u<<20)|
         (ep?3u<<18:0)|(usb.speed==2?1u<<17:0)|(in<<15)|(ep<<11)|size);
@@ -76,6 +86,7 @@ static void usb_step(void){
     __asm__ volatile("msr daifset,#2":::"memory");
     unsigned event=usb.event;usb.event=0;
     __asm__ volatile("msr daifclr,#2; isb":::"memory");
+    if(hw.peripheral){dwc_device_step();return;}
     // A previous channel halt can arrive during a new port debounce.
     if(!(event&(1u<<31))&&usb.due&&pi_ticks()<usb.due&&
        (usb.phase<=RECOVER||usb.phase==ADDRESSED||usb.phase==READY))return;

@@ -103,7 +103,9 @@ with tempfile.TemporaryDirectory() as tmp:
         system=f"{target[1]}@@{1<<20}"
         config=subprocess.check_output(["mtype","-i",system,"::config.txt"]).splitlines()
         assert b"kernel=kernel8.img" in config and b"kernel=menu.bin" not in config
-        assert b"dtoverlay=disable-bt" in config
-        subprocess.run(["mdir","-i",system,"::overlays/disable-bt.dtbo"],stdout=subprocess.DEVNULL,check=True)
+        for overlay in ("disable-bt","dwc2,dr_mode=peripheral"):
+            assert f"dtoverlay={overlay}".encode() in config
+            name=overlay.split(",")[0]
+            subprocess.run(["mdir","-i",system,f"::overlays/{name}.dtbo"],stdout=subprocess.DEVNULL,check=True)
         print("PASS installed boot configuration and overlay")
         subprocess.run([sys.executable,"-Bu","boot/pi/check.py",*target],check=True)

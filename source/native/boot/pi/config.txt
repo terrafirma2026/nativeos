@@ -5,4 +5,5 @@ disable_overscan=1
 framebuffer_depth=32
 [pi4]
 dtoverlay=disable-bt
+dtoverlay=dwc2,dr_mode=peripheral
 [all]

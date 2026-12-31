@@ -95,6 +95,28 @@ int main(int argc,char **argv){
     d=(PiDevices){0};
     assert(pi_discover(blob,&d)&&!d.spi&&!d.i2c);
     puts("PASS optional I2C and SPI devices require enabled nodes and matching pin groups");
+    int usb=fdt_path_offset(blob,"usb");
+    assert(usb>=0&&!fdt_setprop_string(blob,usb,"status","okay"));
+    assert(!fdt_setprop_string(blob,usb,"dr_mode","host"));
+    d=(PiDevices){0};
+    assert(pi_discover(blob,&d)&&d.usb==0xfe980000&&d.usb_irq==105&&!d.peripheral);
+    assert(!fdt_setprop_string(blob,usb,"dr_mode","peripheral"));
+    d=(PiDevices){0};
+    assert(pi_discover(blob,&d)&&d.usb&&d.peripheral&&!d.usb_vid);
+    node=fdt_path_offset(blob,"/chosen");
+    fdt32_t id[]={cpu_to_fdt32(0x10000),cpu_to_fdt32(1)};
+    assert(!fdt_setprop(blob,node,"native,usb-identity",id,sizeof id));
+    d=(PiDevices){0};
+    assert(pi_discover(blob,&d)&&!d.usb_vid);
+    id[0]=cpu_to_fdt32(0x1234);
+    assert(!fdt_setprop(blob,node,"native,usb-identity",id,sizeof id));
+    d=(PiDevices){0};
+    assert(pi_discover(blob,&d)&&d.usb_vid==0x1234&&d.usb_pid==1);
+    usb=fdt_path_offset(blob,"usb");
+    assert(!fdt_setprop_string(blob,usb,"dr_mode","invalid"));
+    d=(PiDevices){0};
+    assert(pi_discover(blob,&d)&&!d.usb&&!d.usb_irq);
+    puts("PASS USB OTG roles, interrupt, missing and invalid device identities");
     assert(!pi_discover(NULL,&d));
     puts("PASS Pi 4 device tree, bus ranges, PHY and IRQs");
 }

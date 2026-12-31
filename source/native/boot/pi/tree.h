@@ -9,6 +9,8 @@ typedef struct {
     unsigned dma_mask,dma_irq[7];
     int32_t slope,offset;
     uint32_t uart_irq,sd_irq,usb_irq,genet_irq,phy;
+    unsigned peripheral;
+    uint16_t usb_vid,usb_pid;
     uint8_t mac[6],keys[64];
     unsigned console;
     unsigned cpu_mask,workspace;
@@ -201,7 +203,20 @@ static int pi_discover(const void *dt,PiDevices *d){
     int usb=fdt_node_offset_by_compatible(dt,-1,"brcm,bcm2835-usb");
     if(usb<0)usb=fdt_node_offset_by_compatible(dt,-1,"brcm,bcm2708-usb");
     if(enabled_node(dt,usb)){
-        d->usb=reg_address(dt,usb,0);d->usb_irq=spi(dt,usb);
+        int n;
+        const char *role=fdt_getprop(dt,usb,"dr_mode",&n);
+        d->peripheral=role&&n==11&&!memcmp(role,"peripheral",11);
+        if(d->peripheral&&chosen>=0){
+            int size;
+            const fdt32_t *id=fdt_getprop(dt,chosen,"native,usb-identity",&size);
+            if(id&&size==8&&fdt32_to_cpu(id[0])>0&&fdt32_to_cpu(id[0])<65535&&
+               fdt32_to_cpu(id[1])<=65535){
+                d->usb_vid=fdt32_to_cpu(id[0]);d->usb_pid=fdt32_to_cpu(id[1]);
+            }
+        }
+        if(!role||d->peripheral||(n==5&&!memcmp(role,"host",5))||(n==4&&!memcmp(role,"otg",4))){
+            d->usb=reg_address(dt,usb,0);d->usb_irq=spi(dt,usb);
+        }
     }
     int a=fdt_address_cells(dt,0),s=fdt_size_cells(dt,0),node,len;
     d->cpu_mask=1; // Core 0 is already running.
