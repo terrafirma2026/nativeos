@@ -1,4 +1,5 @@
-// Optional HTTP latency example. Run this window to listen, close it to stop.
+// Minimal static HTTP/1.1 server for the single-core comparison.
+// Run this window to listen, close it to stop.
 #include <native.h>
 #include <network.h>
 
