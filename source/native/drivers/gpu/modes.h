@@ -72,7 +72,7 @@ static void mode_offer(unsigned idx,GpuTiming t){
 }
 static unsigned ui_modes(unsigned id,UiMode *out,unsigned *current){
     int slot=mode_output(id);
-    if(!current||!out||slot<0||gpu_switching()||gpu.kind==GPU_LINEAR)return 0;
+    if(!current||!out||slot<0||gpu_switching()||gpu.kind==GPU_LINEAR||gpu.kind==GPU_VIRTIO)return 0;
     if(gpu.pending){gpu.relist=1;desk.dirty=1;return 0;}
     unsigned idx=connected.index[slot];
     const Display *d=&gpu_fb[idx].mode;

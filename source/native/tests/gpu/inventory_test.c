@@ -125,18 +125,18 @@ static void cables(void){
     assert(ui_display_revision()==rev&&!ui_arrange(list,2)&&outputs.primary==1);
     // A short cable bounce must not move the desktop.
     HPD=PORT_B;gpu_detect_later();
-    assert(gpu_begin()&&gpu.debouncing);
+    assert(graphics_begin()&&gpu.debouncing);
     HPD=PORT_B|PORT_C;fire(&gpu.confirm);
-    assert(gpu_begin()&&!gpu.debouncing&&ui_display_revision()==rev&&outputs.primary==1);
+    assert(graphics_begin()&&!gpu.debouncing&&ui_display_revision()==rev&&outputs.primary==1);
     HPD=PORT_C;desk.frame=1;ui_detect();desk.frame=0;
-    assert(gpu.rescan&&gpu_begin()&&gpu.debouncing&&ui_display_revision()==rev);
+    assert(gpu.rescan&&graphics_begin()&&gpu.debouncing&&ui_display_revision()==rev);
     fire(&gpu.confirm);
-    assert(gpu_begin()&&outputs.count==1&&screen.pixels==ram+SECOND/4);
+    assert(graphics_begin()&&outputs.count==1&&screen.pixels==ram+SECOND/4);
     assert(ui_monitors(list)==1&&list[0].id==18&&list[0].primary&&!list[0].hz);
     HPD=PORT_B|PORT_C;gpu_detect_later();
-    assert(gpu_begin()&&gpu.debouncing&&outputs.count==1);
+    assert(graphics_begin()&&gpu.debouncing&&outputs.count==1);
     fire(&gpu.confirm);
-    assert(gpu_begin()&&ui_monitors(list)==2&&list[1].primary&&outputs.count==2);
+    assert(graphics_begin()&&ui_monitors(list)==2&&list[1].primary&&outputs.count==2);
     assert(screen.width==2*W&&outputs.heads[0].x==W&&outputs.heads[1].x==0);
     // HPD without an active buffer or a trained route is inventory only.
     REG(0x64100)=0;ui_detect();
@@ -147,7 +147,7 @@ static void cables(void){
     route(1,2,0);HPD=PORT_B|PORT_C;ui_detect();
     assert(outputs.count==1&&ui_monitors(list)==2&&list[1].mirrored&&!list[1].selectable);
     assert(reflows==syncs&&syncs>=5);
-    gpu_shutdown();
+    graphics_shutdown();
     puts("PASS Intel connector debounce, invalid reads, independent routes, primary retention and clones");
 }
 static void paint(const void *src,unsigned x,unsigned y,unsigned n,uint32_t *dst){
@@ -156,7 +156,7 @@ static void paint(const void *src,unsigned x,unsigned y,unsigned n,uint32_t *dst
     for(unsigned k=0;k<n;k++)dst[k]=scene->ops[0].ink;
 }
 static void frame(unsigned color){
-    assert(gpu_begin());begin_frame();emit_op(0,0,W,H,FILL,0,color);
+    assert(graphics_begin());begin_frame();emit_op(0,0,W,H,FILL,0,color);
     panel_valid=present_frame(0,paint);assert(panel_valid);gpu_present();
 }
 static void timeout_test(void){
@@ -164,7 +164,7 @@ static void timeout_test(void){
     assert(gpu.distance==BACK&&surface->scratch);
     frame(1);assert(!gpu.pending&&ram[0]==1&&!surface->initialized);
     clock_ready=1;frame(2);
-    assert(gpu.pending&&REG(0x7019c)==BACK&&!gpu_begin());
+    assert(gpu.pending&&REG(0x7019c)==BACK&&!graphics_begin());
     uint32_t first=gpu.pending;
     assert(channel_active(&gpu.flip,first));
     gpu_present();assert(gpu.pending==first&&channel_pending(&gpu.flip)==1);
@@ -187,14 +187,14 @@ static void timeout_test(void){
     REG(0x7019c)=REG(0x701ac)=0;
     frame(6);assert(ram[0]==6&&ram[BACK/4]==5&&!gpu.front);
     assert(!channel_busy(&gpu.flip)&&gpu.retired==1);
-    gpu_shutdown();
+    graphics_shutdown();
     assert(!REG(0x7019c)&&screen.pixels==ram&&!gpu.latch.due&&!gpu.confirm.due);
     puts("PASS Intel live-address latch, timeout redraw on page one, reconnect and boot page restore");
 }
 static void shutdown_test(void){
     start(0);clock_ready=1;frame(1);
     assert(gpu.pending&&gpu.latch.due);
-    gpu_shutdown();
+    graphics_shutdown();
     assert(channel_draining(&gpu.flip)&&!gpu.pending&&!gpu.latch.due);
     REG(0x701ac)=BACK;
     gpu.latch.fire(&gpu.latch,0);
@@ -207,12 +207,12 @@ static void superseded_test(void){
     fire(&gpu.latch);
     assert(!gpu.retired&&gpu.failures==1&&channel_draining(&gpu.flip));
     assert(!surface->scratch&&!gpu.pending&&!gpu.latch.due);
-    gpu_shutdown();
+    graphics_shutdown();
     puts("PASS a superseded surface cannot release the old front page");
 }
 static void settle(void){
     for(unsigned i=0;gpu_switching()&&i<200;i++){
-        assert(!gpu_begin()&&!ui_confirm_mode(1));
+        assert(!graphics_begin()&&!ui_confirm_mode(1));
         hardware(trial.intel.applying_old);
         fire(&trial.timer);
         assert(trial.due);
@@ -259,7 +259,7 @@ static void switch_test(void){
     HPD=PORT_B;ui_detect();
     assert(connected.count==1&&ui_modes(17,options,&current)==1);
     assert(!ui_try_mode(17,1,monitor_revision)&&!gpu.failures);
-    gpu_shutdown();
+    graphics_shutdown();
     puts("PASS full DP trial, asynchronous restore across a redraw, live rate, keep and unplug");
 }
 static void family_test(void){
@@ -268,7 +268,7 @@ static void family_test(void){
     devices[0].id=0x19168086;
     start(0);
     assert(gpu.kind==GPU_INTEL&&connected.count==1&&!gpu.distance&&!surface->scratch);
-    gpu_shutdown();
+    graphics_shutdown();
     devices[0].id=0x19128086;
     puts("PASS alternate Skylake PCI ID detection and unsupported hardware guards");
 }

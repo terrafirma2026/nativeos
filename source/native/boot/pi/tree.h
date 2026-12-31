@@ -5,6 +5,8 @@
 typedef struct {
     uintptr_t mbox,uart,gic,cpu,sd,pm,usb,genet,avs,gpio,rng,i2c,spi;
     unsigned i2c_irq,spi_irq,act_pin,act_low;
+    uintptr_t dma;
+    unsigned dma_mask,dma_irq[7];
     int32_t slope,offset;
     uint32_t uart_irq,sd_irq,usb_irq,genet_irq,phy;
     uint8_t mac[6],keys[64];
@@ -140,6 +142,27 @@ static int pi_discover(const void *dt,PiDevices *d){
         cmd+=n+1;length-=n+1;
     }
     header_devices(dt,d);
+    // Only full DMA channels with dedicated SPIs and a direct low-RAM alias.
+    int dma=fdt_node_offset_by_compatible(dt,-1,"brcm,bcm2835-dma");
+    if(enabled_node(dt,dma)){
+        int n,bus=fdt_parent_offset(dt,dma);
+        const fdt32_t *map=fdt_getprop(dt,bus,"dma-ranges",&n);
+        const fdt32_t *reg=fdt_getprop(dt,dma,"reg",&length);
+        if(map&&n>=16&&reg&&length==8&&fdt32_to_cpu(reg[1])>=0x700&&
+           fdt_address_cells(dt,bus)==1&&fdt_size_cells(dt,bus)==1&&fdt_address_cells(dt,0)==2&&
+           cells(map,1)==0xc0000000&&!cells(map+1,2)&&cells(map+3,1)==0x40000000){
+            d->dma=reg_address(dt,dma,0);
+            const fdt32_t *mask=fdt_getprop(dt,dma,"brcm,dma-channel-mask",&n);
+            unsigned allowed=mask&&n==4?fdt32_to_cpu(*mask):0;
+            const fdt32_t *irqs=fdt_getprop(dt,dma,"interrupts",&n);
+            for(int i=0;irqs&&i<7&&n>=12*(i+1);i++){
+                const fdt32_t *irq=irqs+3*i;
+                if(!(allowed&(1u<<i))||irq[0]||cells(irq+1,1)!=80u+i||cells(irq+2,1)!=4)continue;
+                d->dma_irq[i]=112+i;
+                d->dma_mask|=1u<<i;
+            }
+        }
+    }
     int rng=fdt_node_offset_by_compatible(dt,-1,"brcm,bcm2711-rng200");
     if(enabled_node(dt,rng))d->rng=reg_address(dt,rng,0);
     int g=fdt_node_offset_by_compatible(dt,-1,"arm,gic-400");

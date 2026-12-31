@@ -10,7 +10,16 @@
 enum { MAX_LAYERS=64, MAX_OPS=DISPLAY_OP_LIMIT };
 // The last sample is the shared endpoint of the interpolated intervals.
 enum { PLOTS=5, PLOT_POINTS=61, PLOT_STEP=6, SAMPLES=(PLOT_POINTS-1)*PLOT_STEP+1 };
-enum { FILL, LETTER, TRACE, POINTER };
+// Only TRACE and IMAGE reference data outside the command itself.
+enum { FILL, LETTER, POINTER, BLEND, TRACE, IMAGE };
+// Images are immutable until the last referencing scene retires. The caller
+// supplies pixels in output order and a nonzero row pitch measured in pixels.
+enum { MAX_IMAGES=8 };
+typedef struct {
+    const uint32_t *pixels;
+    uint32_t pitch;
+    uint16_t width,height;
+} GpuImage;
 typedef struct {
     int16_t x,y,w,h;
     uint16_t kind,arg;
@@ -28,9 +37,11 @@ typedef struct {
     Layer layers[MAX_LAYERS];
     DrawOp ops[MAX_OPS];
     Plot plots[PLOTS];
-    unsigned used,nlayers,nplots;
+    GpuImage images[MAX_IMAGES];
+    unsigned used,nlayers,nplots,nimages;
     int failed;
 } SceneList;
+#include "engine.h"
 typedef struct {
     SceneList frames[2];
     SceneList *pages[2],*scratch;
@@ -67,7 +78,7 @@ static inline const SceneList *canvas_previous(void){
 }
 static void begin_frame(void){
     recording=surface->scratch?surface->scratch:surface->pages[surface->front^1];
-    recording->used=recording->nlayers=recording->nplots=0;
+    recording->used=recording->nlayers=recording->nplots=recording->nimages=0;
     recording->failed=0;
     begin_layer();
 }
@@ -88,6 +99,23 @@ static inline void emit_op(int x,int y,int w,int h,unsigned kind,unsigned arg,ui
         if(y+h>r->y+r->h)r->h=y+h-r->y;
     }
 }
+static inline void gpu_fill(int x,int y,int w,int h,uint32_t ink){
+    emit_op(x,y,w,h,FILL,0,ink);
+}
+static inline void gpu_blend(int x,int y,int w,int h,uint32_t ink,unsigned opacity){
+    if(opacity>=256)gpu_fill(x,y,w,h,ink);
+    else if(opacity)emit_op(x,y,w,h,BLEND,opacity,ink);
+}
+// The destination rectangle controls scaling. Alpha images use straight alpha.
+static inline void gpu_blit(Damage dst,GpuImage src,int alpha){
+    if(dst.w<=0||dst.h<=0)return;
+    if(!src.pixels||!src.width||!src.height||src.width>src.pitch||
+       (uint64_t)(src.height-1)*src.pitch+src.width>SIZE_MAX/4||
+       recording->nimages>=MAX_IMAGES){recording->failed=1;return;}
+    unsigned i=recording->nimages++;
+    recording->images[i]=src;
+    emit_op(dst.x,dst.y,dst.w,dst.h,IMAGE,i,!!alpha);
+}
 static int layer_matches(const SceneList *a,const SceneList *b,unsigned i){
     if(i>=a->nlayers||i>=b->nlayers)return 0;
     const Layer *u=a->layers+i,*v=b->layers+i;
@@ -95,7 +123,11 @@ static int layer_matches(const SceneList *a,const SceneList *b,unsigned i){
     for(unsigned j=0;j<u->count;j++){
         const DrawOp *p=a->ops+u->first+j,*q=b->ops+v->first+j;
         if(__builtin_memcmp(p,q,sizeof *p))return 0;
-        if(p->kind==TRACE){
+        if(p->kind<TRACE)continue;
+        if(p->kind==IMAGE){
+            const GpuImage *m=a->images+p->arg,*n=b->images+q->arg;
+            if(m->pixels!=n->pixels||m->pitch!=n->pitch||m->width!=n->width||m->height!=n->height)return 0;
+        }else{
             const Plot *s=a->plots+p->arg,*t=b->plots+q->arg;
             if(s->view.x!=t->view.x||s->view.y!=t->view.y||s->view.w!=t->view.w||s->view.h!=t->view.h||
                s->x!=t->x||s->floor!=t->floor||s->shade!=t->shade||
@@ -105,9 +137,16 @@ static int layer_matches(const SceneList *a,const SceneList *b,unsigned i){
     }
     return 1;
 }
-typedef struct { StripCursor cursor;unsigned count;int all; } FrameWork;
+typedef struct { StripCursor cursor;unsigned count;int all,submit; } FrameWork;
 // Only commit the new front list after the last row has been submitted.
 static inline int present_continue(FrameWork *f,Layers paint,int sliced){
+    if(f->submit){
+        if(sliced&&DISPLAY_DUE())return -1;
+        f->submit=0;
+        int left=graphics.render(&screen,recording,surface->base,surface->dirty,f->count);
+        if(left==GPU_FAULT){surface->valid=0;return 0;}
+        if(left>=0)f->count=(unsigned)left;
+    }
     const SceneList *old=f->all?NULL:canvas_previous();
     if(!compose_slice(&surface->strips,surface->base,paint,old,recording,
                       surface->dirty,f->count,sliced?&f->cursor:NULL))return -1;
@@ -128,13 +167,29 @@ static inline int present_start(FrameWork *f,int all,Layers paint,int sliced){
         if(f->all)surface->initialized=0;
         if(!(surface->initialized&(1u<<(surface->front^1))))f->all=1;
     }
-    if(!f->all)for(unsigned i=0;i<old->nlayers||i<recording->nlayers;i++){
+    if(f->all)surface->dirty[n++]=(Damage){0,0,screen.width,screen.height};
+    else for(unsigned i=0;i<old->nlayers||i<recording->nlayers;i++){
         if(layer_matches(old,recording,i))continue;
         const Layer *a=old->layers+i,*b=recording->layers+i;
-        if(i<old->nlayers&&a->count)surface->dirty[n++]=a->bounds;
-        if(i<recording->nlayers&&b->count)surface->dirty[n++]=b->bounds;
+        int before=i<old->nlayers&&a->count;
+        if(before)surface->dirty[n++]=a->bounds;
+        if(i>=recording->nlayers||!b->count)continue;
+        // Moving or editing a row usually leaves two overlapping rectangles.
+        // Coalesce only exact unions, without painting any extra pixels.
+        Damage r=b->bounds;
+        if(before){
+            Damage *p=surface->dirty+n-1;
+            if(p->y==r.y&&p->h==r.h&&p->x<=r.x+r.w&&r.x<=p->x+p->w){
+                int end=p->x+p->w>r.x+r.w?p->x+p->w:r.x+r.w;
+                if(r.x<p->x)p->x=r.x;
+                p->w=end-p->x;
+                continue;
+            }
+        }
+        surface->dirty[n++]=r;
     }
     f->count=n;
+    f->submit=graphics.render&&n;
     return present_continue(f,paint,sliced);
 }
 static int present_frame(int all,Layers paint){

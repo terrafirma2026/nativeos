@@ -4,14 +4,15 @@
 #include "services/reports/format.h"
 #include "network/host.h"
 
-enum { STATUS=PLATFORM,NET,IRQ };
+enum { STATUS=PLATFORM,NET,IRQ,GRAPHICS };
 void console_parse(Command *c,const char *line,unsigned n){
     Span s={line,n};
     if(common_args(c,s)){
         if(c->kind==ALL||c->kind==CPU)c->allowed=!c->op;
         return;
     }
-    if(IS(s,"status"))c->kind=STATUS;
+    if(IS(s,"gpu"))c->kind=GRAPHICS;
+    else if(IS(s,"status"))c->kind=STATUS;
     else if(IS(s,"net"))c->kind=NET;
     else if(IS(s,"irq"))c->kind=IRQ;
     else return;
@@ -22,7 +23,7 @@ int console_step(Command *c,const uint8_t *line,unsigned len,uint8_t *out){
     Report text={out,0,8192},*r=&text;
     switch(c->kind){
     case FILES:return file_step(c,line,len,out);
-    case HELP:SAY("status net irq help exit | cores | core ID status/start/start fir/benchmark/stop | ls cat write save | SFTP");break;
+    case HELP:SAY("status net irq gpu help exit | cores | core ID status/start/start fir/benchmark/stop | ls cat write save | SFTP");break;
     case ALL:case CPU:
         if(c->arg>=PI_CPUS||(!c->arg&&c->op)){SAY("Use cores to list available workers.");c->status=2;break;}
         if(c->op&&!pi_work(c->arg,c->op)){SAY("Worker busy or unavailable");c->status=1;break;}
@@ -51,6 +52,7 @@ int console_step(Command *c,const uint8_t *line,unsigned len,uint8_t *out){
         SAY(" | IPv4 RX ");DEC(net_host.rx);SAY(" TX ");DEC(net_host.tx);
         break;
     }
+    case GRAPHICS:SAY("Framebuffer DMA batches ");DEC(pi_display_batches());break;
     case IRQ:SAY("GICv2 | interrupts ");DEC(foreground_irqs);break;
     case QUIT:SAY("Goodbye");break;
     default:SAY("Unknown command. Type help.");c->status=127;break;

@@ -10,7 +10,7 @@ typedef struct { int x,y,w,h; } Damage;
 typedef void (*Layers)(const void *scene,unsigned x,unsigned y,unsigned n,uint32_t *pixels);
 
 // No hardware framebuffer reads. Reconstruct both strips from RAM.
-// Omit previous for the initial full paint or when the static base changes.
+// A null previous scene forces every requested pixel to be written.
 #ifndef DISPLAY_WAKE
 #define DISPLAY_WAKE() 0
 #endif
@@ -24,8 +24,6 @@ static inline int compose_slice(Strips *work,const uint32_t *base,
     // A timer may have fired before the caller captured the IRQ counters.
     // Check once per slice. Later arrivals are caught between strips.
     if(cursor&&DISPLAY_DUE())return 0;
-    Damage full={0,0,(int)screen.width,(int)screen.height};
-    if(!previous){regions=&full;count=1;}
     int changed=0;
     for(unsigned i=cursor?cursor->region:0;i<count;i++){
         Damage r=regions[i];

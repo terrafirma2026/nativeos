@@ -5,7 +5,7 @@ from pi4 import guest, otg
 from PIL import Image, ImageChops
 
 out=Path(os.getenv("BUILD_DIR","build")).resolve()/"pi"
-def run(tmp, card, expect, hid=None, extended=False, disk=None, ports=None):
+def run(tmp, card, expect, hid=None, extended=False, disk=None, ports=None,boot=None):
     log=Path(tmp)/"serial.log"
     log.write_text("")
     if ports is not None:
@@ -38,7 +38,7 @@ def run(tmp, card, expect, hid=None, extended=False, disk=None, ports=None):
             opt+=["-drive",f"if=none,file={disk},id=workspace,format=raw",
                   "-device","usb-storage,drive=workspace,bus=x.0,id=system"]
     elif hid:opt+=["-device",f"usb-{hid},bus=usb-bus.0,port=1,id=hid"]
-    with subprocess.Popen([*cmd,*opt,"-display","none","-chardev",f"socket,id=uart,path={tmp}/uart,server=on,wait=on,logfile={log}",
+    with subprocess.Popen([*(boot or cmd),*opt,"-display","none","-chardev",f"socket,id=uart,path={tmp}/uart,server=on,wait=on,logfile={log}",
         "-serial","chardev:uart",
         "-qmp","stdio"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as vm:
         try:
@@ -186,6 +186,18 @@ with tempfile.TemporaryDirectory() as tmp:
         print("PASS Pi 4 Live from hybrid ISO")
         sys.exit(0)
     run(tmp,None,"RAM workspace ready")
+    if extended:
+        assert "Framebuffer DMA complete" in (Path(tmp)/"serial.log").read_text()
+        with Image.open(out/"desktop.png") as im: accelerated=im.convert("RGB")
+        with tempfile.TemporaryDirectory() as cpu:
+            fallback=guest(source,cpu,False)
+            subprocess.run(["fdtput","-t","x",Path(cpu)/"qemu.dtb","/soc/dma-controller@7e007000",
+                            "brcm,dma-channel-mask","0"],check=True)
+            run(cpu,None,"RAM workspace ready",boot=fallback)
+            assert "Framebuffer DMA" not in (Path(cpu)/"serial.log").read_text()
+            with Image.open(out/"desktop.png") as im:
+                assert not ImageChops.difference(accelerated,im.convert("RGB")).getbbox()
+        print("PASS identical Pi desktop with and without a DMA channel")
     card=Path(tmp)/"card.img"
     shutil.copyfile(out/"NativeOS-Pi4.img",card)
     otg(tmp)

@@ -75,8 +75,10 @@ static int property(const uint32_t *data,unsigned words){
 }
 static Display framebuffer(void){
     unsigned w=1280,h=720;
-    const uint32_t mode[]={0,0,0x40003,8,0,0,0,0};
-    if(property(mode,8)&&display_geometry(mail[5],mail[6],mail[5],UINT64_MAX)){
+    const uint32_t mode[]={0,0,0x40003,8,0,0,0,0x60001,4,0,0,0};
+    int ok=property(mode,sizeof mode/4);
+    hw.dma_mask&=ok&&mail[9]==0x80000004?mail[10]:0;
+    if(ok&&display_geometry(mail[5],mail[6],mail[5],UINT64_MAX)){
         w=mail[5];h=mail[6];
     }
     const uint32_t request[]={0,0,
@@ -139,7 +141,23 @@ static int pi_ip_input(const uint8_t *,unsigned);
 static void pi_link_lost(void);
 #include "drivers/ethernet/genet.h"
 #include "network.h"
+static unsigned display_irq;
 #include "interrupts.h"
+// Firmware and the board description must both grant the channel.
+volatile uint32_t *pi_display_channel(void){
+    if(!hw.dma||!hw.cpu||!hw.gic)return NULL;
+    while(hw.dma_mask){
+        unsigned i=__builtin_ctz(hw.dma_mask);
+        hw.dma_mask&=hw.dma_mask-1;
+        volatile uint32_t *r=(void *)(hw.dma+256*i);
+        if((r[0]&0xc00001f7)||r[1]||(r[8]&0x10000007))continue;
+        display_irq=hw.dma_irq[i];
+        gic_enable(display_irq);
+        device("Framebuffer DMA",(uintptr_t)r,0x080100,display_irq,"BCM2711");
+        return r;
+    }
+    return NULL;
+}
 uintptr_t pi_sd_port(void){
     if(hw.workspace!=1||!hw.sd||!hw.sd_irq||!hw.cpu||!hw.gic)return 0;
     gic_enable(hw.sd_irq);

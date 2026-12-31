@@ -5,9 +5,7 @@ static void desktop_present(int result){
     if(result<0){desk.frame=FRAME_PIXELS;return;}
     desk.frame=0;
     panel_valid=result;
-#ifdef NATIVE_OUTPUT
-    if(panel_valid)gpu_present();
-#endif
+    if(panel_valid)graphics_present();
     if(panel_valid)desk.presents++;else desk.errors++;
 }
 // Record the next scene in small pieces. A pending frame holds the input
@@ -77,9 +75,7 @@ static void desktop_resume(void){
 static void desktop_draw(void){
     if(!desk.showing)return;
     if(desk.frame){desk.dirty=1;return;}
-#ifdef NATIVE_OUTPUT
-    if(!gpu_begin()){desk.dirty=1;return;}
-#endif
+    if(!graphics_begin()){desk.dirty=1;return;}
     frame_work.cursor=(StripCursor){0};
 #ifdef NATIVE_TIMER_H
     sandbox_snapshot();
@@ -90,7 +86,7 @@ static void desktop_draw(void){
     store_snapshot();
     desk.dirty=0;
 #ifdef NATIVE_SAVER_H
-    // Let gpu_begin service hotplug even while blank. Switch only between
+    // Let graphics_begin service hotplug even while blank. Switch only between
     // complete frames, and invalidate the scene on both scanout pages.
     if(saver.drawn!=saver.blank){
         saver.drawn=saver.blank;
@@ -113,9 +109,7 @@ static void desktop_draw(void){
 // during shutdown must never resume a cursor into the replaced scene.
 static inline void desktop_quiesce(void){
     wireless_cancel();
-#ifdef NATIVE_OUTPUT
-    gpu_shutdown();
-#endif
+    graphics_shutdown();
     if(desk.frame==FRAME_PIXELS)panel_valid=0;
     desk.showing=desk.frame=0;
     viewport=(Damage){0};
@@ -168,9 +162,7 @@ static void dispatch_input(void){
 // No volume refresh, command execution or hardware programming here.
 // One frame per batch. Never bypass an event that needs the normal stack.
 static inline int desktop_progress(void){
-#ifdef NATIVE_OUTPUT
-    if(gpu_switching())return 0;
-#endif
+    if(graphics_switching())return 0;
     if(desk.frame){desktop_resume();return desk.frame;}
     if(desk.head==desk.tail&&!paint_charts&&!about.next)return 0;
     if(!desk.showing||desk.requested||(desk.dispatching&&power_dialog.request))return 0;
@@ -191,9 +183,7 @@ static inline int desktop_progress(void){
     return desk.frame||(!budget&&desk.head!=desk.tail&&local_input(desk.queue[desk.head]));
 }
 static void desktop_tick(void){
-#ifdef NATIVE_OUTPUT
-    if(gpu_switching())return;
-#endif
+    if(graphics_switching())return;
     if(desk.frame){
         desktop_resume();
         if(desk.frame)return;
@@ -213,9 +203,7 @@ static void desktop_tick(void){
     desktop_reclaim();
     for(unsigned i=0;i<INPUT_BATCH&&desk.head!=desk.tail;i++){
         dispatch_input();
-#ifdef NATIVE_OUTPUT
-        if(gpu_switching())break;
-#endif
+        if(graphics_switching())break;
     }
     if(desk.head!=desk.tail)desk.action=ACTION_READY;
     apps_after_input();

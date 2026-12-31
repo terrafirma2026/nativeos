@@ -16,8 +16,8 @@ volatile UINT64 irq_stamp;
 static uint32_t irq_wait_mode=IRQ_IDLE;
 volatile UINT64 foreground_irqs;
 static UINT64 idle_waits,idle_ticks,probe_waits;
-extern void worker_vector(void),wifi_vector(void),audio_vector(void),usb_vector(void),nv_vector(void),clock_vector(void),ether_vector(void),other_vector(void),spurious_vector(void);
-volatile UINT64 worker_irqs,wifi_irqs,audio_irqs,usb_irqs,nv_irqs,clock_irqs,ether_irqs,other_irqs;
+extern void gpu_vector(void),worker_vector(void),wifi_vector(void),audio_vector(void),usb_vector(void),nv_vector(void),clock_vector(void),ether_vector(void),other_vector(void),spurious_vector(void);
+volatile UINT64 gpu_irqs,worker_irqs,wifi_irqs,audio_irqs,usb_irqs,nv_irqs,clock_irqs,ether_irqs,other_irqs;
 static int clock_ready,tsc_mode;
 static UINT32 lapic_hz;
 static UINT32 apic_read(unsigned reg){
@@ -121,6 +121,7 @@ static void clock_begin(void){
     bsp_gate(VECTOR_WORKER,cs,worker_vector);
     bsp_gate(VECTOR_WIFI,cs,wifi_vector);
     bsp_gate(VECTOR_INTX,cs,intx_vector);
+    bsp_gate(VECTOR_GPU,cs,gpu_vector);
     bsp_gate(VECTOR_AUDIO,cs,audio_vector);
     bsp_gate(VECTOR_USB,cs,usb_vector);
     bsp_gate(VECTOR_NV,cs,nv_vector);
@@ -128,7 +129,7 @@ static void clock_begin(void){
     bsp_gate(VECTOR_SPURIOUS,cs,spurious_vector);
     native_table=(TablePtr){sizeof(bsp_vectors)-1,(UINTN)bsp_vectors};
     // Keep legacy IRQs below this CPU's task priority. The only programmed
-    // sources above it are the local timer, NIC, NVMe, Wi-Fi, HD Audio and xHCI.
+    // sources above it are the local timer, NIC, NVMe, Wi-Fi, GPU, HD Audio and xHCI.
     apic_write(0x80,0xd0);
     apic_write(0xf0,(apic_read(0xf0)&~255u)|0x100|VECTOR_SPURIOUS);
     tsc_mode=!!(cpu.c&(1u<<24));

@@ -21,6 +21,7 @@ static int claim_workspace(unsigned);
 static void lost_workspace(unsigned);
 static unsigned refresh;
 #include "io.h"
+#include "drivers/gpu/bcm2711.h"
 #include "core/remote.h"
 void lab_fault(void){stop("Network fault");}
 void lab_async_drain(void){
@@ -148,6 +149,7 @@ void pi_desktop(const PiBoard *board){
     panel.phase=NET_ABSENT;
     sound.status="No USB audio device";
     pi_io_start();
+    bcm_start();
     boot_board=board;
     if(!task_start_pages(&desktop_job,&desktop_job,start_ui,32))stop("Desktop stack");
     static NativeTimer sample_timer={.fire=sample_due};

@@ -5,7 +5,7 @@
 #include "ports.h"
 #include "skylake.h"
 #include "bochs.h"
-enum { GPU_LINEAR,GPU_INTEL,GPU_BOCHS };
+enum { GPU_LINEAR,GPU_INTEL,GPU_BOCHS,GPU_VIRTIO };
 static struct {
     unsigned kind,rescan,generation,mask,observed,debouncing,restore;
     int route[5],pipe;
@@ -19,6 +19,7 @@ static struct {
 } gpu;
 static const char *gpu_name(const Device *d){
     if(!gpu.device||gpu.device!=d)return NULL;
+    if(gpu.kind==GPU_VIRTIO)return "VirtIO GPU";
     return gpu.kind==GPU_INTEL?"Native Skylake":"Native DISPI";
 }
 
@@ -189,6 +190,7 @@ static void flip_failed(void){
         channel_quiesce(&gpu.flip); // DISPI has synchronous register readback.
     }
     screen.pixels=gpu_fb[0].mode.pixels+gpu.front*(gpu.distance/4);
+    graphics.features&=~GPU_FLIP;
     surface->scratch=NULL;surface->valid=0;panel_valid=0;desk.dirty=1;
 }
 static void flip_retire(void){
@@ -208,26 +210,6 @@ static void gpu_latched(NativeTimer *t,uint64_t late){
     if(live==UINT32_MAX||(live==target&&!skl_posted(gpu.regs,gpu.pipe,target)))flip_failed();
     else if(live==target)flip_retire();
     else flip_check_later(ticks());
-}
-static void gpu_start(void){
-    gpu.boot_height=screen.height;
-    gpu.confirm.fire=gpu_recheck;gpu.latch.fire=gpu_latched;
-    gpu.pipe=-1;
-    uint64_t distance=0;
-    for(unsigned i=0;i<device_count;i++){
-        Device *d=devices+i;
-        if(intel_start(d)){gpu.device=d;intel_back(&distance);break;}
-        if(gpu_count==1&&bochs_start(d,&distance)){gpu.device=d;gpu.kind=GPU_BOCHS;break;}
-    }
-    if(!monitor_revision)gpu_inventory();
-    if(!distance)return;
-    uint64_t back=(uintptr_t)screen.pixels+distance;
-    if(back<distance||back>UINTPTR_MAX-frame_bytes())return;
-    if(!display_mapping(back,frame_bytes(),0))return;
-    // One extra compact command list, allocated only when flipping is
-    // possible. Each scanout page remembers its own previous scene.
-    surface->scratch=(void *)(uintptr_t)pages_get((sizeof(SceneList)+4095)/4096,0);
-    if(surface->scratch)gpu.distance=distance;
 }
 static int gpu_begin(void){
     if(gpu.pending||gpu_switching()||trial.due)return 0;
@@ -296,4 +278,27 @@ static void gpu_shutdown(void){
         surface->scratch=NULL;
     }
     screen=gpu_fb[0].mode;outputs.count=0;surface->valid=0;raster_origin=0;
+}
+static void gpu_start(void){
+    gpu.boot_height=screen.height;
+    gpu.confirm.fire=gpu_recheck;gpu.latch.fire=gpu_latched;
+    gpu.pipe=-1;
+    uint64_t distance=0;
+    for(unsigned i=0;i<device_count;i++){
+        Device *d=devices+i;
+        if(intel_start(d)){gpu.device=d;intel_back(&distance);break;}
+        if(gpu_count==1&&bochs_start(d,&distance)){gpu.device=d;gpu.kind=GPU_BOCHS;break;}
+    }
+    if(!monitor_revision)gpu_inventory();
+    const char *name=gpu_name(gpu.device);
+    gpu_bind((GpuBackend){.name=name?name:"Linear framebuffer",.begin=gpu_begin,
+        .switching=gpu_switching,.present=gpu_present,.shutdown=gpu_shutdown});
+    if(!distance)return;
+    uint64_t back=(uintptr_t)screen.pixels+distance;
+    if(back<distance||back>UINTPTR_MAX-frame_bytes())return;
+    if(!display_mapping(back,frame_bytes(),0))return;
+    // One extra compact command list, allocated only when flipping is
+    // possible. Each scanout page remembers its own previous scene.
+    surface->scratch=(void *)(uintptr_t)pages_get((sizeof(SceneList)+4095)/4096,0);
+    if(surface->scratch){gpu.distance=distance;graphics.features|=GPU_FLIP;}
 }

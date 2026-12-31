@@ -1,4 +1,4 @@
-// The only code that writes to the physical display. Callers submit
+// Software writes to the physical display. Callers submit
 // bounded horizontal spans in display byte order. No framebuffer reads.
 #ifndef LAB_SPAN_H
 #define LAB_SPAN_H

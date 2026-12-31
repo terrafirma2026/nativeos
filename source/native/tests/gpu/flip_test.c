@@ -47,7 +47,7 @@ static void layout_test(void){
     // The origin of the short right output is inside the second strip.
     // Its background must use local coordinates and a centred crop.
     SceneList empty={0};
-    assert(compose_slice(&memory.strips,base,paint,NULL,&empty,NULL,0,NULL));
+    assert(compose_slice(&memory.strips,base,paint,NULL,&empty,&(Damage){0,0,screen.width,screen.height},1,NULL));
     assert(writes==W*H+W2*H2);
     for(unsigned y=0;y<H;y++)for(unsigned x=0;x<PITCH;x++)
         assert(pages[0][y*PITCH+x]==(x<W?base[y*W+x]:0));

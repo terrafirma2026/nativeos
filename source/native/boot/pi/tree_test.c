@@ -26,6 +26,12 @@ int main(int argc,char **argv){
     assert(!d.workspace&&!d.console);
     assert(d.release[1]==0xe0&&d.release[2]==0xe8&&d.release[3]==0xf0);
     assert(!fdt_open_into(blob,blob,sizeof blob));
+    assert(d.dma==0xfe007000&&d.dma_mask==0x75&&d.dma_irq[5]==117);
+    int dma=fdt_path_offset(blob,"dma");
+    assert(dma>=0&&!fdt_setprop_u32(blob,dma,"brcm,dma-channel-mask",0x780));
+    d=(PiDevices){0};
+    assert(pi_discover(blob,&d)&&!d.dma_mask);
+    puts("PASS full DMA channels only, with dedicated interrupt and low RAM alias");
     int cpu=fdt_path_offset(blob,"/cpus/cpu@1");
     assert(cpu>=0&&!fdt_setprop_string(blob,cpu,"status","disabled"));
     d=(PiDevices){0};

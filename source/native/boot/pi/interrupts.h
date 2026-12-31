@@ -31,6 +31,7 @@ void pi_irq(void){
     foreground_irqs++;
     if(id==30)__asm__ volatile("msr cntp_ctl_el0,xzr; isb":::"memory");
     else if(id==pi_host.irq)pi_xirq();
+    else if(id==display_irq&&display_irq)pi_display_irq();
     else if(id==hw.genet_irq)genet_irq();
     else if(id==hw.usb_irq)usb_irq();
     else if(id==hw.i2c_irq&&rtc_phase)bsc_irq();

@@ -117,12 +117,15 @@ static void render(unsigned w,unsigned h,int output){
     uint64_t changed=0;
     for(unsigned j=0;j<stride*h;j++)changed+=old[j]!=buf[j];
     assert(writes==changed&&changed&&changed<w*h/40);
-    free(old);
     // An empty readout must not invalidate the entire window.
     unsigned layers=recording->nlayers;
     p.mhz=0;panel_draw(&p);
-    assert(frame_work.count==2);
+    // Matching row heights coalesce the old and new bounds into one region.
+    assert(frame_work.count==1||frame_work.count==2);
+    memcpy(old,buf,stride*h*4);
     for(unsigned i=0;i<frame_work.count;i++)assert(surface->dirty[i].w<desktop_view.w/4);
+    panel_valid=0;panel_draw(&p);
+    assert(!memcmp(old,buf,stride*h*4));free(old);
     p.temperature=0;p.points=0;panel_draw(&p);
     assert(!recording->nplots&&recording->nlayers==layers);
     p.job[1]=4;p.job[2]=3;p.trace[0][60]=99;p.points=20;

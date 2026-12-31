@@ -42,6 +42,7 @@ static void move(const Scene *a,const Scene *b){
         if(a)areas[count++]=a->window;
         areas[count++]=b->window;
     }
+    if(!a){areas[0]=(Damage){0,0,screen.width,screen.height};count=1;}
     if(!slicing){assert(compose_slice(&tmp,background,draw,a,b,areas,count,NULL));return;}
     StripCursor cursor={0};
     do{

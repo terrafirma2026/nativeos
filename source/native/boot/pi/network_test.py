@@ -57,7 +57,8 @@ def test(tmp):
             wait_for("SSH listening")
             assert "Raspberry Pi 4" in ssh("status")
             assert "GENET" in ssh("net")
-            print("PASS key-only SSH and GENET report")
+            assert int(ssh("gpu").split()[-1])>0
+            print("PASS key-only SSH, framebuffer DMA and GENET report")
             report=ssh("cores")
             print(report)
             assert report.count(" idle")==3

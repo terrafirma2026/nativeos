@@ -6,7 +6,7 @@ Limine draws the ISO and installed boot menus. The Dell lab launcher, Linux inst
 UEFI chooser ───┐
                 ├─ setup panel ──┐
 Linux installer ┘                │
-                                 ├─ canvas → changed layers → raster strips → display_span
+                                 ├─ canvas → changed layers → graphics backend
 NativeOS desktop ────────────────┘
 ```
 
@@ -52,7 +52,7 @@ The compositor reconstructs the old and new appearance of each changed region fr
 | Total without wallpaper | 396 KiB | 592 KiB |
 | Total with the 8,100 KiB wallpaper | 8,496 KiB | 8,692 KiB |
 
-The 404,464-byte desktop canvas takes 99 pages of 4 KiB. It contains two command lists, plot samples, damage rectangles and 2,048 bytes of strip storage. When [page flipping](../native/drivers/gpu/driver.h) is available, a third 200,160-byte scene takes 49 more pages. The totals exclude application state, stacks, decoding, EFI code, hardware scanout buffers and temporary menu storage.
+The 404,736-byte desktop canvas takes 99 pages of 4 KiB. It contains two command lists, plot samples, damage rectangles and 2,048 bytes of strip storage. When [page flipping](../native/drivers/gpu/driver.h) is available, a third 200,296-byte scene takes 49 more pages. The totals exclude application state, stacks, decoding, EFI code, hardware scanout buffers and temporary menu storage.
 
 ## Backend boundary
 
@@ -63,7 +63,9 @@ The 404,464-byte desktop canvas takes 99 pages of 4 KiB. It contains two command
 - `strips.h` clips and merges coverage during composition.
 - `span.h` owns writes and the completion fence. It uses aligned 64-byte stores for fully changed blocks and scalar writes for partial blocks.
 
-A future accelerator can consume span submissions here. It must copy or consume scratch pixels before their reuse, preserve draw order and implement completion. Accelerating rasterization itself would also require a command consumer. The current display drivers handle scanout. The CPU still renders the scene.
+[The backend](engine.h) gets the retained scene once before rasterization. It can decline a frame or consume work and return the remaining regions for the strip renderer. The driver must finish any writes to those regions before handing them back. Presentation is separate, so a display controller can flip or transfer a completed frame without implementing the drawing commands.
+
+`gpu_fill`, `gpu_blend` and `gpu_blit` record physical rectangles in display byte order. A scene may refer to eight pitched images. Keep their pixels immutable through retirement of the last referring scene, including the other page when flipping. A different destination size requests nearest-neighbour sampling. The optional high byte carries straight alpha. Text uses the existing glyph commands.
 
 ## Verification
 

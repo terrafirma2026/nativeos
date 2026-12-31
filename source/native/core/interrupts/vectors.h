@@ -10,6 +10,7 @@
 #define VECTOR_WORKER 0xe6
 #define VECTOR_QUEUE 0xe7
 #define VECTOR_INTX 0xe8
+#define VECTOR_GPU 0xea
 #define VECTOR_PS2 0xe9
 #define VECTOR_WIFI 0xe5
 #define VECTOR_AUDIO 0xe4

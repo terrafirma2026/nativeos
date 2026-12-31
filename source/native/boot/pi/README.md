@@ -27,7 +27,7 @@ The first runs the ARM64 desktop in QEMU with a keyboard and serial console. It 
 
 ## Board bring-up
 
-Core 0 handles GIC interrupts, one-shot timers, networking and the desktop. Cores 1-3 start from device-tree spin tables and sleep in WFI until a targeted interrupt arrives. The desktop uses the firmware framebuffer and reports the image and stack reservation within the first 64 MiB. The clock shows uptime unless an external real-time clock supplies the time. The SD driver parks the requesting I/O task while the card is busy. The main loop continues handling Ethernet, USB and one-shot timers. Only enabled, compatible SD controllers can supply a workspace.
+Core 0 handles GIC interrupts, one-shot timers, networking and the desktop. Cores 1-3 start from device-tree spin tables and sleep in WFI until a targeted interrupt arrives. The desktop uses the firmware framebuffer and reports the image and stack reservation within the first 64 MiB. For large solid regions the [display driver](../../drivers/gpu/bcm2711.h) can use a full DMA channel granted by both firmware and the device tree. The `gpu` command reports completed batches. The clock shows uptime unless an external real-time clock supplies the time. The SD driver parks the requesting I/O task while the card is busy. The main loop continues handling Ethernet, USB and one-shot timers. Only enabled, compatible SD controllers can supply a workspace.
 
 For initial input, use a PL011 serial terminal at 115200 8N1 with software flow control off. The Pi 4 configuration uses the disable-bt overlay. Ctrl+A through Ctrl+H send F1 through F8. Ctrl+G opens Notepad. Type text, then Ctrl+S and Enter to save.
 
@@ -35,7 +35,7 @@ Device Manager lists PCIe functions behind an active root port. A single idle xH
 
 The Pi 4 USB-A ports depend on the physical VL805 controller. The bridge can reclaim an already assigned BAR only after the controller has halted. PCIe link training and firmware still need board tests. Keep serial available for the first boot. The shared xHCI audio driver supports compatible 48 kHz USB devices. Open Settings, choose Sound and press Space to preview the selected output. Settings last for the session. Playback has been exercised in QEMU. Input and physical USB audio still need hardware tests.
 
-Wi-Fi, onboard audio, Bluetooth, GPU acceleration, ARM64 app packages and PC partition editing remain unavailable.
+Wi-Fi, onboard audio, Bluetooth, V3D acceleration, ARM64 app packages and PC partition editing remain unavailable.
 
 ## Wired networking and workers
 

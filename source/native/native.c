@@ -60,10 +60,7 @@ static int nv_worker_read(unsigned core,uint32_t rel,unsigned count,uint8_t *dst
 #include "drivers/gpu/firmware.h"
 #include "ui/adapters/displays.h"
 #include "drivers/gpu/layout.h"
-static int gpu_begin(void);
 static int gpu_switching(void);
-static void gpu_present(void);
-static void gpu_shutdown(void);
 static void gpu_detect_later(void);
 static const char *gpu_name(const Device *d);
 static void save_display(void);
@@ -120,6 +117,7 @@ void native_release(void *p){pages_put((UINTN)p);}
 #include "boot/display_cache.h"
 #include "core/memory/large.h"
 #include "drivers/gpu/driver.h"
+#include "drivers/gpu/virtio.h"
 #include "ui/adapters/settings.h"
 #include "services/board.h"
 static int module_shutdown(void);

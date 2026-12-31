@@ -1,7 +1,7 @@
 # 64-bit interrupt stubs. Network, screen and storage stay in the foreground.
 #include "vectors.h"
 .text
-.globl wifi_vector,audio_vector,usb_vector,nv_vector,clock_vector,ether_vector,other_vector,spurious_vector
+.globl gpu_vector,wifi_vector,audio_vector,usb_vector,nv_vector,clock_vector,ether_vector,other_vector,spurious_vector
 clock_vector:
     cmpl $IRQ_MEASURE,irq_waiting(%rip)
     je .Lmeasure
@@ -33,6 +33,7 @@ clock_vector:
 .globl worker_vector
 device worker
 device wifi
+device gpu
 device audio
 device usb
 device nv

@@ -10,7 +10,7 @@ static int dx(int x){return viewport.x+(int)((int64_t)x*(viewport.w?viewport.w:(
 static int dy(int y){return viewport.y+(int)((int64_t)y*(viewport.h?viewport.h:(int)screen.height)/900);}
 static int px(int n){int w=dx(n)-viewport.x,h=dy(n)-viewport.y;return w<h?w:h;}
 static void box(int x,int y,int w,int h,uint32_t c){
-    emit_op(dx(x),dy(y),dx(x+w)-dx(x),dy(y+h)-dy(y),FILL,0,display_color(c));
+    gpu_fill(dx(x),dy(y),dx(x+w)-dx(x),dy(y+h)-dy(y),display_color(c));
 }
 static inline const Glyph *glyph_face(unsigned glyph,int em){
     return glyphs+glyph+(em>=11&&em<=14?(em-10)*96:0);
@@ -143,6 +143,24 @@ static void pointer_span(const DrawOp *op,int x,int y,int n,uint32_t *dst){
         }
     }
 }
+static __attribute__((noinline)) void image_span(const GpuImage *image,const DrawOp *op,int x,int y,int n,uint32_t *row){
+    unsigned sy=(unsigned)(y-op->y)*image->height/op->h;
+    const uint32_t *src=image->pixels+(size_t)sy*image->pitch;
+    if(!op->ink&&op->w==image->width){
+        __builtin_memcpy(row,src+(x-op->x),n*sizeof *row);
+        return;
+    }
+    unsigned width=op->w,pos=(x-op->x)*image->width;
+    unsigned index=pos/width,rem=pos%width,step=image->width/width,frac=image->width%width;
+    for(int i=0;i<n;i++){
+        uint32_t pixel=src[index];
+        unsigned a=op->ink?pixel>>24:255;
+        if(a==255)row[i]=op->ink?pixel&0xffffff:pixel;
+        else if(a)row[i]=tint(row[i],pixel,a+(a>>7));
+        index+=step;rem+=frac;
+        if(rem>=width){rem-=width;index++;}
+    }
+}
 static void raster_span(const void *scene,unsigned x,unsigned y,unsigned n,uint32_t *row){
     const SceneList *s=scene;
     int start=x,end=x+n,line=y;
@@ -152,13 +170,15 @@ static void raster_span(const void *scene,unsigned x,unsigned y,unsigned n,uint3
         if(line<r.y||line>=r.y+r.h||start>=r.x+r.w||end<=r.x)continue;
         for(unsigned j=0;j<layer->count;j++){
             const DrawOp *op=s->ops+layer->first+j;
-            if(line<op->y||line>=op->y+op->h)continue;
+            if(y-(unsigned)op->y>=(unsigned)op->h)continue;
             int l=start>op->x?start:op->x;
             int e=end<op->x+op->w?end:op->x+op->w;
             if(l>=e)continue;
             uint32_t *p=row+(l-start);
             switch(op->kind){
             case FILL:for(int k=0;k<e-l;k++)p[k]=op->ink;break;
+            case BLEND:for(int k=0;k<e-l;k++)p[k]=tint(p[k],op->ink,op->arg);break;
+            case IMAGE:image_span(s->images+op->arg,op,l,line,e-l,p);break;
             case LETTER:letter_span(op,l,line,e-l,p);break;
             case TRACE:plot_span(op,s->plots+op->arg,l,line,e-l,p);break;
             case POINTER:pointer_span(op,l,line,e-l,p);break;

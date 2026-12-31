@@ -14,7 +14,7 @@ from PIL import Image, ImageChops
 ISO = Path(sys.argv[1]).resolve()
 CASES = [f"{fw}-{bits}-{medium}" for fw, bits in (
     ("bios", 32), ("bios", 64), ("efi32", 32), ("efi32", 64), ("efi64", 64)
-) for medium in ("cd", "usb")] + ["bios-32-p3", "efi64-64-ps2", "efi32-32-ps2"] + [
+) for medium in ("cd", "usb")] + ["bios-64-virtio", "bios-32-p3", "efi64-64-ps2", "efi32-32-ps2"] + [
     f"bios-{n}-{kind}" for n in (32, 64) for kind in ("ps2", "keyboard", "mouse", "hotplug", "devices", "ntfs")
 ]
 
@@ -42,6 +42,8 @@ def boot(name, disk=None, stage="live", stick=None):
            "-smp", "1" if old else "2", "-m", "512M", "-no-reboot", "-display", "none",
            "-debugcon", f"file:{log}", "-qmp", "stdio",
            "-vga", "none", "-device", "VGA,edid=on," + vga]
+    if medium == "virtio":
+        cmd[-1] = "virtio-vga,xres=1920,yres=1080"
     if stick:
         # Cover both PCI IDs on each CPU using the two existing DHCP boots.
         disable_legacy = "off" if medium == "ntfs" else "on"
@@ -119,7 +121,7 @@ def boot(name, disk=None, stage="live", stick=None):
 
         def expect(prompt):
             for _ in range(100 if stick else 450):
-                output = (log if stick else serial).read_text(errors="replace")
+                output = (serial if disk and not stick else log).read_text(errors="replace")
                 if prompt in output:
                     return
                 if vm.poll() is not None or "Stopped." in output or "No eligible" in output:
@@ -186,6 +188,8 @@ def boot(name, disk=None, stage="live", stick=None):
                 time.sleep(1)
                 frame(stage)
                 return
+            if medium == "virtio":
+                expect("VirtIO GPU frame")
             if medium == "hotplug":
                 for device in ("kbd", "mouse"):
                     call("device_add", driver="usb-" + device, bus="hid.0", id=device)
@@ -195,7 +199,7 @@ def boot(name, disk=None, stage="live", stick=None):
                     expect(event)
             output = log.read_text(errors="replace")
             for role in ("keyboard", "mouse"):
-                expected = medium in ("cd", "usb", "hotplug", "devices", "ntfs", role)
+                expected = medium in ("cd", "usb", "hotplug", "devices", "ntfs", "virtio", role)
                 if expected != (f"USB {role} ready" in output):
                     raise RuntimeError(f"unexpected USB {role} binding")
             desktop = frame(0)

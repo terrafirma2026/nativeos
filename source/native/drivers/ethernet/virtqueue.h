@@ -1,20 +1,8 @@
 // Virtio 1.2 sections 2.7, 4.1 and 5.1. Split rings. Each buffer includes a 12-byte virtio_net_hdr.
 // Keep CPU cursors and packet pointers out of the device's used ring.
 enum { VNET_HEADER=12, VNET_DATA_VALID=2 };
-typedef struct { UINT64 addr; UINT32 bytes; UINT16 flags,next; } VDesc;
-typedef struct { UINT32 id,bytes; } VUsed;
-typedef struct {
-    VDesc desc[NR];
-    UINT16 flags,avail,ids[NR];
-    volatile UINT16 device_flags,used;
-    volatile VUsed done[NR];
-} VRing;
-typedef struct {
-    VRing *mem;
-    volatile UINT16 *notify;
-    UINT16 head,tail;
-} VQueue;
-typedef struct VCommon VCommon;
+#include "../pci/virtqueue.h"
+_Static_assert(NR<=VQ_CAPACITY&&NT<=VQ_CAPACITY,"VirtIO queue capacity");
 static struct {
     VQueue rx,tx;
     volatile VCommon *common;
@@ -28,10 +16,6 @@ static void vq_post(VQueue *q,unsigned id,UINT8 *p,unsigned bytes,int rx){
     v->ids[q->tail%(rx?NR:NT)]=id;
     dma_release();
     v->avail=++q->tail;
-}
-static void vq_notify(VQueue *q,unsigned index){
-    fence();
-    *q->notify=index;
 }
 // Consume one device completion. Never follow a device-written pointer.
 static int vq_pop(VQueue *q,unsigned count,VUsed *entry){
