@@ -164,7 +164,17 @@ static __attribute__((noinline)) void image_span(const GpuImage *image,const Dra
 static void raster_span(const void *scene,unsigned x,unsigned y,unsigned n,uint32_t *row){
     const SceneList *s=scene;
     int start=x,end=x+n,line=y;
-    for(unsigned i=0;i<s->nlayers;i++){
+    // A solid first command hides all earlier layers for this span.
+    unsigned first=0;
+    for(uint64_t mask=s->covers;mask;){
+        unsigned i=63-__builtin_clzll(mask);
+        const DrawOp *p=s->ops+s->layers[i].first;
+        if(y-(unsigned)p->y<(unsigned)p->h&&start>=p->x&&end<=p->x+p->w){
+            first=i;break;
+        }
+        mask^=1ull<<i;
+    }
+    for(unsigned i=first;i<s->nlayers;i++){
         const Layer *layer=s->layers+i;
         Damage r=layer->bounds;
         if(line<r.y||line>=r.y+r.h||start>=r.x+r.w||end<=r.x)continue;

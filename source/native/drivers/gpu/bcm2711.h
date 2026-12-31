@@ -5,10 +5,10 @@
 typedef struct {
     uint32_t info,source,destination,length,stride,next,reserved[2];
 } BcmBlock;
-typedef struct {BcmBlock cb[FILL_LIMIT];uint32_t ink[FILL_LIMIT];} BcmList;
+typedef struct {BcmBlock cb[TILE_LIMIT];uint32_t ink[TILE_LIMIT];} BcmList;
 _Static_assert(sizeof(BcmBlock)==32&&sizeof(BcmList)<=4096,"BCM DMA page");
 enum { BCM_ACTIVE=1,BCM_END=2,BCM_IRQ=4,BCM_ERROR=256,BCM_WAIT=1u<<28,
-       BCM_2D=2,BCM_RESPONSE=8,BCM_INC_DEST=16,BCM_INTERRUPT=1 };
+       BCM_2D=2,BCM_RESPONSE=8,BCM_INC_DEST=16,BCM_INC_SOURCE=1u<<8,BCM_INTERRUPT=1 };
 static struct {
     volatile uint32_t *reg;
     BcmList *list;
@@ -17,20 +17,34 @@ static struct {
     unsigned batches,fault;
 } blitter;
 static inline uint32_t bcm_bus(const void *p){return 0xc0000000u|(uint32_t)(uintptr_t)p;}
-static void bcm_encode(BcmList *list,const Display *out,const GpuFill *fills,unsigned n){
+static int bcm_encode(BcmList *list,const Display *out,const SceneList *scene,
+                      const uint32_t *base,const GpuTile *tiles,unsigned n){
     for(unsigned i=0;i<n;i++){
-        Damage r=fills[i].rect;
-        list->ink[i]=fills[i].ink;
+        Damage r=tiles[i].rect;
+        unsigned pitch=0;
+        const uint32_t *src=tile_pixels(tiles+i,scene,base,out->width,&pitch);
+        unsigned copy=src?BCM_INC_SOURCE:0,skip=0;
+        if(src){
+            // Only the uncached, contiguous I/O pool has a proven DMA alias.
+            uintptr_t addr=(uintptr_t)src,end=IO_BASE+IO_PAGES*4096u;
+            if((addr&3)||addr<IO_BASE||addr>=end||pitch>8191||
+               ((r.h-1)*pitch+r.w)*4>end-addr)return 0;
+            skip=(pitch-r.w)*4;
+        }else{
+            list->ink[i]=tiles[i].op?tiles[i].op->ink:0;
+            src=list->ink+i;
+        }
         unsigned last=i+1==n;
         list->cb[i]=(BcmBlock){
-            .info=BCM_2D|BCM_INC_DEST|BCM_RESPONSE|(last?BCM_INTERRUPT:0),
-            .source=bcm_bus(list->ink+i),
+            .info=BCM_2D|BCM_INC_DEST|BCM_RESPONSE|copy|(last?BCM_INTERRUPT:0),
+            .source=bcm_bus(src),
             .destination=bcm_bus(out->pixels+r.y*out->pitch+r.x),
             .length=((unsigned)(r.h-1)<<16)|(r.w*4),
-            .stride=(out->pitch-r.w)<<18,
+            .stride=((out->pitch-r.w)<<18)|skip,
             .next=last?0:bcm_bus(list->cb+i+1)
         };
     }
+    return 1;
 }
 unsigned pi_display_batches(void){return blitter.batches;}
 void pi_display_irq(void){
@@ -61,16 +75,15 @@ static int bcm_render(const Display *out,const SceneList *scene,const uint32_t *
     if(r.y<0){r.h+=r.y;r.y=0;}
     if(r.x+r.w>(int)out->width)r.w=(int)out->width-r.x;
     if(r.y+r.h>(int)out->height)r.h=(int)out->height-r.y;
-    GpuFill fills[FILL_LIMIT];
+    GpuTile tiles[TILE_LIMIT];
     unsigned count;
-    int left=tile_plan(scene,r,base!=NULL,damage,fills,&count);
-    if(left<0){*damage=original;return -1;}
+    int left=tile_plan(scene,r,damage,tiles,&count);
     EngineChannel *ch=&blitter.channel;
     volatile uint32_t *regs=blitter.reg;
-    if(io_busy(ch)||channel_busy(ch)||(regs[0]&(BCM_ACTIVE|BCM_ERROR))){
-        *damage=original;return -1;
+    if(left<0||io_busy(ch)||channel_busy(ch)||(regs[0]&(BCM_ACTIVE|BCM_ERROR))||
+       !bcm_encode(blitter.list,out,scene,base,tiles,count)){
+        *damage=original;return GPU_DECLINED;
     }
-    bcm_encode(blitter.list,out,fills,count);
     unsigned ticket=channel_begin(ch,channel_deadline(ticks(),ticks_ms(100)));
     blitter.event=0;
     regs[0]=BCM_END|BCM_IRQ;
@@ -96,7 +109,7 @@ static int bcm_render(const Display *out,const SceneList *scene,const uint32_t *
     // retire a new operation on this channel.
     pi_log("Framebuffer DMA stopped\n");
     *damage=original;
-    return -1;
+    return GPU_DECLINED;
 }
 static void bcm_start(void){
     uintptr_t fb=(uintptr_t)screen.pixels;

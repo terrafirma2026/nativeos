@@ -4,7 +4,7 @@
 static inline int overlaps(Damage a,Damage b){
     return a.x<b.x+b.w&&a.y<b.y+b.h&&b.x<a.x+a.w&&b.y<a.y+a.h;
 }
-static int tile_fill(const SceneList *s,Damage tile,int wallpaper,unsigned *ink,unsigned *budget){
+static int tile_source(const SceneList *s,Damage tile,const DrawOp **source,unsigned *budget){
     for(unsigned i=s->nlayers;i;){
         const Layer *layer=s->layers+--i;
         if(!layer->count||!overlaps(layer->bounds,tile))continue;
@@ -13,21 +13,40 @@ static int tile_fill(const SceneList *s,Damage tile,int wallpaper,unsigned *ink,
             --*budget;
             const DrawOp *op=s->ops+layer->first+--j;
             if(!overlaps((Damage){op->x,op->y,op->w,op->h},tile))continue;
-            if(op->kind!=FILL||op->x>tile.x||op->y>tile.y||
+            if(op->x>tile.x||op->y>tile.y||
                op->x+op->w<tile.x+tile.w||op->y+op->h<tile.y+tile.h)return 0;
-            *ink=op->ink;
+            if(op->kind==IMAGE&&!op->ink){
+                const GpuImage *im=s->images+op->arg;
+                if(im->width!=op->w||im->height!=op->h)return 0;
+            }else if(op->kind!=FILL)return 0;
+            *source=op;
             return 1;
         }
     }
-    *ink=0;
-    return !wallpaper;
+    *source=NULL; // Uncovered background, or black without a wallpaper.
+    return 1;
 }
-// Each horizontal run is either one hardware fill or one CPU region.
+typedef struct {Damage rect;const DrawOp *op;} GpuTile;
+enum { TILE_LIMIT=96 };
+// Pitched source for a 1:1 image or a tightly packed background.
+// A null source denotes a constant fill. Offsets use the original bounds.
+static inline const uint32_t *tile_pixels(const GpuTile *tile,const SceneList *scene,
+                                          const uint32_t *base,unsigned width,unsigned *pitch){
+    const DrawOp *op=tile->op;
+    Damage r=tile->rect;
+    if(!op){
+        *pitch=width;
+        return base?base+(size_t)r.y*width+r.x:NULL;
+    }
+    if(op->kind==FILL)return NULL;
+    const GpuImage *im=scene->images+op->arg;
+    *pitch=im->pitch;
+    return im->pixels+(size_t)(r.y-op->y)*im->pitch+(r.x-op->x);
+}
+// Each horizontal run is either one hardware fill/copy or one CPU region.
 // Nothing is submitted until the plan fits. Bounded even on a busy scene.
-typedef struct {Damage rect;uint32_t ink;} GpuFill;
-enum { FILL_LIMIT=96 };
-static int tile_plan(const SceneList *s,Damage area,int wallpaper,Damage *cpu,
-                     GpuFill *fills,unsigned *count){
+static int tile_plan(const SceneList *s,Damage area,Damage *cpu,
+                     GpuTile *tiles,unsigned *count){
     unsigned used=0,budget=16384;
     *count=0;
     if(area.w<128||area.h<32||area.w*area.h<16384)return -1;
@@ -38,14 +57,14 @@ static int tile_plan(const SceneList *s,Damage area,int wallpaper,Damage *cpu,
         for(int x=area.x;x<area.x+area.w;x+=128){
             int w=area.x+area.w-x;
             Damage r={x,y,w<128?w:128,h};
-            unsigned color;
-            int solid=tile_fill(s,r,wallpaper,&color,&budget);
+            const DrawOp *op;
+            int solid=tile_source(s,r,&op,&budget);
             if(!budget||DISPLAY_DUE())return -1;
             if(solid){
-                if(last==1&&fills[*count-1].ink==color)fills[*count-1].rect.w+=r.w;
+                if(last==1&&tiles[*count-1].op==op)tiles[*count-1].rect.w+=r.w;
                 else{
-                    if(*count==FILL_LIMIT)return -1;
-                    fills[(*count)++]=(GpuFill){r,color};
+                    if(*count==TILE_LIMIT)return -1;
+                    tiles[(*count)++]=(GpuTile){r,op};
                 }
             }else if(!last)cpu[used-1].w+=r.w;
             else{

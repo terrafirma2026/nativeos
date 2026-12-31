@@ -26,6 +26,7 @@ typedef struct {
     uint32_t ink;
 } DrawOp;
 _Static_assert(sizeof(DrawOp)==16,"draw command must have no padding");
+_Static_assert(MAX_LAYERS<=64,"scene cover mask");
 typedef struct { Damage bounds; unsigned first,count; } Layer;
 typedef struct {
     int x,floor,first,last;
@@ -34,6 +35,7 @@ typedef struct {
     uint8_t height[SAMPLES];
 } Plot;
 typedef struct {
+    uint64_t covers;
     Layer layers[MAX_LAYERS];
     DrawOp ops[MAX_OPS];
     Plot plots[PLOTS];
@@ -79,6 +81,7 @@ static inline const SceneList *canvas_previous(void){
 static void begin_frame(void){
     recording=surface->scratch?surface->scratch:surface->pages[surface->front^1];
     recording->used=recording->nlayers=recording->nplots=recording->nimages=0;
+    recording->covers=0;
     recording->failed=0;
     begin_layer();
 }
@@ -91,8 +94,12 @@ static inline void emit_op(int x,int y,int w,int h,unsigned kind,unsigned arg,ui
     recording->ops[recording->used++]=(DrawOp){x,y,w,h,kind,arg,ink};
     Layer *l=recording->layers+recording->nlayers-1;
     Damage *r=&l->bounds;
-    if(!l->count++)*r=(Damage){x,y,w,h};
-    else{
+    if(!l->count++){
+        *r=(Damage){x,y,w,h};
+        // A window or menu starts with a solid rectangle. Track only
+        // large candidates, so small icons never add a scan per strip.
+        if(kind==FILL&&recording->nlayers>1&&w>=128&&h>=32)recording->covers|=1ull<<(recording->nlayers-1);
+    }else{
         if(x<r->x){r->w+=r->x-x;r->x=x;}
         if(y<r->y){r->h+=r->y-y;r->y=y;}
         if(x+w>r->x+r->w)r->w=x+w-r->x;

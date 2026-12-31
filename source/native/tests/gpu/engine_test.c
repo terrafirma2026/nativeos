@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #define PANEL_TEST 1
-static int due,submits,fault;
+static int due,submits,fault,copies;
 #define DISPLAY_DUE() due
 #include "../../../display/raster.h"
 #include "drivers/gpu/tiles.h"
@@ -16,14 +16,18 @@ static int render(const Display *d,const SceneList *s,const uint32_t *base,Damag
     submits++;
     if(fault)return GPU_FAULT;
     if(n!=1||damage->w<W||damage->h<H)return GPU_DECLINED;
-    GpuFill fills[FILL_LIMIT];
+    GpuTile tiles[TILE_LIMIT];
     unsigned batch;
-    int left=tile_plan(s,*damage,!!base,damage,fills,&batch);
+    int left=tile_plan(s,*damage,damage,tiles,&batch);
     assert(left>=0&&batch);
     for(unsigned i=0;i<batch;i++){
-        Damage r=fills[i].rect;
-        for(int y=r.y;y<r.y+r.h;y++)
-            for(int x=r.x;x<r.x+r.w;x++)d->pixels[y*d->pitch+x]=fills[i].ink;
+        Damage r=tiles[i].rect;
+        if(tiles[i].op&&tiles[i].op->kind==IMAGE)copies++;
+        unsigned pitch=0;
+        const uint32_t *src=tile_pixels(tiles+i,s,base,d->width,&pitch);
+        for(int y=0;y<r.h;y++)
+            for(int x=0;x<r.w;x++)d->pixels[(r.y+y)*d->pitch+r.x+x]=
+                src?src[y*pitch+x]:tiles[i].op?tiles[i].op->ink:0;
     }
     return left;
 }
@@ -40,6 +44,42 @@ static void start(uint32_t *p){
     screen=(Display){p,W,H,PITCH,0};
     canvas_init((uint32_t *)&memory);
     canvas_background(wall);
+}
+static void coverage(void){
+    // Exercise both ends of the 64-bit mask and strips crossing window edges.
+    begin_frame();
+    gpu_fill(0,0,W,H,0x223344);
+    begin_layer();
+    gpu_fill(-18,5,413,223,0x0000ff);
+    gpu_blend(65,14,360,200,0xff0000,55);
+    while(recording->nlayers<MAX_LAYERS-1)begin_layer();
+    gpu_blend(0,0,W,H,0x00ff00,80);
+    begin_layer();
+    gpu_fill(11,100,536,223,0x334455);
+    label(100,320,1500,30,0xffffff,"Foreground");
+    assert(recording->covers==((1ull<<63)|2));
+    assert(present_frame(1,raster_span));
+    memcpy(reference,pixels,sizeof pixels);
+    recording->covers=0;
+    Damage all={0,0,W,H};
+    assert(compose_slice(&memory.strips,wall,raster_span,NULL,recording,&all,1,NULL));
+    assert(!memcmp(reference,pixels,sizeof pixels));
+}
+static void images(void){
+    enum { IW=259,IH=130,IP=271 };
+    static uint32_t src[IP*IH];
+    for(unsigned i=0;i<IP*IH;i++)src[i]=0x1234ff^(i*355);
+    GpuImage im={src,IP,IW,IH};
+    gpu_bind((GpuBackend){.render=render});
+    begin_frame();
+    gpu_blit((Damage){-3,-2,IW,IH},im,0);
+    gpu_blit((Damage){256,0,128,128},im,0);
+    gpu_blit((Damage){384,0,IW,IH},im,1);
+    assert(present_frame(1,raster_span)&&copies==2);
+    for(int y=0;y<128;y++)for(int x=0;x<256;x++)
+        assert(pixels[y*PITCH+x]==src[(y+2)*IP+x+3]);
+    assert(pixels[256+74]==src[74*IW/128]&&pixels[384]==wall[384]);
+    graphics_shutdown();
 }
 int main(void){
     for(unsigned i=0;i<W*H;i++)wall[i]=i;
@@ -77,5 +117,8 @@ int main(void){
     start(reference);
     scene(6);assert(present_frame(0,raster_span));
     assert(!memcmp(reference,pixels,sizeof pixels));
+    fault=0;start(pixels);
+    coverage();images();
+    puts("PASS opaque layer skipping, partial overlap, cropped image copies and mixed tiles");
     puts("PASS GPU/CPU composition, clipped images, alpha, scaling, glyphs, damage and idle");
 }
