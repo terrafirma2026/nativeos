@@ -53,6 +53,9 @@ static int engine_turn(int resume){
     }
     if(device_streams(was_awake))return 1;
     if(refresh_status){
+        // A callback can expose a closer deadline than the one at entry.
+        // Leave the refresh queued until there is room to sample devices.
+        if(resume&&DISPLAY_DUE())goto deadlines;
         refresh_status=paint_charts=0;
         ui_update();
         desk.dirty=1;
@@ -65,8 +68,11 @@ static int engine_turn(int resume){
         web_state=WEB_IDLE;
         web_info("Update cancelled. Insufficient RAM to verify the catalogue.");
     }
-    if(desktop_runnable())desktop_service();
+    // New frames can read GPU registers before the first drawing slice.
+    // Resumed frames already check the deadline at the slice boundary.
+    if(desktop_runnable()&&(desk.frame||!resume||!DISPLAY_DUE()))desktop_service();
     if(!was_awake&&timers.woke)return 1;
+deadlines:
     // A callback may have become due ahead of the waiting command during
     // a device turn. Keep the limit of one callback batch per dispatch.
     if(!timers.head)return 0;

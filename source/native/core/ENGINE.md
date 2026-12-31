@@ -261,6 +261,9 @@ backlog, earlier host timeout or earlier key repeat still takes precedence.
 During ordinary idle even a single new USB interrupt ends the wait.
 
 Only an executor that can perform this wait enables early display yields.
+It rechecks the next deadline before sampling status and before starting
+a frame. Both steps can access hardware before the first drawing slice.
+Deferred work keeps its pending flag. Resumed frames check at the next slice.
 Offline rendering and borrowed I/O use the actual deadline. If the initial
 timer check found no work, the dispatcher can take its one batch after a
 device or frame step before admitting a packet.

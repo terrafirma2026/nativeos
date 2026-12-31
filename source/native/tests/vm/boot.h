@@ -820,6 +820,18 @@ static void vm_check(void){
     if(!timer_at_ticks(deadline,&command_wake)||timers.head!=&command_wake)stop("VM guard setup");
     tcp_due=deadline-ticks_ms(1);
     if(defer_turn(ticks()))stop("VM guard over TCP");
+    // An expired callback hides the imminent wake at turn entry. Even
+    // when TCP prevents waiting, neither refresh nor frame may start.
+    NativeTimer earlier={.fire=vm_timeout};
+    refresh_status=1;
+    if(!timer_at_ticks(ordered_time(),&earlier)||lab_service(1)||!refresh_status||
+       timers.head!=&command_wake)stop("VM refresh crossed wake");
+    refresh_status=0;
+    desk.dirty=1;
+    tcp_due=deadline-ticks_ms(1);
+    if(!timer_at_ticks(ordered_time(),&earlier)||lab_service(1)||!desk.dirty||
+       timers.head!=&command_wake)stop("VM frame crossed wake");
+    refresh_status=1;
     tcp_due=0;
     device_pending=1;
     if(!defer_turn(ticks())||device_pending||timers.head!=&command_wake||
@@ -828,6 +840,8 @@ static void vm_check(void){
        !timer_cancel(&command_wake))stop("VM guard extension");
     deferred_until=0;
     turn_budget=budget;
+    engine_dispatch();
+    if(refresh_status)stop("VM deferred refresh lost");
     uint64_t sample[13]={0};
     uint8_t model[48]={0};
     if(!lab_telemetry(0,sample,model)||!sample[6]||

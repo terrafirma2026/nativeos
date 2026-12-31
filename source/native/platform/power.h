@@ -52,6 +52,7 @@ static void acpi_power_prepare(void){
     }
     if(matches){pm_control[0]=a;pm_control[1]=b;}
 }
+#ifndef NATIVE_VM_TEST
 static void acpi_power_off(void){
     for(unsigned i=0;i<2&&pm_control[i];i++){
         UINT16 v;
@@ -63,3 +64,4 @@ static void acpi_power_off(void){
 static void acpi_restart(void){
     __asm__ volatile("outb %0,%w1"::"a"(restart_byte),"d"(restart_port):"memory");
 }
+#endif
