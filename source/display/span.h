@@ -25,21 +25,35 @@ static inline void display_write(const Display *out,unsigned x,unsigned y,const 
     if(y>=out->height||x>=out->width)return;
     if(n>out->width-x)n=out->width-x;
     uint32_t *dst=out->pixels+(uint64_t)y*out->pitch+x;
-    for(unsigned i=0;i<n;){
+    unsigned i=0;
+#ifdef __SSE2__
+    if(!old){
+        for(;i<n&&((uintptr_t)(dst+i)&15);i++)dst[i]=src[i];
+        for(;i+16<=n;i+=16){
+            const __m128i *s=(const __m128i *)(src+i);
+            __m128i *p=(__m128i *)(dst+i);
+            _mm_stream_si128(p,_mm_loadu_si128(s));
+            _mm_stream_si128(p+1,_mm_loadu_si128(s+1));
+            _mm_stream_si128(p+2,_mm_loadu_si128(s+2));
+            _mm_stream_si128(p+3,_mm_loadu_si128(s+3));
+        }
+        for(;i<n;i++)dst[i]=src[i];
+        COUNT_PIXELS(n);
+        return;
+    }
+#endif
+    while(i<n){
 #ifdef __SSE2__
         if(n-i>=16&&!((uintptr_t)(dst+i)&63)){
             const __m128i *s=(const __m128i *)(src+i);
             __m128i a=_mm_loadu_si128(s),b=_mm_loadu_si128(s+1);
             __m128i c=_mm_loadu_si128(s+2),d=_mm_loadu_si128(s+3);
-            unsigned same=0;
-            if(old){
-                const __m128i *o=(const __m128i *)(old+i);
-                __m128i m0=_mm_cmpeq_epi32(a,_mm_loadu_si128(o));
-                __m128i m1=_mm_cmpeq_epi32(b,_mm_loadu_si128(o+1));
-                __m128i m2=_mm_cmpeq_epi32(c,_mm_loadu_si128(o+2));
-                __m128i m3=_mm_cmpeq_epi32(d,_mm_loadu_si128(o+3));
-                same=_mm_movemask_epi8(_mm_packs_epi16(_mm_packs_epi32(m0,m1),_mm_packs_epi32(m2,m3)));
-            }
+            const __m128i *o=(const __m128i *)(old+i);
+            __m128i m0=_mm_cmpeq_epi32(a,_mm_loadu_si128(o));
+            __m128i m1=_mm_cmpeq_epi32(b,_mm_loadu_si128(o+1));
+            __m128i m2=_mm_cmpeq_epi32(c,_mm_loadu_si128(o+2));
+            __m128i m3=_mm_cmpeq_epi32(d,_mm_loadu_si128(o+3));
+            unsigned same=_mm_movemask_epi8(_mm_packs_epi16(_mm_packs_epi32(m0,m1),_mm_packs_epi32(m2,m3)));
             if(!same){
                 __m128i *p=(__m128i *)(dst+i);
                 _mm_stream_si128(p,a);_mm_stream_si128(p+1,b);

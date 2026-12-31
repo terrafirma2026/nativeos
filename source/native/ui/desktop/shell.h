@@ -1,8 +1,9 @@
+#include "pointer.h"
 enum { FRAME_BAR=1,FRAME_TRAY,FRAME_ICONS,FRAME_WINDOWS,FRAME_BODY,
-       FRAME_OVERLAY,FRAME_DAMAGE,FRAME_PIXELS };
+       FRAME_OVERLAY,FRAME_DAMAGE,FRAME_PIXELS,FRAME_POINTER };
 static int frame_item;
 static void desktop_present(int result){
-    if(result<0){desk.frame=FRAME_PIXELS;return;}
+    if(result<0){if(desk.frame!=FRAME_POINTER)desk.frame=FRAME_PIXELS;return;}
     desk.frame=0;
     panel_valid=result;
     if(panel_valid)graphics_present();
@@ -13,6 +14,7 @@ static void desktop_present(int result){
 static void desktop_resume(void){
     LIFE_SCOPE(tasks+APPS);
     frame_work.cursor.wake=DISPLAY_WAKE();
+    if(desk.frame==FRAME_POINTER){desktop_present(motion_continue());return;}
     if(desk.frame==FRAME_PIXELS){
         desktop_present(present_continue(&frame_work,raster_span,live_frames));
         return;
@@ -72,10 +74,10 @@ static void desktop_resume(void){
         }
     }while(frame_ready());
 }
-static void desktop_draw(void){
+static void desktop_flush(void){
     if(!desk.showing)return;
     if(desk.frame){desk.dirty=1;return;}
-    if(!graphics_begin()){desk.dirty=1;return;}
+    if(!graphics_begin()){if(!desk.dirty)desk.dirty=1;return;}
     frame_work.cursor=(StripCursor){0};
 #ifdef NATIVE_TIMER_H
     sandbox_snapshot();
@@ -84,6 +86,7 @@ static void desktop_draw(void){
     elapsed_snapshot();
 #endif
     store_snapshot();
+    int motion=desk.dirty==POINTER_ONLY;
     desk.dirty=0;
 #ifdef NATIVE_SAVER_H
     // Let graphics_begin service hotplug even while blank. Switch only between
@@ -101,8 +104,14 @@ static void desktop_draw(void){
         return;
     }
 #endif
-    desk.frame=FRAME_BAR;
+    if(motion&&motion_start())desk.frame=FRAME_POINTER;
+    else{pages_match=0;desk.frame=FRAME_BAR;}
     desktop_resume();
+}
+// Explicit redraw requests (for example a link change) supersede queued motion.
+static void desktop_draw(void){
+    desk.dirty=1;
+    desktop_flush();
 }
 
 // Power messages take ownership of the scene buffers. An I/O completion
@@ -110,7 +119,7 @@ static void desktop_draw(void){
 static inline void desktop_quiesce(void){
     wireless_cancel();
     graphics_shutdown();
-    if(desk.frame==FRAME_PIXELS)panel_valid=0;
+    if(desk.frame>=FRAME_PIXELS)panel_valid=0;
     desk.showing=desk.frame=0;
     viewport=(Damage){0};
 }
@@ -140,7 +149,7 @@ enum { INPUT_BATCH=8 };
 // Discard its unsubmitted commands before another action changes window
 // order or geometry. A pixel pass already owns immutable scenes and must finish.
 static inline void desktop_reclaim(void){
-    if(desk.frame&&desk.frame!=FRAME_PIXELS){
+    if(desk.frame&&desk.frame<FRAME_PIXELS){
         desk.frame=0;
         viewport=(Damage){0};
         desk.dirty=1;
@@ -151,7 +160,15 @@ static void dispatch_input(void){
     UiInput e=desk.queue[desk.head];desk.head=(desk.head+1)%INPUT_QUEUE;
     int repaint=1;
     if(e.key)repaint=key_event(e.key,e.mods);
-    else mouse_event(e);
+    else{
+        int motion=!e.buttons&&!desk.buttons&&!e.wheel&&!desk.drag;
+        int menu=desk.menu,item=desk.item,tab=desk.tab;
+        mouse_event(e);
+        if(motion&&menu==desk.menu&&item==desk.item&&tab==desk.tab){
+            if(!desk.dirty)desk.dirty=POINTER_ONLY;
+            repaint=0;
+        }
+    }
     desktop_reclaim();
     if(desk.lost_pointer&&desk.head==desk.tail){
         desk.buttons=panel.buttons;desk.drag=DRAG_NONE;desk.lost_pointer=0;repaint=1;
@@ -176,7 +193,8 @@ static inline int desktop_progress(void){
     if(!desk.dispatching)apps_after_input();
     // Retain the caller's invalidation across a partially filled list.
     if(paint_charts||(desk.dirty&&(!repaint||budget!=INPUT_BATCH))){
-        paint_charts=0;desktop_draw();
+        if(paint_charts)desk.dirty=1;
+        paint_charts=0;desktop_flush();
     }
     if(repaint)desk.dirty=1;
     desk.borrowed=0;
@@ -211,6 +229,6 @@ static void desktop_tick(void){
         sound_action(SOUND_CLOSE,1,0);
         desktop_reclaim();
     }
-    if(desk.dirty)desktop_draw();
+    if(desk.dirty)desktop_flush();
     desk.dispatching=0;
 }

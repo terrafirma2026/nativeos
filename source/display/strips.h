@@ -18,8 +18,8 @@ typedef void (*Layers)(const void *scene,unsigned x,unsigned y,unsigned n,uint32
 #define DISPLAY_DUE() 0
 #endif
 typedef struct {unsigned region,row,column;uint64_t wake;} StripCursor;
-static inline int compose_slice(Strips *work,const uint32_t *base,
-                                Layers paint,const void *previous,const void *next,
+static inline int compose_layers(Strips *work,const uint32_t *base,Layers underlay,
+                                 Layers paint,const void *previous,const void *next,
                                 const Damage *regions,unsigned count,StripCursor *cursor){
     // A timer may have fired before the caller captured the IRQ counters.
     // Check once per slice. Later arrivals are caught between strips.
@@ -71,6 +71,7 @@ static inline int compose_slice(Strips *work,const uint32_t *base,
                     else
 #endif
                     for(unsigned k=0;k<n;k++)work->after[k]=base?base[pos+k]:0;
+                    if(underlay)underlay(NULL,x,y,n,work->after);
                     if(previous){
                         for(unsigned k=0;k<n;k++)old[k]=work->after[k];
                         paint(previous,x,y,n,old);
@@ -103,5 +104,10 @@ static inline int compose_slice(Strips *work,const uint32_t *base,
     }
     if(changed)display_finish();
     return 1;
+}
+static inline int compose_slice(Strips *work,const uint32_t *base,
+                                Layers paint,const void *previous,const void *next,
+                                const Damage *regions,unsigned count,StripCursor *cursor){
+    return compose_layers(work,base,NULL,paint,previous,next,regions,count,cursor);
 }
 #endif

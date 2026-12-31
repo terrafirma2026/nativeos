@@ -43,16 +43,20 @@ int ok = present_frame(0, raster_span);
 
 The compositor reconstructs the old and new appearance of each changed region from commands and the optional wallpaper. It clips rectangles to the screen and skips spans already covered by earlier rectangles. The CPU backend compares strips in RAM. It never needs to read back from the hardware framebuffer. Each scene allows 64 layers, with a default of 6,144 operations and a desktop limit of 12,288. The [plot limits](canvas.h) reserve five traces for four visible CPU charts and RAM. Each trace interpolates 61 readings into 361 positions. Each scene keeps an eight-byte mask of layers that start with a large solid fill. For each horizontal strip the renderer starts at the frontmost such layer that covers the entire span. It checks the old and new scenes independently so moving a window reveals the correct pixels. Each glyph consumes one operation. Keep large static images in the base layer.
 
+The CPU renderer indexes runs of 32 commands by the vertical bands they touch. At 1080p each band is eight pixels high. It skips runs outside the strip and reuses the index on unchanged frames. The final run stays unindexed so a pointer move can update the last layer independently.
+
+For pointer motion alone, the desktop replays the underlying scene once within the old and new pointer bounds. It overlays both cursor positions on that strip and writes only the differences. Hover changes, clicks and other desktop updates use normal scene recording. When page flipping is active, the desktop first checks that both pages have the same underlying scene. It commits the new cursor position after the final strip, including when an interrupt splits the update.
+
 ## Memory at 1920 × 1080
 
 | Desktop allocation | Single scanout page | With page flipping |
 | --- | ---: | ---: |
-| Canvas | 396 KiB | 396 KiB |
-| Extra scene | 0 | 196 KiB |
-| Total without wallpaper | 396 KiB | 592 KiB |
-| Total with the 8,100 KiB wallpaper | 8,496 KiB | 8,692 KiB |
+| Canvas | 400 KiB | 400 KiB |
+| Extra scene | 0 | 200 KiB |
+| Total without wallpaper | 400 KiB | 600 KiB |
+| Total with the 8,100 KiB wallpaper | 8,500 KiB | 8,700 KiB |
 
-The 404,752-byte desktop canvas takes 99 pages of 4 KiB. It contains two command lists, plot samples, damage rectangles and 2,048 bytes of strip storage. When [page flipping](../native/drivers/gpu/driver.h) is available, a third 200,304-byte scene takes 49 more pages. The totals exclude application state, stacks, decoding, EFI code, hardware scanout buffers and temporary menu storage.
+The 406,288-byte desktop canvas takes 100 pages of 4 KiB. It contains two command lists, plot samples, damage rectangles and 2,048 bytes of strip storage. When [page flipping](../native/drivers/gpu/driver.h) is available, a third 201,072-byte scene takes 50 more pages. The totals exclude application state, stacks, decoding, EFI code, hardware scanout buffers and temporary menu storage.
 
 ## Backend boundary
 

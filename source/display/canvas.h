@@ -28,6 +28,8 @@ typedef struct {
 _Static_assert(sizeof(DrawOp)==16,"draw command must have no padding");
 _Static_assert(MAX_LAYERS<=64,"scene cover mask");
 typedef struct { Damage bounds; unsigned first,count; } Layer;
+enum { OP_GROUP=32 };
+typedef struct {uint8_t low,high;} Rows;
 typedef struct {
     int x,floor,first,last;
     Damage view;
@@ -36,12 +38,14 @@ typedef struct {
 } Plot;
 typedef struct {
     uint64_t covers;
+    Rows bands[MAX_OPS/OP_GROUP];
     Layer layers[MAX_LAYERS];
     DrawOp ops[MAX_OPS];
     Plot plots[PLOTS];
     GpuImage images[MAX_IMAGES];
     unsigned used,nlayers,nplots,nimages;
     int failed;
+    unsigned row_shift;
 } SceneList;
 #include "engine.h"
 typedef struct {
@@ -165,6 +169,38 @@ static inline int present_continue(FrameWork *f,Layers paint,int sliced){
     }
     return 1;
 }
+// Merge horizontal motion only when the union has no unpainted gap.
+static inline unsigned add_damage(unsigned n,Damage r,int paired){
+    if(paired){
+        Damage *p=surface->dirty+n-1;
+        if(p->y==r.y&&p->h==r.h&&p->x<=r.x+r.w&&r.x<=p->x+p->w){
+            int end=p->x+p->w>r.x+r.w?p->x+p->w:r.x+r.w;
+            if(r.x<p->x)p->x=r.x;
+            p->w=end-p->x;
+            return n;
+        }
+    }
+    surface->dirty[n]=r;
+    return n+1;
+}
+// Fit the visible rows into 256 bands. At 1080p each band spans eight rows.
+// Leave the final group unindexed so the pointer can move independently.
+static void index_rows(SceneList *s,const SceneList *same){
+    unsigned shift=0;
+    while(((screen.height-1)>>shift)>255)shift++;
+    if(same&&same->row_shift!=shift)same=NULL;
+    s->row_shift=shift;
+    for(unsigned base=0;base+OP_GROUP<s->used;base+=OP_GROUP){
+        if(same){s->bands[base/OP_GROUP]=same->bands[base/OP_GROUP];continue;}
+        int top=screen.height-1,end=0;
+        for(unsigned j=0;j<OP_GROUP;j++){
+            const DrawOp *op=s->ops+base+j;
+            if(top>op->y)top=op->y;
+            if(end<op->y+op->h-1)end=op->y+op->h-1;
+        }
+        s->bands[base/OP_GROUP]=(Rows){top<0?0:top>>shift,end>=(int)screen.height?255:end>>shift};
+    }
+}
 static inline int present_start(FrameWork *f,int all,Layers paint,int sliced){
     if(recording->failed)return 0; // Never submit a partial frame.
     const SceneList *old=canvas_previous();
@@ -181,20 +217,9 @@ static inline int present_start(FrameWork *f,int all,Layers paint,int sliced){
         int before=i<old->nlayers&&a->count;
         if(before)surface->dirty[n++]=a->bounds;
         if(i>=recording->nlayers||!b->count)continue;
-        // Moving or editing a row usually leaves two overlapping rectangles.
-        // Coalesce only exact unions, without painting any extra pixels.
-        Damage r=b->bounds;
-        if(before){
-            Damage *p=surface->dirty+n-1;
-            if(p->y==r.y&&p->h==r.h&&p->x<=r.x+r.w&&r.x<=p->x+p->w){
-                int end=p->x+p->w>r.x+r.w?p->x+p->w:r.x+r.w;
-                if(r.x<p->x)p->x=r.x;
-                p->w=end-p->x;
-                continue;
-            }
-        }
-        surface->dirty[n++]=r;
+        n=add_damage(n,b->bounds,before);
     }
+    index_rows(recording,n?NULL:old);
     f->count=n;
     f->submit=graphics.render&&n;
     return present_continue(f,paint,sliced);

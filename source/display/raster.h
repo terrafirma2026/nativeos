@@ -161,9 +161,9 @@ static __attribute__((noinline)) void image_span(const GpuImage *image,const Dra
         if(rem>=width){rem-=width;index++;}
     }
 }
-static void raster_span(const void *scene,unsigned x,unsigned y,unsigned n,uint32_t *row){
-    const SceneList *s=scene;
+static void raster_layers(const SceneList *s,unsigned layers,unsigned x,unsigned y,unsigned n,uint32_t *row){
     int start=x,end=x+n,line=y;
+    unsigned band_y=y>>s->row_shift;
     // A solid first command hides all earlier layers for this span.
     unsigned first=0;
     for(uint64_t mask=s->covers;mask;){
@@ -174,26 +174,39 @@ static void raster_span(const void *scene,unsigned x,unsigned y,unsigned n,uint3
         }
         mask^=1ull<<i;
     }
-    for(unsigned i=first;i<s->nlayers;i++){
+    for(unsigned i=first;i<layers;i++){
         const Layer *layer=s->layers+i;
         Damage r=layer->bounds;
         if(line<r.y||line>=r.y+r.h||start>=r.x+r.w||end<=r.x)continue;
-        for(unsigned j=0;j<layer->count;j++){
-            const DrawOp *op=s->ops+layer->first+j;
-            if(y-(unsigned)op->y>=(unsigned)op->h)continue;
-            int l=start>op->x?start:op->x;
-            int e=end<op->x+op->w?end:op->x+op->w;
-            if(l>=e)continue;
-            uint32_t *p=row+(l-start);
-            switch(op->kind){
-            case FILL:for(int k=0;k<e-l;k++)p[k]=op->ink;break;
-            case BLEND:for(int k=0;k<e-l;k++)p[k]=tint(p[k],op->ink,op->arg);break;
-            case IMAGE:image_span(s->images+op->arg,op,l,line,e-l,p);break;
-            case LETTER:letter_span(op,l,line,e-l,p);break;
-            case TRACE:plot_span(op,s->plots+op->arg,l,line,e-l,p);break;
-            case POINTER:pointer_span(op,l,line,e-l,p);break;
+        unsigned last=layer->first+layer->count;
+        for(unsigned at=layer->first;at<last;){
+            unsigned group=at/OP_GROUP,next=(group+1)*OP_GROUP;
+            if(next<s->used){
+                Rows band=s->bands[group];
+                if(band_y<band.low||band_y>band.high){at=next;continue;}
+            }
+            if(next>last)next=last;
+            for(;at<next;at++){
+                const DrawOp *op=s->ops+at;
+                if(y-(unsigned)op->y>=(unsigned)op->h)continue;
+                int l=start>op->x?start:op->x;
+                int e=end<op->x+op->w?end:op->x+op->w;
+                if(l>=e)continue;
+                uint32_t *p=row+(l-start);
+                switch(op->kind){
+                case FILL:for(int k=0;k<e-l;k++)p[k]=op->ink;break;
+                case BLEND:for(int k=0;k<e-l;k++)p[k]=tint(p[k],op->ink,op->arg);break;
+                case IMAGE:image_span(s->images+op->arg,op,l,line,e-l,p);break;
+                case LETTER:letter_span(op,l,line,e-l,p);break;
+                case TRACE:plot_span(op,s->plots+op->arg,l,line,e-l,p);break;
+                case POINTER:pointer_span(op,l,line,e-l,p);break;
+                }
             }
         }
     }
+}
+static void raster_span(const void *scene,unsigned x,unsigned y,unsigned n,uint32_t *row){
+    const SceneList *s=scene;
+    raster_layers(s,s->nlayers,x,y,n,row);
 }
 #endif
