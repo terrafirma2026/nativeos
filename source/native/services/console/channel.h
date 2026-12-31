@@ -149,11 +149,13 @@ static void command_step(void *arg){
     Call *call=arg;
     call->result=console_step(call->cmd,call->line,call->n,call->out);
 }
+#ifndef NATIVE_PI
 typedef struct {Byte bytes[65];int ok;} Join;
 static void provision(void *arg){
     Join *j=arg;
     j->ok=lab_wifi_join(j->bytes+1,j->bytes[0],j->bytes+33);
 }
+#endif
 static void serve(void){
     Channel c={0};
     Byte line[512],out[8192];
@@ -201,6 +203,7 @@ static void serve(void){
             if(mode!=SHELL)channel_exit(&c,1);
             continue;
         }
+#ifndef NATIVE_PI
         if(mode==EXEC&&cmd->provision){
             Join join={0};
             if(channel_read(&c,join.bytes,65)==65&&join.bytes[0]&&join.bytes[0]<=32)
@@ -208,6 +211,7 @@ static void serve(void){
             sodium_memzero(join.bytes,sizeof join.bytes);
             channel_exit(&c,!join.ok);
         }
+#endif
         me->command=1;
         Call call={cmd,line+start,out,n-start,0};
         for(;;){

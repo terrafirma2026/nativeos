@@ -1,7 +1,7 @@
 # Native networking
 
-The x86-64 desktop starts [one IPv4 stack](transport.c) on a wired DHCP
-lease. [SSH and SFTP](../services/console/README.md), the [Store](https/README.md)
+The x86-64 and [Pi 4](../boot/pi/README.md#wired-networking-and-workers) desktops share [one IPv4 stack](transport.c) on wired DHCP leases.
+On x86-64, [SSH and SFTP](../services/console/README.md), the [Store](https/README.md)
 and a running NX64 window share lwIP, its packet pool and the event engine.
 SSH is optional. A new lease invalidates application handles. Closing a window
 releases its sockets and cancels pending address resolution.

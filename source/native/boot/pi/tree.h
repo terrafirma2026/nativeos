@@ -7,8 +7,10 @@ typedef struct {
     unsigned i2c_irq,spi_irq,act_pin,act_low;
     int32_t slope,offset;
     uint32_t uart_irq,sd_irq,usb_irq,genet_irq,phy;
-    uint8_t mac[6];
+    uint8_t mac[6],keys[64];
+    unsigned console;
     unsigned cores,workspace;
+    uintptr_t release[4];
     char usb_id[16];
     uint64_t ram;
 } PiDevices;
@@ -109,6 +111,10 @@ static int pi_discover(const void *dt,PiDevices *d){
        fdt_node_check_compatible(dt,0,"brcm,bcm2711"))return 0;
     // A Live boot must never claim a persistent card left in the SD slot.
     int chosen=fdt_path_offset(dt,"/chosen"),length;
+    const void *keys=chosen<0?NULL:fdt_getprop(dt,chosen,"native,console-keys",&length);
+    const uint8_t empty[32]={0};
+    d->console=keys&&length==64&&memcmp(keys,empty,32)&&memcmp((const uint8_t *)keys+32,empty,32);
+    if(d->console)memcpy(d->keys,keys,64);
     const char *cmd=chosen<0?NULL:fdt_getprop(dt,chosen,"bootargs",&length);
     const char key[]="native.workspace=";
     d->workspace=0;
@@ -179,7 +185,16 @@ static int pi_discover(const void *dt,PiDevices *d){
     if(cpus>=0)fdt_for_each_subnode(node,dt,cpus){
         const char *kind=fdt_getprop(dt,node,"device_type",&len);
         if(!kind||len!=4||memcmp(kind,"cpu",4))continue;
-        if(enabled_node(dt,node))d->cores++;
+        if(!enabled_node(dt,node))continue;
+        d->cores++;
+        const fdt32_t *reg=fdt_getprop(dt,node,"reg",&len);
+        if(!reg||len!=4)continue;
+        unsigned id=fdt32_to_cpu(*reg);
+        const char *method=fdt_getprop(dt,node,"enable-method",&len);
+        if(!id||id>=4||!method||len!=11||memcmp(method,"spin-table",11))continue;
+        const fdt32_t *slot=fdt_getprop(dt,node,"cpu-release-addr",&len);
+        // Only the reserved BCM2711 firmware mailbox for this CPU is writable.
+        if(slot&&len==8&&cells(slot,2)==0xd8+8*id)d->release[id]=cells(slot,2);
     }
     if(!d->cores)d->cores=1;
     if(a==2&&(s==1||s==2)){

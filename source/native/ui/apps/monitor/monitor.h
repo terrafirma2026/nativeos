@@ -170,7 +170,7 @@ static uint64_t task_counter(int index){
     }
 }
 static const char *const task_services[]={"Ethernet / DHCP","SSH / SFTP","Wireless","Audio","Driver management",
-#ifdef NATIVE_OUTPUT
+#if defined(NATIVE_OUTPUT) || defined(NATIVE_PI)
     "TCP connections","App sockets","IPv4 traffic",
 #endif
 };
@@ -184,7 +184,7 @@ static const char *service_status(int i,char *v){
 #endif
         return panel.ssh==2?"Connected":panel.ssh==1?"Listening on port 2222":"Offline";
     case 2:return ui_wifi_status();
-#ifdef NATIVE_OUTPUT
+#if defined(NATIVE_OUTPUT) || defined(NATIVE_PI)
     case 5:
         if(!net_host.connections)return "Offline";
         append_text(number(v,net_host.connections())," connected");return v;

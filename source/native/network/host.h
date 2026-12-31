@@ -1,4 +1,5 @@
 #pragma once
+#include <stdint.h>
 #include "../dev/tiny/include/native.h"
 #include "../dev/tiny/include/network.h"
 
@@ -15,3 +16,7 @@ typedef struct {
 } NetworkHost;
 extern NetworkHost net_host;
 int lab_neighbor(unsigned ip,unsigned *hop);
+void transport_open(uint32_t ip,const uint8_t *seed,const uint8_t *keys);
+void transport_receive(const uint8_t *ip,unsigned n);
+uint64_t transport_turn(void);
+void transport_close(void);

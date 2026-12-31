@@ -79,14 +79,15 @@ def run(tmp, card, expect, hid=None, extended=False, disk=None, ports=None):
                 wait_for("PCIe xHCI detected")
                 wait_for("Thermal sensor ready")
                 print("PASS PCIe xHCI discovery and thermal sensor")
-                wait_for("Ethernet DHCP bound")
+                wait_for("IPv4 transport ready")
                 # Two DHCP replies per lease. Cross both 32-entry ring boundaries.
                 for i in range(1,18):
                     q("set_link",name="lan",up=False)
                     wait_for("Ethernet link down",i)
                     q("set_link",name="lan",up=True)
-                    wait_for("Ethernet DHCP bound",i+1)
-                print("PASS GENET DHCP, 17 cable cycles and DMA ring wrap")
+                    wait_for("IPv4 transport ready",i+1)
+                assert "SSH listening" not in log.read_text()
+                print("PASS GENET DHCP, keyless TCP/UDP, 17 cable cycles and DMA ring wrap")
             def snap(name,keys=b""):
                 if keys:uart.sendall(keys)
                 time.sleep(.5)

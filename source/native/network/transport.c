@@ -113,20 +113,16 @@ static int push(Stream *s,const Byte *src,unsigned n){
     tcp_output(s->pcb);
     return n;
 }
-// Only the IP layer runs on a borrowed stack. The RX descriptor returns
-// before any application or filesystem callback can take ownership.
-static uint64_t progress(void *arg){
-    (void)arg;
-    const Byte *pkt=NULL;
-    int n=lab_read(&pkt);
-    if(n<0){link_down=1;return 0;}
-    if(n>0){
-        struct pbuf *p=pkt&&n<=1500?pbuf_alloc(PBUF_RAW,n,PBUF_POOL):NULL;
-        if(p)pbuf_take(p,pkt,n);
-        lab_release();
-        if(p){net_host.rx+=n;ip4_input(p,&nic);}
-        received=1;
-    }
+static struct pbuf *packet_copy(const Byte *pkt,unsigned n){
+    if(!pkt||!n||n>1500)return NULL;
+    struct pbuf *p=pbuf_alloc(PBUF_RAW,n,PBUF_POOL);
+    if(p)pbuf_take(p,pkt,n);
+    return p;
+}
+static void deliver(struct pbuf *p){
+    if(p){net_host.rx+=p->tot_len;ip4_input(p,&nic);}
+}
+static uint64_t timeout_us(void){
     sys_check_timeouts();
     uint64_t ms=sys_timeouts_sleeptime();
     if(ms>1000)ms=1000;
@@ -136,6 +132,21 @@ static uint64_t progress(void *arg){
         if(ms>next_check-now)ms=next_check-now;
     }
     return ms*1000;
+}
+// Only the IP layer runs on a borrowed stack. The RX descriptor returns
+// before any application or filesystem callback can take ownership.
+static uint64_t progress(void *arg){
+    (void)arg;
+    const Byte *pkt=NULL;
+    int n=lab_read(&pkt);
+    if(n<0){link_down=1;return 0;}
+    if(n>0){
+        struct pbuf *p=packet_copy(pkt,n);
+        lab_release();
+        deliver(p);
+        received=1;
+    }
+    return timeout_us();
 }
 #include "https/transfer.h"
 static void deadline(uint64_t at){if(at<next_check)next_check=at;}
@@ -170,7 +181,7 @@ static __attribute__((noinline)) void with_ssh(const Byte *keys){
     service_loop();
     ssh_stop();
 }
-void network_run(uint32_t ip,const Byte *keys,const Byte *seed){
+static void network_open(uint32_t ip,const Byte *seed){
     memcpy(random_key,seed,sizeof random_key);nonce=0;
     link_down=0;
     ip4_addr_t address={.addr=lwip_htonl(ip)},mask={.addr=net_host.mask?lwip_htonl(net_host.mask):UINT32_MAX};
@@ -181,11 +192,42 @@ void network_run(uint32_t ip,const Byte *keys,const Byte *seed){
         initialized=1;
     }else netif_set_addr(&nic,&address,&mask,NULL);
     endpoints_start();
-    if(keys&&crypto_core_ed25519_is_valid_point(keys+32))with_ssh(keys);
-    else service_loop();
+}
+static void network_close(void){
     endpoints_stop();
-    detach(&web.stream,1);web.phase=IDLE;
     while(tcp_active_pcbs)tcp_abort(tcp_active_pcbs);
     while(tcp_tw_pcbs)tcp_abort(tcp_tw_pcbs);
     sodium_memzero(random_key,sizeof random_key);
 }
+
+void network_run(uint32_t ip,const Byte *keys,const Byte *seed){
+    network_open(ip,seed);
+    if(keys&&crypto_core_ed25519_is_valid_point(keys+32))with_ssh(keys);
+    else service_loop();
+    detach(&web.stream,1);web.phase=IDLE;
+    network_close();
+}
+
+#ifdef NATIVE_PI
+// Event hosts with their own foreground loop supply completed frames and
+// schedule a one-shot wake using the returned delay. Never run an app in RX.
+void transport_open(uint32_t ip,const Byte *seed,const Byte *keys){
+    network_open(ip,seed);
+    if(keys&&crypto_core_ed25519_is_valid_point(keys+32)){
+        static Server state;
+        ssh_start(&state,keys);
+    }
+}
+void transport_receive(const Byte *ip,unsigned n){deliver(packet_copy(ip,n));}
+uint64_t transport_turn(void){
+    next_check=UINT64_MAX;
+    ssh_step();
+    int wake=ssh_sync();
+    uint64_t wait=timeout_us();
+    return wake||runnable()?0:wait;
+}
+void transport_close(void){
+    if(server)ssh_stop();
+    network_close();
+}
+#endif

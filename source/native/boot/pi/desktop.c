@@ -1,6 +1,7 @@
 // The shell owns the foreground. Board callbacks only enqueue input.
 #include <string.h>
 #include "ui/adapters/live.h"
+#include "network/host.h"
 #include "drivers/wifi/networks.h"
 #include "filesystem/ram.h"
 #include "board.h"
@@ -20,6 +21,24 @@ static int claim_workspace(unsigned);
 static void lost_workspace(unsigned);
 static unsigned refresh;
 #include "io.h"
+#include "core/remote.h"
+void lab_fault(void){stop("Network fault");}
+void lab_async_drain(void){
+    if(remote_job.run)stop("Network owner still active");
+    remote_call.ready=0;
+}
+void pi_ssh_status(unsigned state){panel.ssh=state;desk.dirty=1;}
+void lab_display(unsigned event){
+    if(event<2)pi_ssh_status(event+1);
+    if(!event)pi_log("SSH listening on 2222\n");
+}
+extern void ws_remote_end(void);
+extern int ws_remote_active(void);
+static void remote_finish(void){ws_remote_end();}
+static void network_turn(void){
+    if(pi_transport(remote_job.run!=NULL,remote_call.ready)&&ws_remote_active())
+        task_start_pages(&remote_job,&remote_job,remote_finish,32);
+}
 static unsigned hw_pci_count(void){return pi_count;}
 static PciInfo hw_pci(unsigned i){
     if(i>=pi_count)return (PciInfo){0};
@@ -60,6 +79,18 @@ static const char *ui_power(int off){
     return pi_power(off);
 }
 static void board_metrics(void){
+    static uint64_t last,busy[4];
+    uint64_t now=ticks(),elapsed=now-last;
+    last=now;
+    for(unsigned i=1;i<topology.count&&i<4;i++){
+        PiStats state;
+        if(!pi_worker_stats(i,&state)){panel.job[i]=4;continue;}
+        panel.job[i]=!!state.job;
+        uint64_t used=state.busy-busy[i];
+        busy[i]=state.busy;
+        memmove(panel.trace[i],panel.trace[i]+1,HISTORY-1);
+        panel.trace[i][HISTORY-1]=used>=elapsed?100:used*100/elapsed;
+    }
     panel.temperature=pi_temperature();
     unsigned seconds=pi_clock(desk.up);
     foreground_time(seconds/3600,seconds/60%60);
@@ -87,7 +118,7 @@ static void sample_due(NativeTimer *timer,uint64_t late){
     timer_set(now,now+hz-late%hz,timer);
 }
 uint64_t pi_io_deadline(uint64_t now){
-    if(foreground_pending())return 0;
+    if(foreground_pending()||remote_call.ready)return 0;
     uint64_t delay=foreground_delay(now,remaining(now,INT64_MAX,keyboard.due));
     return delay?now+delay:0;
 }
@@ -122,6 +153,7 @@ void pi_desktop(const PiBoard *board){
         foreground_events();
         foreground_io();
         device_turn();
+        network_turn();
         if(keyboard.due)keyboard_tick(&keyboard,ticks(),hz);
         foreground_desktop(&last,&idle);
         idle+=pi_wait();

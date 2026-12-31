@@ -44,6 +44,8 @@ uint64_t pi_io_deadline(uint64_t now);
 enum { IO_BASE=60u<<20,IO_PAGES=1024 };
 uint64_t pi_ms(void);
 void pi_events(void);
+int pi_transport(int working,int completed);
+void pi_ssh_status(unsigned state);
 uint64_t pi_wait(void);
 // All ARM deadlines use the physical counter. Only uptime needs an epoch.
 static inline uint64_t pi_ticks(void){
@@ -52,4 +54,7 @@ static inline uint64_t pi_ticks(void){
     return t;
 }
 extern uint64_t hz;
+typedef struct {uint64_t samples,busy;unsigned job,value;} PiStats;
+int pi_worker_stats(unsigned id,PiStats *s);
+int pi_work(unsigned id,unsigned op);
 const char *pi_power(int);

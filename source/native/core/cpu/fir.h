@@ -7,12 +7,6 @@
 #include "simd.h"
 _Static_assert(JOB_BATCH%8==0 && JOB_BATCH<=1024,"exact float lane accumulators");
 
-static uint32_t fir_scalar(const uint32_t *p){
-    uint32_t x=0;
-    for(unsigned i=0;i<JOB_BATCH;i++)
-        x+=(p[i]+4*p[i+1]+6*p[i+2]+4*p[i+3]+p[i+4])>>4;
-    return x;
-}
 static inline uint32_t fir_sum(__m128i x){
     x=_mm_add_epi32(x,_mm_srli_si128(x,8));
     return _mm_cvtsi128_si32(_mm_add_epi32(x,_mm_srli_si128(x,4)));

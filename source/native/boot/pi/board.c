@@ -9,11 +9,7 @@ static inline uint32_t read32(uintptr_t a){return *(volatile uint32_t *)a;}
 static inline void write32(uintptr_t a,uint32_t v){*(volatile uint32_t *)a=v;}
 static uint64_t table[512] __attribute__((aligned(4096)));
 static uint64_t low[512] __attribute__((aligned(4096)));
-static void memory(void){
-    // Cache the image and its low RAM. MMIO stays device memory.
-    for(unsigned i=0;i<64;i++)table[i]=((uint64_t)i<<30)|0x401;
-    table[0]=(uintptr_t)low|3;
-    for(unsigned i=0;i<512;i++)low[i]=((uint64_t)i<<21)|(i<IO_BASE/(1<<21)?0x705:i<32?0x709:0x401);
+static __attribute__((noinline)) void enable_memory(void){
     uint64_t control;
     __asm__ volatile("dsb sy; msr mair_el1,%1; msr tcr_el1,%2; msr ttbr0_el1,%3;"
         "isb; tlbi vmalle1; dsb sy; isb; mrs %0,sctlr_el1":"=r"(control):
@@ -21,6 +17,18 @@ static void memory(void){
     control=(control|0x1005)&~2UL;
     __asm__ volatile("msr sctlr_el1,%0; isb"::"r"(control):"memory");
 }
+static void memory(void){
+    // Cache the image and its low RAM. MMIO stays device memory.
+    for(unsigned i=0;i<64;i++)table[i]=((uint64_t)i<<30)|0x401;
+    table[0]=(uintptr_t)low|3;
+    for(unsigned i=0;i<512;i++)low[i]=((uint64_t)i<<21)|(i<IO_BASE/(1<<21)?0x705:i<32?0x709:0x401);
+    // Release page tables to secondary CPUs before they enable translation.
+    for(unsigned i=0;i<512;i+=8)
+        __asm__ volatile("dc cvac,%0; dc cvac,%1"::"r"(table+i),"r"(low+i):"memory");
+    __asm__ volatile("dsb sy":::"memory");
+    enable_memory();
+}
+#include "workers.h"
 #include "drivers/gpio/bcm2711.h"
 #include "drivers/entropy/rng200.h"
 static void uart_start(void){
@@ -127,7 +135,10 @@ static void inventory(const void *dt){
 static void gic_enable(unsigned id);
 #include "header.h"
 #include "drivers/usb/dwc2.h"
+static int pi_ip_input(const uint8_t *,unsigned);
+static void pi_link_lost(void);
 #include "drivers/ethernet/genet.h"
+#include "network.h"
 #include "interrupts.h"
 uintptr_t pi_sd_port(void){
     if(hw.workspace!=1||!hw.sd||!hw.sd_irq||!hw.cpu||!hw.gic)return 0;
@@ -154,6 +165,7 @@ void pi_main(const void *tree){
     memory();
     PiBoard board={framebuffer(),hw.ram,hw.cores,hw.workspace,hw.usb_id};
     interrupts_start();
+    workers_start();
     usb_start();
     genet_start();
     pi_desktop(&board);

@@ -62,9 +62,9 @@ static void genet_start(void){
     net.active=1;net.event|=UP;
     pi_log("GENET ready\n");
 }
+static uint8_t *tx_slot(void){return tx_mem[net.producer%COUNT]+STATUS;}
 static uint8_t *tx_buffer(void){
-    if((uint16_t)(net.producer-gen_get(TX+RING+8))>=COUNT)return NULL;
-    return tx_mem[net.producer%COUNT]+STATUS;
+    return (uint16_t)(net.producer-gen_get(TX+RING+8))>=COUNT?NULL:tx_slot();
 }
 static int send(size_t n){
     unsigned i=net.producer%COUNT;
@@ -120,13 +120,13 @@ static void genet_step(void){
     __asm__ volatile("msr daifclr,#2; isb":::"memory");
     uint64_t now=pi_ticks();
     if(event&(UP|DOWN)){
-        forget_lease();net.due=0;net.reg=0;net.mbps=0;
+        pi_link_lost();forget_lease();net.due=0;net.reg=0;net.mbps=0;
         gen_set(0x808,0);
         if(event&UP){net.latched=0;phy_read(1);}
         else pi_log("Ethernet link down\n");
     }else if((event&MDIO)&&net.reg&&negotiated())net.due=now;
     if(net.due&&now>=net.due){
-        if(wired.phase==NET_ONLINE)forget_lease();
+        if(wired.phase==NET_ONLINE){pi_link_lost();forget_lease();}
         dhcp_step(now,NULL,0);
         net.due=wired.deadline;
     }
@@ -140,7 +140,7 @@ static void genet_step(void){
         if((status&0x601f)==0x6000&&n>=STATUS+PAD+14&&n<=STATUS+PAD+1514){
             n-=STATUS+PAD;p+=STATUS+PAD;
             if(wired.phase==NET_ONLINE){
-                size_t bytes=respond(p,n);
+                size_t bytes=pi_ip_input(p,n)?0:respond(p,n);
                 uint8_t *tx=bytes?tx_buffer():NULL;
                 if(tx){cp(tx,p,bytes);send(bytes);}
                 // ARP/echo rewrites the header in place. Discard it before

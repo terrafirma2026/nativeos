@@ -8,12 +8,7 @@
 #include "page.h"
 #include "../memory/lines.h"
 #include "../timers/queue.h"
-#define JOB_BATCH 1024
-enum { JOB_IDLE, JOB_PRNG, JOB_FILTER, JOB_BENCH, JOB_STOP };
-typedef struct {
-    uint32_t seq, ack, active, last, value, index;
-    uint64_t started, elapsed, samples, worst, busy;
-} Worker;
+#include "samples.h"
 // The queue and FIR history have one writer and stay in the private page.
 typedef struct {
     uint32_t history[4];

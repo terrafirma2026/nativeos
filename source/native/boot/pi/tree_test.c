@@ -23,11 +23,24 @@ int main(int argc,char **argv){
     assert(d.sd==0xfe340000&&d.sd_irq==158);
     assert(d.gic==0xff841000&&d.cpu==d.gic+4096);
     assert(d.mbox==0xfe00b880&&d.pm==0xfe100000);
-    assert(!d.workspace);
+    assert(!d.workspace&&!d.console);
+    assert(d.release[1]==0xe0&&d.release[2]==0xe8&&d.release[3]==0xf0);
     assert(!fdt_open_into(blob,blob,sizeof blob));
     int node=fdt_path_offset(blob,"/chosen");
     if(node<0)node=fdt_add_subnode(blob,0,"chosen");
     assert(node>=0);
+    unsigned char keys[64]={1};
+    for(int len=63;len<=64;len++){
+        assert(!fdt_setprop(blob,node,"native,console-keys",keys,len));
+        d=(PiDevices){0};
+        assert(pi_discover(blob,&d)&&!d.console);
+    }
+    keys[32]=2;
+    assert(!fdt_setprop(blob,node,"native,console-keys",keys,64));
+    d=(PiDevices){0};
+    assert(pi_discover(blob,&d)&&d.console&&!memcmp(d.keys,keys,64));
+    assert(!fdt_delprop(blob,node,"native,console-keys"));
+    puts("PASS optional console requires two nonempty 32-byte fields");
     const char *args[]={"console=tty native.workspace=sd quiet","native.workspace=ram",
         "native.workspace=sdx","other=native.workspace=sd","native.workspace=sd native.workspace=ram",
         "native.workspace=ram native.workspace=sd","native.workspace=sd native.workspace=sd",""};

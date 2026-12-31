@@ -13,6 +13,7 @@ pi_boot_tree() (
         grep -h 'Copyright' "$dtc"/libfdt/{fdt.c,fdt_ro.c,fdt_addresses.c,*.h} | sort -u
         sed -n '/^Redistribution and use/,$p' "$dtc/BSD-2-Clause"
         sed -n '1,19p' filesystem/fatfs/ff.c
+        cat network/vendor/*-LICENSE.txt
     } > "$boot/NOTICE.TXT"
     cp boot/pi/README.md "$boot/NATIVE.TXT"
 )

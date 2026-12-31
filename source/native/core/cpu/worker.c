@@ -6,9 +6,6 @@
 #include "../timers/ordered.h"
 #endif
 
-static inline uint32_t next_sample(uint32_t x){
-    x^=x<<13;x^=x>>17;return x^(x<<5);
-}
 // The generator and the filter share eight lanes. Keep all four history
 // samples and mask each new input to 16 bits before the first tap.
 static __attribute__((target("avx2"))) uint32_t fir_stream_avx2(uint32_t *p,uint32_t index){

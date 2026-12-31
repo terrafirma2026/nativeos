@@ -9,9 +9,7 @@ void lab_display(UINT32 event){
 void lab_fault(void) __attribute__((noreturn));
 void lab_fault(void){stop("Network stopped. Restart the machine.");}
 
-#include "network/return_path.h"
-#include "network/web_route.h"
-#include "app_route.h"
+#include "routes.h"
 void lab_web_finish(unsigned failure);
 static int engine_dispatch(void);
 void lab_wait(uint64_t tcp_us);
@@ -29,9 +27,7 @@ int lab_read(const UINT8 **dst){
     int n=wired_receive(&packet,dst!=NULL);
     if(n<=0)return n;
     if(dst){
-        int len=tcp_input(packet,n);
-        if(!len&&web_state==WEB_ACTIVE)len=web_input(packet,n);
-        if(!len)len=app_input(packet,n);
+        int len=route_input(packet,n);
         if(len){*dst=packet+14;return len;}
     }
     return wired_reply(packet,n);
@@ -47,13 +43,7 @@ UINT8 *lab_tx(void){
 }
 int lab_send(UINTN n){
     UINT8 *p=ring->out[wr];
-    if(n<28)return 0;
-    // An app may query the same resolver as the Store. Only the Store's
-    // own DNS packet may register its ephemeral return port.
-    if(p[23]==6&&be16(p+34)==2222)return tcp_output(p,n)&&send(n+14);
-    if(web_state==WEB_ACTIVE&&!(p[23]==17&&net_host.udp&&net_host.bound(17,be16(p+34)))&&
-       web_output(p,n))return send(n+14);
-    return app_output(p,n)&&send(n+14);
+    return route_send(p,n);
 }
 #include "session_stack.h"
 // The provisioned stack stays allocated while the SSH listener is paused.
@@ -74,8 +64,7 @@ static void online_transport(void){
     UINT64 seed[4]={0};
     transport_tried=1;
     if(new_seed(seed)){
-        __builtin_memset(neighbors,0,sizeof neighbors);
-        net_host.mask=wired.route.mask;
+        route_start();
         web_online=1;
         network_session(wired.addr,provisioned?console_keys:NULL,seed);
         web_online=0;

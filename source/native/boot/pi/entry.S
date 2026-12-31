@@ -16,6 +16,17 @@ start:
     mrs x1,mpidr_el1
     tst x1,#0xffffff
     b.ne park
+    mov x3,xzr
+    b setup_el
+.global pi_secondary
+pi_secondary:
+    msr daifset,#15
+    mrs x3,mpidr_el1
+    and x3,x3,#0xffffff
+    cbz x3,park
+    cmp x3,#3
+    b.hi park
+setup_el:
     mrs x1,CurrentEL
     cmp x1,#8
     b.ne el1
@@ -31,6 +42,17 @@ start:
     eret
 el1:
     msr spsel,#1
+    adr x1,vectors
+    msr vbar_el1,x1
+    isb
+    cbz x3,primary
+    ldr x1,=pi_stacks
+    add x1,x1,x3,lsl #14
+    mov sp,x1
+    mov x0,x3
+    bl pi_worker
+    b park
+primary:
     ldr x1,=__stack
     mov sp,x1
     ldr x1,=__zero
@@ -38,9 +60,6 @@ el1:
 1:  stp xzr,xzr,[x1],#16
     cmp x1,x2
     b.lo 1b
-    adr x1,vectors
-    msr vbar_el1,x1
-    isb
     bl pi_main
 park:
     wfe

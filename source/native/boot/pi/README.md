@@ -2,7 +2,7 @@
 
 Experimental ARM64 port. The ISO uses U-Boot for mode selection. On installed drives the firmware loads kernel8.img directly. The same C desktop, window manager, renderer, Files, Notepad, Task Manager and FAT workspace used on PCs run directly at EL1. The PC and Pi 4 payloads ship together in NativeOS.iso.
 
-QEMU boots the desktop with an emulated framebuffer, serial input, a direct DWC2 keyboard or mouse and a writable SD workspace. The AVS thermal sensor uses calibration from the board device tree. The GENET driver shares the NativeOS DHCP, ARP and ICMP code. Hardware testing is pending.
+QEMU boots the desktop with an emulated framebuffer, serial input, a direct DWC2 keyboard or mouse and a writable SD workspace. The AVS thermal sensor uses calibration from the board device tree. Wired Ethernet uses GENET and the shared NativeOS IPv4 stack. Hardware testing is pending.
 
 ## Use the universal ISO
 
@@ -27,7 +27,7 @@ The first runs the ARM64 desktop in QEMU with a keyboard and serial console. It 
 
 ## Board bring-up
 
-The primary core handles GIC interrupts, one-shot timer wakeups and desktop events. The other cores are parked. The desktop uses the firmware framebuffer and reports the image and stack reservation within the first 64 MiB. The clock shows uptime unless an external real-time clock supplies the time. The SD driver parks the requesting I/O task while the card is busy. The main loop continues handling Ethernet, USB and one-shot timers. Only enabled, compatible SD controllers can supply a workspace.
+Core 0 handles GIC interrupts, one-shot timers, networking and the desktop. Cores 1-3 start from device-tree spin tables and sleep in WFI until a targeted interrupt arrives. The desktop uses the firmware framebuffer and reports the image and stack reservation within the first 64 MiB. The clock shows uptime unless an external real-time clock supplies the time. The SD driver parks the requesting I/O task while the card is busy. The main loop continues handling Ethernet, USB and one-shot timers. Only enabled, compatible SD controllers can supply a workspace.
 
 For initial input, use a PL011 serial terminal at 115200 8N1 with software flow control off. The Pi 4 configuration uses the disable-bt overlay. Ctrl+A through Ctrl+H send F1 through F8. Ctrl+G opens Notepad. Type text, then Ctrl+S and Enter to save.
 
@@ -35,7 +35,15 @@ Device Manager lists PCIe functions behind an active root port. A single idle xH
 
 The Pi 4 USB-A ports depend on the physical VL805 controller. The bridge can reclaim an already assigned BAR only after the controller has halted. PCIe link training and firmware still need board tests. Keep serial available for the first boot. The shared xHCI audio driver supports compatible 48 kHz USB devices. Open Settings, choose Sound and press Space to preview the selected output. Settings last for the session. Playback has been exercised in QEMU. Input and physical USB audio still need hardware tests.
 
-Wireless networking, SSH, onboard audio, Bluetooth, GPU acceleration, ARM64 app packages and PC partition editing remain unavailable.
+Wi-Fi, onboard audio, Bluetooth, GPU acceleration, ARM64 app packages and PC partition editing remain unavailable.
+
+## Wired networking and workers
+
+After DHCP, GENET feeds the same TCP and UDP stack as x86-64. A link change retires the old sessions. The stack requires a fresh seed from RNG200 for each lease. If the hardware cannot supply one, the desktop stays available and the stack retries on the next lease.
+
+**SSH is off by default.** The ISO and installer ship without console keys. A private boot environment can supply the 64-byte device-tree property `/chosen/native,console-keys`. The first 32 bytes are a unique Ed25519 host seed. The last 32 are the authorised client's raw Ed25519 public key. Keep the client's private key on the client. Anyone who can read the provisioned tree can copy the host identity. Never distribute that tree.
+
+On a provisioned machine use `ssh -p 2222 lab@ADDRESS` or `sftp -P 2222 lab@ADDRESS`. The workspace is at `/workspace`. Live files are temporary. Use `status`, `net`, `irq` and `cores` for board reports. Run `core 1 benchmark` for one 1,024-sample batch. Use `core 2 start fir` for continuous filter work and `core 2 stop` to return it to sleep. Each command targets the specified worker.
 
 ## Board and header drivers
 
@@ -71,6 +79,10 @@ To exercise the U-Boot handoff with PCIe-capable QEMU, run these separately.
     python3 -B boot/pi/menu_test.py build/NativeOS.iso install-sd
 
 Set PI_TEST_EXTENDED=1 with QEMU 11.2 and libslirp to exercise isolated DHCP and link changes, the thermal sensor, a PCIe xHCI keyboard and mouse, keyboard hot-plug, 48 kHz USB playback and a read-only USB FAT volume. Both installer tests boot a copy of the destination without the Live medium, save a file and read it back from the workspace. The default tests also run on QEMU 10.2 without GENET.
+
+For the SSH, SFTP, worker and reconnect test, build the standalone card first. With QEMU 11.2, OpenSSH and Python cryptography installed, run the command below from a Linux environment with network namespace privileges. It creates a private loopback network, disposable keys and a copy of the card.
+
+    unshare -n bash -c 'ip link set lo up && python3 -B boot/pi/network_test.py'
 
 DTC_DIR and PI_FIRMWARE select prepared source and firmware directories. ARM_HEADERS selects the ARM64 include directory. The dependency script uses a per-user cache and leaves existing directories alone.
 

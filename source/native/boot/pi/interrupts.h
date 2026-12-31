@@ -58,6 +58,8 @@ uint64_t pi_wait(void){
         uint64_t deadline=pi_io_deadline(pi_ticks());
         if(usb.due&&usb.due<deadline)deadline=usb.due;
         if(net.due&&net.due<deadline)deadline=net.due;
+        if(transport_due&&transport_due<deadline)deadline=transport_due;
+        if(packet_ready)deadline=0;
         uint64_t before=pi_ticks();
         if(deadline>before){
             __asm__ volatile("msr cntp_cval_el0,%0; msr cntp_ctl_el0,%1; isb; wfi"
