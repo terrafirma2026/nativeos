@@ -17,8 +17,20 @@ typedef struct {
     UsbSetup setup;
     const uint8_t *reply;
     uint8_t action,other,test;
+    uint8_t identity[18]; // optional EP0 profile, valid for this controller only
 } UsbFunction;
 
+// No automatic function without an explicit board identity. Only EP0 is
+// present, so the host can read descriptors without claiming a data pipe.
+static inline void usb_identity_start(UsbFunction *f,unsigned vid,unsigned pid){
+    if(!vid||vid>=65535||pid>65535)return;
+    static const uint8_t cfg[]={9,2,18,0,1,1,0,0xc0,0,9,4,0,0,0,0xff,0,0,0};
+    static const UsbDescriptor tree={cfg,sizeof cfg};
+    uint8_t id[]={18,1,0,2,0,0,0,64,vid,vid>>8,pid,pid>>8,0,1,0,0,0,1};
+    memcpy(f->identity,id,sizeof id);
+    UsbDeviceProfile profile={.device=f->identity,.full=&tree,.high=&tree,.count=1};
+    if(f->port.configure(&profile))f->port.connect(1);
+}
 static inline unsigned usb_slot(unsigned a){return (a&15)+(a&128?0:16);}
 static inline unsigned usb_address(unsigned i){return (i&15)|(i<16?128:0);}
 static inline void usb_notify(UsbFunction *f,enum UsbDeviceEvent e,unsigned k,unsigned v){

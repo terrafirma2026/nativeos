@@ -194,8 +194,9 @@ static void d3_attach(void){
                .types=(1<<USB_PIPE_BULK)|(1<<USB_PIPE_INTERRUPT)|(1<<USB_PIPE_ISO)},
         .configure=d3_configure,.connect=d3_connect,.endpoint=d3_endpoint,
         .submit=d3_submit,.enqueue=d3_enqueue,.cancel=d3_cancel,.halt=d3_halt,.frame=d3_frame,.wake=d3_wake};
-    if(usb_device_register(&d3f.port))arm_device[d3_port.slot].driver="DWC3 device";
-    else{arm_dma_free(d3.page);d3.page=NULL;}
+    if(!usb_device_register(&d3f.port)){arm_dma_free(d3.page);d3.page=NULL;return;}
+    arm_device[d3_port.slot].driver="DWC3 device";
+    usb_identity_start(&d3f,d3_port.vid,d3_port.pid);
 }
 #include "commands.h"
 #include "iso.h"

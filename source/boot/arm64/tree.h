@@ -139,6 +139,17 @@ static inline unsigned tree_workspace(const void *dt,char disk_id[16]){
     return workspace;
 }
 
+// Optional endpoint-zero profile for a firmware-selected peripheral.
+static inline void tree_usb_identity(const void *dt,int chosen,uint16_t *vid,uint16_t *pid){
+    *vid=*pid=0;
+    if(chosen<0)return;
+    int size;
+    const fdt32_t *id=fdt_getprop(dt,chosen,"native,usb-identity",&size);
+    if(!id||size!=8)return;
+    unsigned vendor=fdt32_to_cpu(id[0]),product=fdt32_to_cpu(id[1]);
+    if(!vendor||vendor>=65535||product>65535)return;
+    *vid=vendor;*pid=product;
+}
 static inline int tree_console(const void *dt,int chosen,uint8_t out[64]){
     int length;
     const void *keys=chosen<0?NULL:fdt_getprop(dt,chosen,"native,console-keys",&length);

@@ -147,9 +147,6 @@ static void dwc_device_start(void){
     usb_schedule(DWC_ROLE,100000);
 }
 static void dwc_ready(void){
-    static uint8_t id[]={18,1,0,2,0,0,0,64,0,0,0,0,0,1,0,0,0,1};
-    static const uint8_t cfg[]={9,2,18,0,1,1,0,0xc0,0,9,4,0,0,0,0xff,0,0,0};
-    static const UsbDescriptor tree={cfg,sizeof cfg};
     usb_write(DWC_CTL,DWC_DISCONNECT);
     usb_write(DWC_AHB,1u<<5);
     udc.port=(UsbDevicePort){.caps=dwc_caps(),.configure=dwc_configure,.connect=dwc_connect,
@@ -158,9 +155,7 @@ static void dwc_ready(void){
     usb.phase=DWC_READY;
     arm_device[dwc2_controller].driver="DWC2 device";
     arm_log("DWC2 device ready\n");
-    if(!hw.usb_vid)return;
-    id[8]=hw.usb_vid;id[9]=hw.usb_vid>>8;id[10]=hw.usb_pid;id[11]=hw.usb_pid>>8;
-    if(dwc_configure(&(UsbDeviceProfile){.device=id,.full=&tree,.high=&tree,.count=1}))dwc_connect(1);
+    usb_identity_start(&udc,hw.usb_vid,hw.usb_pid);
 }
 static void dwc_endpoints(unsigned status){
     unsigned bits=usb_read(DWC_DAINT)&dwc.mask;

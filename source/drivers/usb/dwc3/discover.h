@@ -1,6 +1,6 @@
 // Match the live role before handing each controller to a single engine.
 enum { D3_HOST=1,D3_DEVICE=2 };
-static struct {uintptr_t base,vbus;unsigned irq,slot,in,out;} d3_port;
+static struct {uintptr_t base,vbus;unsigned irq,slot,in,out;uint16_t vid,pid;} d3_port;
 Device hosts[USB_PORTS];
 unsigned host_count,host_first;
 #include "../xhci/arm_irq.h"
@@ -75,4 +75,5 @@ static void dwc3_discover(const void *dt){
         device(peripheral?"DWC3 peripheral":"DWC3",idle[i].base,peripheral?0x0c03fe:0x0c0330,idle[i].irq,NULL);
     }
     if(d3_port.slot==ARM_DEVICES)d3_port.base=0;
+    else tree_usb_identity(dt,fdt_path_offset(dt,"/chosen"),&d3_port.vid,&d3_port.pid);
 }

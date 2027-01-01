@@ -19,7 +19,7 @@ __attribute__((noreturn)) void test_exit(unsigned code){
 #define assert(c) do{if(!(c)){semihost(4,"FAIL " #c "\n");test_exit(1);}}while(0)
 #define puts(s) semihost(4,s "\n")
 #endif
-static struct {uintptr_t base;unsigned irq,slot,in,out;} d3_port={0x10000,252,1,4,4};
+static struct {uintptr_t base;unsigned irq,slot,in,out;uint16_t vid,pid;} d3_port={0x10000,252,1,4,4};
 static struct {const char *driver;} arm_device[2];
 static uint64_t now,hz=1000000;
 static uint64_t arm_ticks(void){return now;}
@@ -258,8 +258,24 @@ int main(void){
     hs[22]=hs[29]=0;hs[23]=hs[30]=2;
     UsbDescriptor low={fs,sizeof fs},high={hs,sizeof hs};
     UsbDeviceProfile profile={id,&low,&high,1,pool+4096,1088,NULL,control,NULL};
-    deny=1;d3_attach();assert(!usb_device_port());deny=0;d3_attach();
+    deny=1;d3_attach();assert(!usb_device_port());deny=0;
+    REG(D3_STATUS)=D3_HALTED;REG(0xc110)=0x2000;
+    d3_port.vid=0x1234;d3_port.pid=0x5678;
+    d3_attach();
     UsbDevicePort *p=usb_device_port();assert(p&&p->caps.in==14&&p->caps.out==14);
+    assert(route&&d3.due&&!p->connected);
+    now=d3.due;d3_service();assert(p->connected);
+    event(0x101);pump();event(0x201);pump();
+    setup(128,6,256,0,64);
+    assert(usb_word(d3.page->control+8)==0x1234&&usb_word(d3.page->control+10)==0x5678);
+    finish(1,0);status(0);
+    setup(128,6,512,0,64);
+    assert(d3_trb(1)->size==18&&!d3.page->control[13]);
+    finish(1,0);status(0);
+    setup(0,5,7,0,0);status(1);setup(0,9,1,0,0);status(1);
+    assert(p->configured==1&&REG(D3_ENABLE)==3&&!p->endpoint(129)&&page_count==1);
+    assert(p->connect(0));now=d3.due;d3_service();assert(!route);
+    puts("PASS shared control-only profile, identity descriptors and no data endpoints");
     profile.arena=pool;assert(!p->configure(&profile));profile.arena=pool+4096;
     profile.bytes--;assert(!p->configure(&profile));profile.bytes++;
     hs[44]=0;assert(!p->configure(&profile));hs[44]=3;
@@ -336,7 +352,9 @@ int main(void){
     puts("PASS DWC3 active reset, full speed, disconnect, reconnect and command timeout");
     // A failed stop cannot return caller buffers. Recreate a fresh controller.
     d3=(struct D3Controller){0};d3f=(UsbFunction){0};waiting=0;
-    page_count=0;d3_attach();p=usb_device_port();assert(p&&p->configure(&profile));
+    d3_port.vid=d3_port.pid=0;
+    page_count=0;d3_attach();p=usb_device_port();assert(p&&!route&&!d3.due&&!p->connect(1));
+    assert(p->configure(&profile));
     start(p);assert(p->enqueue(1,&a));pump();
     REG(D3_COUNT)=D3_RING+4;assert(d3_irq(252));d3_service();
     REG(D3_STATUS)=0;now=d3.due;d3_service();

@@ -137,14 +137,7 @@ static int pi_discover(const void *dt,PiDevices *d){
         int n;
         const char *role=fdt_getprop(dt,usb,"dr_mode",&n);
         d->peripheral=role&&n==11&&!memcmp(role,"peripheral",11);
-        if(d->peripheral&&chosen>=0){
-            int size;
-            const fdt32_t *id=fdt_getprop(dt,chosen,"native,usb-identity",&size);
-            if(id&&size==8&&fdt32_to_cpu(id[0])>0&&fdt32_to_cpu(id[0])<65535&&
-               fdt32_to_cpu(id[1])<=65535){
-                d->usb_vid=fdt32_to_cpu(id[0]);d->usb_pid=fdt32_to_cpu(id[1]);
-            }
-        }
+        if(d->peripheral)tree_usb_identity(dt,chosen,&d->usb_vid,&d->usb_pid);
         if(!role||d->peripheral||(n==5&&!memcmp(role,"host",5))||(n==4&&!memcmp(role,"otg",4))){
             d->usb=reg_address(dt,usb,0);d->usb_irq=spi(dt,usb);
         }

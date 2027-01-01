@@ -6,6 +6,12 @@ Built-in C code uses the same [device API](device/device.h) on all targets. Call
 
 The [registry](device/registry.c) preserves discovery order. A ready controller can be disconnected, connected without a selected configuration, or actively configured by the external host. Cable removal resets the session and leaves the controller available. A failed controller leaves the registry. Both [Pi 4 DWC2](device/dwc2.h) and [Orange Pi 5 Plus DWC3](dwc3/peripheral.h) use this registry. USB-A uses the independent [host stack](README.md).
 
+## Control-only enumeration
+
+On Pi 4 and Orange Pi 5 Plus, firmware can set `/chosen/native,usb-identity` to two 32-bit device-tree cells containing an assigned USB vendor ID and product ID. With a ready peripheral controller this starts a vendor-specific interface with only endpoint zero. The external host can read its descriptors. The profile exposes no input or storage functions.
+
+Leave the property absent to keep the port available for an application. Missing, truncated and out-of-range identities leave the port disconnected. The setting does not change the connector role or supply power.
+
 ## Add a controller driver
 
 1. Keep one zero-initialized `UsbDevicePort` per controller. Fill its capabilities and callbacks. Supply `wake` if remote wakeup is advertised.
