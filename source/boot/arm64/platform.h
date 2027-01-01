@@ -20,6 +20,8 @@ static inline int arm_dma_window(const void *p,uint64_t bytes){
     uintptr_t a=(uintptr_t)p;
     return a>=IO_BASE&&a<IO_END&&bytes<=IO_END-a;
 }
+// Board drivers in a separate translation unit use the same DMA admission.
+void *arm_dma_pages(uint32_t key,unsigned count);
 extern unsigned arm_count;
 extern ArmDevice arm_device[ARM_DEVICES];
 unsigned arm_temperature(void);

@@ -78,7 +78,11 @@ The [register simulation](../../tests/gpu/rga2_test.c) compares both framebuffer
 
 The [RK3588 driver](../../drivers/gpu/rk3588_mali.h) lists the GPU even when it cannot bind. It checks the device tree, power, clocks and resets before reading the hardware ID. Firmware must leave the GPU domain powered and clocked. The desktop can use RGA2E independently.
 
-Run `gpu` in Console or over SSH for the core count, address widths, raw cycle counter and last cache result. On an idle GPU, local `gpu check` requests one L2 power-up, clean and invalidate, then power-down. Run `gpu` again for the result. The [control driver](../../drivers/gpu/mali_csf.h) advances on interrupts. A fault or lost completion disables further checks until restart. Tests use simulated registers. Shader execution is unavailable.
+Run `gpu` in Console or over SSH for the core count, address widths, raw cycle counter and last memory check. To test an idle GPU, run `gpu check` locally, then `gpu` again for the result.
+
+The [control driver](../../drivers/gpu/mali_csf.h) powers up L2, asks the [GPU MMU](../../drivers/gpu/mali_mmu.h) to install and remove a single data mapping in address space 0, flushes the caches and powers down L2. The first check reserves up to 20 KiB from the shared DMA pool for the page tables and one scratch page. Later checks reuse the same allocation. GPU and MMU interrupts advance the sequence. Each operation has a 20 ms timeout. A fault or lost completion disables further checks until restart.
+
+[Simulation](mali_test.h) walks the tables independently for 32 through 48 virtual address bits and exercises interrupt order, changed ownership, faults and timeouts. The command-stream controller stays disabled. A successful check confirms the mapping commands completed. It does not exercise GPU memory traffic or shader execution.
 
 ## HDMI input
 

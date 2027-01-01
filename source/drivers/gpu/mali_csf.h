@@ -1,19 +1,17 @@
 // Valhall CSF v10 GPU_CONTROL. Cache operations do not require the
 // command-stream microcontroller. Do not reset or interrupt a running GPU.
-enum { MALI_FAULT=3, MALI_POWER=1u<<10, MALI_CLEAN=1u<<17 };
-enum { MALI_IDLE, MALI_UP, MALI_FLUSH, MALI_DOWN, MALI_FENCED };
+#include "mali_mmu.h"
+enum { MALI_FAULT=3, MALI_POWER=1u<<10, MALI_UPDATED=1u<<16, MALI_CLEAN=1u<<17 };
+enum { MALI_IDLE, MALI_UP, MALI_MAP, MALI_UNMAP, MALI_FLUSH, MALI_DOWN, MALI_FENCED };
 typedef struct {
     uintptr_t base;
     uint64_t shaders,l2;
     volatile uint64_t due;
-    unsigned id,mmu,spaces,irq,phase,count,coherency;
+    unsigned id,mmu,spaces,irq,mmu_irq,phase,count,coherency;
+    MaliVm vm;
     volatile unsigned event;
     const char *result;
 } MaliCsf;
-static uint64_t mali_pair(uintptr_t p){
-    uint32_t lo=read32(p);
-    return lo|((uint64_t)read32(p+4)<<32);
-}
 // Counter registers are two 32-bit reads. A carry between halves
 // invalidates the first low word. One retry handles that boundary.
 static uint64_t mali_cycles(const MaliCsf *m){
@@ -48,31 +46,19 @@ static int mali_unused(const MaliCsf *m){
     }
     return 1;
 }
-// Only the foreground advances the state. Every stage has a one-shot
-// deadline and must receive its own completion before the next write.
-static void mali_issue(MaliCsf *m,unsigned phase){
-    uintptr_t b=m->base;
-    unsigned done=phase==MALI_FLUSH?MALI_CLEAN:MALI_POWER;
-    m->phase=phase;
-    m->due=arm_ticks()+(hz+49)/50;
-    write32(b+0x28,MALI_FAULT|done);
-    if(phase==MALI_FLUSH)write32(b+0x30,0x304); // clean and invalidate L2
-    else write32(b+(phase==MALI_UP?0x1a0:0x1e0),1);
+static unsigned mali_expected(unsigned phase){
+    if(phase==MALI_MAP||phase==MALI_UNMAP)return MALI_UPDATED;
+    return phase==MALI_FLUSH?MALI_CLEAN:MALI_POWER;
 }
-static int mali_interrupt(MaliCsf *m){
-    uintptr_t b=m->base;
-    unsigned status=read32(b+0x2c)&(MALI_FAULT|MALI_POWER|MALI_CLEAN);
-    if(!status)return 0;
-    write32(b+0x28,0);
-    write32(b+0x24,status|((status&MALI_POWER)?1u<<9:0));
-    __atomic_fetch_or(&m->event,status,__ATOMIC_RELEASE);
-    return 1;
+static int mali_unroute(MaliCsf *m){
+    int ok=gic_route(m->mmu_irq,0);
+    return gic_route(m->irq,0)&&ok;
 }
-// A lost completion leaves the controller quarantined until reboot.
-// Do not gate clocks or issue another operation with an unknown owner.
+// Keep the allocation pinned on a fault. The MMU may still own it.
 static void mali_finish(MaliCsf *m,const char *error){
     write32(m->base+0x28,0);
-    if(!gic_route(m->irq,0))error="IRQ shutdown failed";
+    write32(m->base+0x2008,0);
+    if(!mali_unroute(m))error="IRQ shutdown failed";
     m->due=0;
     m->event=0;
     if(!error){
@@ -81,19 +67,67 @@ static void mali_finish(MaliCsf *m,const char *error){
         else m->count++;
     }
     m->phase=error?MALI_FENCED:MALI_IDLE;
-    m->result=error?error:"L2 cycle passed";
+    m->result=error?error:"MMU and L2 passed";
 }
-static const char *mali_cache_start(MaliCsf *m){
+// Only the foreground advances the state. Every stage has a one-shot
+// deadline and must receive its own completion before the next write.
+static void mali_issue(MaliCsf *m,unsigned phase){
+    uintptr_t b=m->base;
+    unsigned done=mali_expected(phase);
+    m->phase=phase;
+    m->due=arm_ticks()+(hz+49)/50;
+    if(done==MALI_UPDATED){
+        if(read32(b+0x700)||read32(b+0x704)||read32(b+0x2000)||
+           mali_pair(b+0x2400)!=(phase==MALI_MAP?0:(uintptr_t)m->vm.root)){
+            mali_finish(m,"AS0 ownership changed");return;
+        }
+        write32(b+0x28,MALI_FAULT);
+        write32(b+0x2008,MALI_UPDATED|1);
+        if(!mali_as_update(b+0x2400,phase==MALI_MAP?&m->vm:NULL))
+            mali_finish(m,"AS0 update failed");
+        return;
+    }
+    write32(b+0x28,MALI_FAULT|done);
+    if(phase==MALI_FLUSH)write32(b+0x30,0x3304); // clean and invalidate L2 and LSC
+    else write32(b+(phase==MALI_UP?0x1a0:0x1e0),1);
+}
+static int mali_interrupt(MaliCsf *m,int mmu){
+    uintptr_t bank=m->base+(mmu?0x2000:0x20);
+    unsigned mask=mmu?(MALI_UPDATED|1):(MALI_FAULT|MALI_POWER|MALI_CLEAN);
+    unsigned status=read32(bank+12)&mask;
+    if(!status)return 0;
+    write32(bank+8,0);
+    write32(bank+4,status|((status&MALI_POWER)?1u<<9:0));
+    __atomic_fetch_or(&m->event,status,__ATOMIC_RELEASE);
+    return 1;
+}
+static const char *mali_check_start(MaliCsf *m,unsigned key,void *(*allocate)(uint32_t,unsigned)){
     if(m->phase==MALI_FENCED)return m->result;
     if(m->due)return "in progress";
-    if(!m->id||!m->irq||!hz)return "unavailable";
+    if(!m->id||!m->irq||!m->mmu_irq||!hz||!allocate)return "unavailable";
     if(!mali_unused(m))return "busy";
+    unsigned bits=m->mmu&255,levels=mali_levels(bits);
+    // One persistent scratch page in the CSF shared window plus its path.
+    if(!m->vm.root){
+        uint8_t *p=allocate(key,levels+1);
+        MaliVm vm;
+        if(!p||!mali_vm_init(&vm,p,levels,bits)||!mali_vm_data(&vm,0x4000000,p+4096*levels))
+            return "DMA unavailable";
+        memset(p+4096*levels,0,4096);
+        m->vm=vm;
+        if(!mali_unused(m))return "ownership changed";
+    }
+    if(m->vm.bits!=bits)return "GPU properties changed";
     if(!gic_route(m->irq,1))return "IRQ unavailable";
+    if(!gic_route(m->mmu_irq,1)){
+        gic_route(m->irq,0);
+        return "MMU IRQ unavailable";
+    }
     m->coherency=read32(m->base+0x304);
-    write32(m->base+0x304,31); // non-coherent, no memory traffic
+    write32(m->base+0x304,31); // non-coherent
     if((read32(m->base+0x304)&31)!=31){
         write32(m->base+0x304,m->coherency);
-        gic_route(m->irq,0);
+        mali_unroute(m);
         return "coherency unavailable";
     }
     m->result="in progress";
@@ -107,12 +141,15 @@ static void mali_step(MaliCsf *m){
         return;
     }
     uintptr_t b=m->base;
-    if((status&MALI_FAULT)||(read32(b+0x20)&MALI_FAULT)){
-        mali_finish(m,"GPU fault");return;
+    if((status&MALI_FAULT)||(read32(b+0x20)&MALI_FAULT)||(read32(b+0x2000)&1)){
+        mali_finish(m,"GPU or MMU fault");return;
     }
-    unsigned expected=m->phase==MALI_FLUSH?MALI_CLEAN:MALI_POWER;
-    if(status!=expected||mali_pair(b+0x220)||mali_pair(b+0x160)!=(m->phase!=MALI_DOWN)){
+    if(status!=mali_expected(m->phase)||mali_pair(b+0x220)||mali_pair(b+0x160)!=(m->phase!=MALI_DOWN)){
         mali_finish(m,"unexpected cache state");return;
+    }
+    if(status==MALI_UPDATED&&((read32(b+0x2428)&1)||
+       mali_pair(b+0x2400)!=(m->phase==MALI_MAP?(uintptr_t)m->vm.root:0))){
+        mali_finish(m,"AS0 incomplete");return;
     }
     if(m->phase==MALI_DOWN)mali_finish(m,NULL);
     else mali_issue(m,m->phase+1);

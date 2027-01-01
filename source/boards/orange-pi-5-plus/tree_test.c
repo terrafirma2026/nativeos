@@ -11,7 +11,8 @@ static uint32_t grf[1024],gpio[64],display_regs[0x8000/4],pmu[256],cru[1024];
 static unsigned video_writes,video_reads,vop_grf,drop_pin;
 static uint32_t mc[0x2800/4];
 static unsigned mc_reads,mc_writes,mc_route,mc_drop,mc_carry;
-static void gic_mask(unsigned id){assert(id==126);mc_route=0;}
+static unsigned mc_fail,mc_updates;
+static void gic_mask(unsigned id){assert(id==125||id==126);mc_route&=~(1u<<(126-id));}
 static uint32_t tx[2][0x3030/4],tx_vo[10],ddc_mux[3];
 static unsigned tx_access;
 static uint32_t txphy[2][0x800],phygrf[2][33];
@@ -103,10 +104,19 @@ static uint32_t *mock_reg(uintptr_t addr){
 static void write32(uintptr_t addr,uint32_t value){
     if(addr-0xfb000000<sizeof mc){
         unsigned off=addr-0xfb000000;
-        assert(off==0x304||off==0x28||off==0x24||off==0x1a0||off==0x1e0||off==0x30);
+        assert(off==0x304||off==0x28||off==0x24||off==0x1a0||off==0x1e0||off==0x30||
+               off==0x2004||off==0x2008||(off>=0x2400&&off<=0x240c)||
+               off==0x2430||off==0x2434||off==0x2418);
         mc_writes++;
         if(off==mc_drop)return;
+        if(off==0x2418){
+            assert(value==1&&mc[0x2008/4]==0x10001&&mc_route==3);
+            assert(!mc[0x2428/4]&&!mc[0x2000/4]);
+            mc_updates++;
+            mc[0x2428/4]=1;
+        }
         if(off==0x24)mc[8]&=~value;
+        else if(off==0x2004)mc[0x2000/4]&=~value;
         else mc[off/4]=value;
         return;
     }
@@ -194,7 +204,12 @@ static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,con
 }
 volatile uint64_t usb_irqs;
 static int route_fail;
-static int gic_route(unsigned id,int on){if(route_fail)return 0;if(id==126){mc_route=on;return 1;}return id==188||id==204||id==208||id==355||id==235||id==237||id==210||id==211||(id==429&&!no_alarm)||id==252||id==253||id==310||id==392||id==393;}
+static int gic_route(unsigned id,int on){if(route_fail)return 0;if(id==126||id==125){
+    if(mc_fail==id)return 0;
+    if(on)mc_route|=1u<<(126-id);
+    else gic_mask(id);
+    return 1;
+}return id==188||id==204||id==208||id==355||id==235||id==237||id==210||id==211||(id==429&&!no_alarm)||id==252||id==253||id==310||id==392||id==393;}
 static uint32_t usb_grf[2][49],usb_regs[3][0x300/4];
 static unsigned usb_reads[2];
 static unsigned read32(uintptr_t addr){
@@ -205,6 +220,7 @@ static unsigned read32(uintptr_t addr){
             mc_carry=0;mc[0x94/4]++;mc[0x90/4]=7;
             return UINT32_MAX;
         }
+        if(addr==0xfb00200c)return mc[0x2000/4]&mc[0x2008/4];
         return addr==0xfb00002c?(mc[8]&mc[10]):mc[(addr-0xfb000000)/4];
     }
     for(unsigned i=0;i<2;i++){
@@ -224,11 +240,11 @@ static unsigned read32(uintptr_t addr){
     return *mock_reg(addr);
 }
 #include "drivers/board/rk3588.h"
+static void *arm_dma_pages(uint32_t,unsigned);
 #include "drivers/gpu/rk3588_mali.h"
 static struct {int routed;} rga;
 #include "services/reports/mali.h"
 #include "services/reports/commands.h"
-#include "mali_test.h"
 #include "drivers/usb/xhci/dwc3.h"
 Usb2Bus ehci_bus[USB2_BUSES];
 unsigned ehci_count;
@@ -313,6 +329,8 @@ static void check_hdmi(void *dt){
 
 #include "power_test.h"
 #include "vop_test.h"
+static void *arm_dma_pages(uint32_t key,unsigned pages){return dma_pages(key,pages);}
+#include "mali_test.h"
 #include "capture_test.h"
 #include "drivers/storage/sd/platform.h"
 static unsigned host_irqs;

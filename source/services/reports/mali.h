@@ -1,5 +1,5 @@
 // The local Console and ARM SSH share this report. Only the local
-// Console can request a cache cycle. A normal query submits no commands.
+// Console can request a memory check. A normal query submits no commands.
 #include "format.h"
 unsigned board_gpu_report(unsigned char *out,unsigned cap,int check){
     Report text={out,0,cap},*r=&text;
@@ -13,7 +13,7 @@ unsigned board_gpu_report(unsigned char *out,unsigned cap,int check){
     ENDL();SAY("MMU | VA ");DEC(mali.mmu&255);SAY(" | PA ");DEC((mali.mmu>>8)&255);
     SAY(" | address spaces ");DEC(__builtin_popcount(mali.spaces));
     ENDL();SAY("GPU cycle counter ");DEC(mali_cycles(&mali));
-    ENDL();SAY("Cache | ");SAY(check?mali_cache_start(&mali):mali.result?mali.result:"idle");
+    ENDL();SAY("Memory | ");SAY(check?mali_check_start(&mali,mali_slot,arm_dma_pages):mali.result?mali.result:"idle");
     SAY(" | completed ");DEC(mali.count);
     ENDL();SAY("Shader submission unavailable");
     return r->n;

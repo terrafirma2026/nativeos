@@ -13,19 +13,19 @@ static void mali_discover(const void *dt){
     int n=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-mali");
     if(!enabled_node(dt,n)||arm_count>=ARM_DEVICES)return;
     uintptr_t b=reg_address(dt,n,0);
-    unsigned irq=named_spi(dt,n,"gpu");
+    unsigned irq=named_spi(dt,n,"gpu"),mmu=named_spi(dt,n,"mmu");
     mali_slot=arm_count;
     device("Mali-G610",b,0x030200,irq,NULL);
     const fdt32_t *c=rk_cells(dt,n,"clocks",6);
     if(!rk_window(dt,n,0,0xfb000000,0x200000)||!rk_domain(dt,n,RK_GPU)||
        fdt_node_check_compatible(dt,n,"arm,mali-valhall-csf")||!c||
-       named_spi(dt,n,"job")!=124||named_spi(dt,n,"mmu")!=125||irq!=126)return;
+       named_spi(dt,n,"job")!=124||mmu!=125||irq!=126)return;
     static const char *const names[]={"core","coregroup","stacks"};
     for(unsigned i=0;i<3;i++){
         int j=fdt_stringlist_search(dt,n,"clock-names",names[i]);
         if(j<0||j>=3||!rk_clock_source(c[2*j])||fdt32_to_cpu(c[2*j+1])!=262+i)return;
     }
-    mali.base=b;mali.irq=irq;
+    mali.base=b;mali.irq=irq;mali.mmu_irq=mmu;
 }
 static const char *mali_probe(void){
     const char *reason=mali_access();
@@ -35,16 +35,17 @@ static const char *mali_probe(void){
     return reason;
 }
 static int mali_irq(unsigned id){
-    if(id!=mali.irq||!mali.due)return 0;
-    if(!mali_access())return mali_interrupt(&mali);
-    gic_mask(id);
+    if((id!=mali.irq&&id!=mali.mmu_irq)||!mali.due)return 0;
+    if(!mali_access())return mali_interrupt(&mali,id==mali.mmu_irq);
+    gic_mask(mali.irq);
+    gic_mask(mali.mmu_irq);
     mali.event=MALI_FAULT;
     return 1;
 }
 static void mali_service(void){
     if(!mali.event&&arm_ticks()<mali.due)return;
     if(mali_access()){
-        gic_route(mali.irq,0);
+        mali_unroute(&mali);
         mali.due=mali.event=0;
         mali.phase=MALI_FENCED;
         mali.result="power lost";

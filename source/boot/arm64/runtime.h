@@ -22,6 +22,7 @@ static int cache_dma(const void *p,uint64_t bytes,int strict){
     return arm_dma_window(p,bytes);
 }
 #include "core/memory/dma_pages.h"
+void *arm_dma_pages(uint32_t key,unsigned count){return dma_pages(key,count);}
 typedef struct {unsigned line;} IntxSource;
 volatile uint64_t usb_irqs;
 #include "filesystem/disk.h"
