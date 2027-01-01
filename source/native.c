@@ -159,7 +159,7 @@ static void run(void){
     simd_setup(&boot_simd);
     copy_select(boot_simd.verified);
     pixel_select(boot_simd.verified);
-    network_epoch=ticks();
+    start_network_clock();
     clock_begin();
     drivers_detect();
     ui_first_frame();

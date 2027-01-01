@@ -47,10 +47,13 @@ TIMER_UNITS(ms)
 TIMER_UNITS(seconds)
 #undef TIMER_UNITS
 
-static int timer_dispatch(uint64_t now){
-    if(!queue_take(&timers,now))return 0;
+static int timer_fire(uint64_t now){
+    queue_batch(&timers,now);
     timer_rearm();
     return queue_run_tracked(&timers,ordered_time,&worst_callback);
+}
+static inline int timer_dispatch(uint64_t now){
+    return queue_due(&timers,now)?timer_fire(now):0;
 }
 static inline uint64_t timer_delay(uint64_t now,uint64_t cap){
     return queue_delay(&timers,now,cap);

@@ -51,11 +51,11 @@ static struct {
     uint8_t keys[SANDBOX_KEYS];
     unsigned head,count,dropped;
 } sandbox;
-static inline int sandbox_ready(void){
+static inline __attribute__((always_inline)) int sandbox_ready(void){
 #ifdef NATIVE_NETWORK_H
     if(net_host.pending&&net_host.subscribed)return 1;
 #endif
-    return sandbox.opening||sandbox.due||sandbox.count;
+    return (sandbox.opening|sandbox.due|sandbox.count)!=0;
 }
 static void sandbox_alarm(NativeTimer *t,uint64_t late){
     (void)t;(void)late;

@@ -186,12 +186,15 @@ static UINT64 stream_delay(UINT64 now,UINT64 delay){
     return turn.delay;
 }
 // A completed HDA stream can still need teardown after RUN is cleared.
-static inline int audio_ready(void){
+static inline unsigned audio_work(void){
     unsigned work=sound.playing|sound.listening;
 #ifndef AUDIO_NO_HDA
     work|=hd.stopping;
 #endif
-    return work&&!audio_busy();
+    return work;
+}
+static inline int audio_ready(void){
+    return audio_work()&&!audio_busy();
 }
 static inline UINT64 audio_delay(UINT64 now,UINT64 delay){
     return delay&&audio_ready()?stream_delay(now,delay):delay;

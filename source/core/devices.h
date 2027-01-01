@@ -70,12 +70,16 @@ static inline int device_streams(unsigned was_awake){
     if(ps_head!=ps_tail)ps_service();
     return !was_awake&&timers.woke;
 }
-static UINT64 device_delay(UINT64 now,UINT64 delay,int reserve){
-    // A queued device completion keeps the foreground runnable.
-    delay=usb_window(now,delay,reserve);
+static __attribute__((noinline)) UINT64 active_delay(UINT64 now,UINT64 delay){
     if(!power_pending){
         delay=audio_delay(now,delay);
         delay=radio_window(now,delay);
     }else if(!power_active)delay=remaining(now,delay,power_deadline);
-    return io_live()?io_window(now,delay):delay;
+    return delay;
+}
+static inline UINT64 device_delay(UINT64 now,UINT64 delay,int reserve){
+    delay=usb_window(now,delay,reserve);
+    if(!delay)return 0;
+    if(power_pending|audio_work()|wifi.scanning)delay=active_delay(now,delay);
+    return io_window(now,delay);
 }

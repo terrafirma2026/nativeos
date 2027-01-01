@@ -39,6 +39,25 @@ static void count_slice(void *owner){
     assert(owner==&nv);
     slices++;
 }
+static void idle_deadlines(void){
+    assert(device_delay(100,90,0)==90);
+    wifi.scanning=1;wifi.next=150;
+    assert(device_delay(100,90,0)==50);
+    repeat_due=120;
+    assert(device_delay(100,90,0)==20);
+    hd.stopping=1;
+    assert(!device_delay(100,90,0));
+    hd.stopping=0;
+    power_pending=1;power_deadline=110;
+    assert(device_delay(100,90,0)==10);
+    repeat_due=power_pending=power_deadline=0;
+    wifi.scanning=0;wifi.next=0;
+    IoWork job={.due=130};
+    io_sleep=io_last=&job;
+    assert(device_delay(100,90,0)==30);
+    io_sleep=io_last=NULL;
+    puts("PASS idle decision preserves competing USB, audio, radio, power and I/O deadlines");
+}
 static void probe_paths(void){
     assert(!desk.pending&&!desktop_runnable());
     desktop_key(HID_A,0);
@@ -611,6 +630,7 @@ int main(void){
     assert(!wall_seed(leap,0)&&wall_seconds(1)==1709251199);
     puts("PASS boot clock seeding, NTFS timestamp rollover, TSC wrap and invalid leap day");
     callback_ids();
+    idle_deadlines();
     probe_paths();
     completions();
     dma_lifetime();

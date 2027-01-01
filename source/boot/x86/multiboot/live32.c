@@ -153,7 +153,7 @@ static __attribute__((cold)) void mb_setup(uint8_t *mb){
     PcTime date;
     if(rtc_sample(&date))wall_seed_fields(date.year,date.month,date.day,date.hour,date.minute,date.second,ticks());
     panel.phase=NET_ABSENT;
-    network_epoch=ticks();
+    start_network_clock();
     pci_discover();
     start_io();
     if(info.disk&&!clock_ready)mb_fail("Boot disk needs APIC and direct DMA");

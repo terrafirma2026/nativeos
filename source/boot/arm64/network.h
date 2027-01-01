@@ -1,7 +1,7 @@
 // A single transport and lease for the active wired link.
 #include "network/host.h"
 static uint64_t ticks(void){return arm_ticks();}
-static int tick_before(uint64_t a,uint64_t b){return (int64_t)(a-b)<0;}
+#include "core/timers/units.h"
 #include "network/routes.h"
 
 static unsigned disconnected;

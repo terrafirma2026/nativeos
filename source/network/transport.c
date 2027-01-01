@@ -122,9 +122,16 @@ static struct pbuf *packet_copy(const Byte *pkt,unsigned n){
 static void deliver(struct pbuf *p){
     if(p){net_host.rx+=p->tot_len;ip4_input(p,&nic);}
 }
-static uint64_t timeout_us(void){
-    sys_check_timeouts();
+static uint64_t timeout_us(int runnable){
+    // A busy foreground must service timers but won't use a sleep estimate.
+    if(runnable){sys_check_timeouts();return 0;}
+    // The usual packet arrives before the next lwIP timer. A due handler
+    // can change the list, so only that path needs another clock sample.
     uint64_t ms=sys_timeouts_sleeptime();
+    if(!ms){
+        sys_check_timeouts();
+        ms=sys_timeouts_sleeptime();
+    }else PBUF_CHECK_FREE_OOSEQ();
     if(ms>1000)ms=1000;
     if(next_check!=UINT64_MAX){
         uint64_t now=lab_time();
@@ -135,18 +142,21 @@ static uint64_t timeout_us(void){
 }
 // Only the IP layer runs on a borrowed stack. The RX descriptor returns
 // before any application or filesystem callback can take ownership.
-static uint64_t progress(void *arg){
-    (void)arg;
+static void receive_packet(void){
     const Byte *pkt=NULL;
     int n=lab_read(&pkt);
-    if(n<0){link_down=1;return 0;}
+    if(n<0){link_down=1;return;}
     if(n>0){
         struct pbuf *p=packet_copy(pkt,n);
         lab_release();
         deliver(p);
         received=1;
     }
-    return timeout_us();
+}
+static uint64_t progress(void *arg){
+    (void)arg;
+    receive_packet();
+    return link_down?0:timeout_us(0);
 }
 #include "https/transfer.h"
 static void deadline(uint64_t at){if(at<next_check)next_check=at;}
@@ -170,8 +180,10 @@ static void service_loop(void){
             wake|=ssh_sync();
             wake|=web_step();
         }
-        uint64_t delay=progress(NULL);
-        if(!received&&!wake&&!link_down&&delay)lab_wait(delay);
+        receive_packet();
+        if(link_down)break;
+        uint64_t delay=timeout_us(received||wake);
+        if(delay)lab_wait(delay);
     }
 }
 // Allocate the peer stacks only on a provisioned machine.
@@ -221,9 +233,7 @@ void transport_receive(const Byte *ip,unsigned n){deliver(packet_copy(ip,n));}
 uint64_t transport_turn(void){
     next_check=UINT64_MAX;
     ssh_step();
-    int wake=ssh_sync();
-    uint64_t wait=timeout_us();
-    return wake?0:wait;
+    return timeout_us(ssh_sync());
 }
 void transport_close(void){
     if(server)ssh_stop();

@@ -49,6 +49,10 @@ static void usb_repeats(UINT64 now){
         }
     }
 }
+static __attribute__((noinline)) UINT64 usb_timed_window(UINT64 now,UINT64 delay){
+    delay=remaining(now,delay,repeat_due);
+    return usb_closing?delay:remaining(now,delay,usb_deadline());
+}
 // A checkpoint may borrow every ring except its caller's. Remember the
 // skipped ring for the foreground without making the parked caller spin.
 static inline UINT64 usb_window(UINT64 now,UINT64 delay,int reserve){
@@ -58,9 +62,8 @@ static inline UINT64 usb_window(UINT64 now,UINT64 delay,int reserve){
 #ifdef BOARD_OHCI
     if(ohci_pending)return 0;
 #endif
-    if(usb_more||host_returns.first||(!reserve&&(usb_deferred||usb_seen!=usb_irqs)))return 0;
-    delay=remaining(now,delay,repeat_due);
-    return usb_closing?delay:remaining(now,delay,usb_deadline());
+    if((usb_more|(reserve?0:usb_deferred))||host_returns.first||(!reserve&&usb_seen!=usb_irqs))return 0;
+    return (repeat_due|usb_next|usb_dirty)?usb_timed_window(now,delay):delay;
 }
 static void usb_service(void){
 #ifdef BOARD_EHCI

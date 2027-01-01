@@ -5,4 +5,9 @@ static UINT64 ticks(void){
 static UINT64 hz;
 #include "duration.h"
 static UINT64 network_epoch;
-UINT64 lab_time(void){return (ticks()-network_epoch)/(hz/1000);}
+static ClockScale ms_scale;
+static inline void start_network_clock(void){
+    ms_scale=clock_scale(hz/1000);
+    network_epoch=ticks();
+}
+UINT64 lab_time(void){return clock_units(ms_scale,ticks()-network_epoch);}

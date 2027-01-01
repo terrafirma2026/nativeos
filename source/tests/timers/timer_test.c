@@ -27,6 +27,22 @@ static void change(NativeTimer *self,uint64_t late){
     timer_dispatch(now); // no recursion or immediate self-rearm loop
     self->fire=record;
 }
+static void clock_conversion(void){
+    const uint64_t divisor[]={1,2,999,1000,792003,1000000,20000000,24000000,UINT32_MAX};
+    uint64_t x=1;
+    for(unsigned i=0;i<sizeof divisor/sizeof *divisor;i++){
+        uint64_t d=divisor[i];
+        ClockScale s=clock_scale(d);
+        assert(clock_units(s,0)==0&&clock_units(s,UINT64_MAX)==UINT64_MAX/d);
+        for(unsigned j=0;j<10000;j++){
+            x=x*6364136223846793005ULL+1;
+            uint64_t boundary=x-x%d;
+            assert(clock_units(s,x)==x/d&&clock_units(s,boundary)==boundary/d);
+            assert(clock_units(s,boundary-1)==(boundary-1)/d);
+        }
+    }
+    puts("PASS exact clock scaling at integral boundaries and across the full counter range");
+}
 static void conversion(void){
     assert(tsc_rate(2,225,24000000)==2700000000ULL);
     assert(tsc_rate(3,2,25000000)==16666667);
@@ -69,6 +85,7 @@ static void reposition(void){
     assert(queue_set(&other,7,9,&x)==TIMER_CHANGED&&queue_cancel(&other,&x));
 }
 int main(void){
+    clock_conversion();
     conversion();
     reposition();
     TimerQueue cpu[4]={0};

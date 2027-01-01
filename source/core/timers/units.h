@@ -4,6 +4,29 @@
 #define NATIVE_TIMER_UNITS_H
 #include <stdint.h>
 #define TSC_MAX_HZ UINT64_C(20000000000)
+// Both clock rates are fixed after calibration. Cache the divisor once.
+// The multiply-high estimate is exact or one low for any 64-bit input.
+typedef struct {
+    uint64_t divisor;
+#ifdef __SIZEOF_INT128__
+    uint64_t inverse;
+#endif
+} ClockScale;
+static inline ClockScale clock_scale(uint64_t divisor){
+    ClockScale s={.divisor=divisor};
+#ifdef __SIZEOF_INT128__
+    s.inverse=UINT64_MAX/divisor;
+#endif
+    return s;
+}
+static inline uint64_t clock_units(ClockScale s,uint64_t ticks){
+#ifdef __SIZEOF_INT128__
+    uint64_t q=(uint64_t)(((__uint128_t)ticks*s.inverse)>>64);
+    return q+(ticks-q*s.divisor>=s.divisor);
+#else
+    return ticks/s.divisor;
+#endif
+}
 // Intel SDM, CPUID.15H. Incomplete or implausible reports require calibration.
 static inline uint64_t tsc_rate(uint32_t denominator,uint32_t numerator,uint32_t crystal){
     if(!denominator||!numerator||!crystal)return 0;

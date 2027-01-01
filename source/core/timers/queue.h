@@ -64,8 +64,10 @@ static inline int queue_set(TimerQueue *q,uint64_t now,uint64_t due,NativeTimer 
 // rearm themselves or enqueue immediate work for the next engine pass.
 // The initial probe can use a relaxed TSC read. An older observation
 // only defers work. Measure lateness at the actual call with ordered_time.
-static inline int queue_take(TimerQueue *q,uint64_t now){
-    if(!q->head||tick_before(now,q->head->due)||q->dispatching)return 0;
+static inline int queue_due(const TimerQueue *q,uint64_t now){
+    return q->head&&!tick_before(now,q->head->due)&&!q->dispatching;
+}
+static inline void queue_batch(TimerQueue *q,uint64_t now){
     q->dispatching=1;
     q->ready=q->head;
     NativeTimer *tail=q->head;
@@ -74,6 +76,10 @@ static inline int queue_take(TimerQueue *q,uint64_t now){
     q->head=tail->next;tail->next=NULL;
     if(q->head)q->head->prev=NULL;
     else q->tail=NULL;
+}
+static inline int queue_take(TimerQueue *q,uint64_t now){
+    if(!queue_due(q,now))return 0;
+    queue_batch(q,now);
     return 1;
 }
 static inline int queue_run_tracked(TimerQueue *q,uint64_t (*stamp)(void),TimerCallback *worst){

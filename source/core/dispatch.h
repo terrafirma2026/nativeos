@@ -34,11 +34,12 @@ static int engine_turn(int resume){
     }
     if(power_pending){power_service();return 0;}
     if(module_pending)module_irq_dispatch();
-    if(app_ready()&&app_can_run(timers.head?ticks():0)){
+    int local_ready=sandbox_ready();
+    if((elapsed.ready||local_ready)&&app_can_run(timers.head?ticks():0)){
         // Alternate when both hosts have work. Never run two app events
         // on a single foreground turn, even after a burst of key presses.
         static unsigned last_local;
-        if(sandbox_ready()&&(!elapsed.ready||!last_local)){
+        if(local_ready&&(!elapsed.ready||!last_local)){
             sandbox_dispatch();last_local=1;
         }else{
             elapsed_dispatch();last_local=0;
@@ -93,9 +94,10 @@ static UINT64 engine_delay(UINT64 now,UINT64 until,UINT64 lease_due){
     // The final timer batch may have advanced a flip or woken link training
     // after this turn's display service. Only runnable work prevents idle.
     if(power_runnable()||remote_call.ready||trial.due||
-       (!power_active&&pending_settings.due&&!desktop_job.run))return 0;
+       (pending_settings.due&&!power_active&&!desktop_job.run))return 0;
     if(!power_pending){
-        if(module_pending||refresh_status||paint_charts||(app_ready()&&app_can_run(now)))return 0;
+        if(module_pending||refresh_status||paint_charts)return 0;
+        if(__builtin_expect(app_ready(),0)&&app_can_run(now))return 0;
         if(web_state==WEB_PENDING||catalogue_ready()||desktop_runnable())return 0;
     }
     Engine e={now,timer_delay(now,hz)};
