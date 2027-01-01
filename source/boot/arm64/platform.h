@@ -15,6 +15,7 @@ typedef struct {
     const char *name,*driver;
     uintptr_t base;
     unsigned cls,irq,id;
+    uint16_t bdf,parent; // PCI function and one-based bridge slot, independent of MMIO.
 } ArmDevice;
 enum { IO_BASE=ARM_DMA_BASE,IO_END=ARM_DMA_END,IO_PAGES=(IO_END-IO_BASE)/4096 };
 static inline int arm_dma_window(const void *p,uint64_t bytes){

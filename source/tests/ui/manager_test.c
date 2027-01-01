@@ -113,11 +113,12 @@ static void manager_cases(void){
     key_event(HID_RIGHT,MOD_ALT);assert(desk.section==SEC_DEVICES);
     for(unsigned i=0;i<HW_PCI_LIMIT;i++)mock_pci[i].address=i<<8;
     mock_count=HW_PCI_LIMIT;hardware.count=MODULE_LIMIT;
-    device_refresh();assert(t->count==HW_PCI_LIMIT+4+MODULE_LIMIT+4+HW_SYSTEM);
+    media++;device_refresh();assert(t->count==HW_PCI_LIMIT+4+MODULE_LIMIT+4+HW_SYSTEM);
+    hw_tree.valid=0; // Replace the simulated boot inventory.
     mock_pci[100]=(PciInfo){.cls=0x0c0330,.ports=4,.address=0x1a000};
     mock_usb[6]=(UsbInfo){.controller=100,.port=4,.cls=9,.ready=1};
     mock_usb[7]=(UsbInfo){.controller=100,.port=4,.route=1,.cls=3,.ready=1};
-    device_refresh();
+    media++;device_refresh();
     uint64_t other=fixture_key(mock_usb[7]);
     assert(manager.usb==6&&other!=child&&port_info(other).controller==100);
     tree_index(t,other);assert(tree_value(t)==other);
@@ -127,7 +128,7 @@ static void manager_cases(void){
     fixture_cpus.count=CPU_LIMIT;
     mock_slots=HW_USB_LIMIT;
     for(unsigned i=0;i<mock_slots;i++)mock_usb[i]=(UsbInfo){.port=i+1,.cls=3,.ready=1};
-    device_refresh();assert(manager.usb==mock_slots);
+    media++;device_refresh();assert(manager.usb==mock_slots);
     assert(t->count==HW_PCI_LIMIT+mock_slots+MODULE_LIMIT+CPU_LIMIT+HW_SYSTEM);
     for(int i=0;i<t->count;i++){
         t->nodes[i].open=1;device_label(t->nodes[i].key,text,sizeof text);assert(*text);
@@ -145,10 +146,51 @@ static void manager_cases(void){
     key_event(HID_END,0);assert(t->selected==t->count-1&&t->offset==device_scroll(b).limit);
     puts("PASS hardware tree, keyboard, pointer, scroll, hub children, hotplug, stable keys and capacity");
 }
+#include "drivers/pci/bridge.h"
+static void connection_cases(void){
+    uint8_t owner[256]={0};
+    assert(pci_secondary(owner,0,0x020100,3)==1&&pci_upstream(owner,1<<16)==4);
+    assert(pci_secondary(owner,1,0x020201,0)==2&&pci_upstream(owner,2<<16)==1);
+    pci_secondary(owner,2,0x020102,2); // Back edge
+    assert(pci_upstream(owner,1<<16)==4);
+    pci_secondary(owner,0,0x020100,1);
+    assert(!pci_upstream(owner,1<<16)); // Conflicting bridges
+    mock_count=4;mock_slots=6;hw_tree.valid=0;
+    mock_pci[0]=(PciInfo){.cls=0x060400,.parent=4};
+    mock_pci[2].parent=1;mock_pci[2].dma_bits=64;
+    mock_pci[3]=(PciInfo){.cls=0x060400};
+    mock_usb[0]=(UsbInfo){.port=1,.route=0x32,.cls=3,.protocol=1,.ready=1};
+    mock_usb[1]=(UsbInfo){.port=1,.route=2,.cls=9,.ready=1};
+    mock_usb[2]=(UsbInfo){.port=1,.cls=9,.ready=1};
+    mock_usb[3]=mock_usb[0]; // Slot handover
+    mock_usb[4]=(UsbInfo){.port=1,.route=0x302,.cls=3};
+    mock_usb[5]=(UsbInfo){.controller=4,.port=1};
+    media++;device_refresh();
+    assert(hw_tree.count==3&&manager.usb==3);
+    assert(hw_tree.link[4].first==1&&hw_tree.link[1].first==3);
+    assert(hw_tree.link[3].first==5&&hw_tree.link[5].first==6&&hw_tree.link[6].first==7);
+    Tree *t=&manager.tree;
+    for(int i=0;i<t->count;i++)t->nodes[i].open=1;
+    tree_index(t,fixture_key(mock_usb[0]));
+    assert(tree_value(t)==fixture_key(mock_usb[0])&&t->nodes[t->rows[t->selected]].depth==7);
+    pci_reads=usb_reads=0;topology_sync(media);
+    assert(!pci_reads&&!usb_reads);
+    term.written=0;strcpy(term.input,"devices");terminal_run();
+    assert(pci_reads==4&&usb_reads==3);
+    assert(strstr(term.lines[8],"MSI / DMA64"));
+    assert(strstr(term.lines[15],"#7 <- #6   Port 1.2.3"));
+    assert(strstr(term.lines[16],"USB HID report / Ready / Host #3"));
+    mock_usb[1]=(UsbInfo){0};media++;device_refresh();
+    assert(manager.usb==1&&!port_info(fixture_key(mock_usb[0])).port);
+    assert(tree_value(t)==HW_PCI+2);
+    mock_usb[1]=(UsbInfo){.port=1,.route=2,.cls=3};
+    media++;device_refresh();assert(manager.usb==2);
+    puts("PASS bridge ownership, controller and hub ancestry, stale paths and console parity");
+}
 int main(void){
     memory_cases();
     desktop_width=2560;desktop_height=1440;task_y=desktop_height-BAR_H;
     for(int i=0;i<APPS;i++){desk.order[i]=i;desk.windows[i].b=apps[i].initial;}
     desk.last_section=desk.next_section=-1;
-    power_cases();manager_cases();
+    power_cases();manager_cases();connection_cases();
 }

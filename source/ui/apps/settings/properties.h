@@ -97,9 +97,10 @@ static void device_properties(Bounds b,uint64_t key){
 #ifdef NATIVE_ARM64
         hw_address(v,d.address);device_prop(b,2,d.id?"PCI address":"Register base",v,FG);
         if(d.id){hw_pair(v,d.id,d.id>>16);device_prop(b,3,"Vendor / Device",v,FG);}
-        else if(d.irq){number(v,d.irq);device_prop(b,3,"GIC interrupt",v,FG);}
-        device_prop(b,4,"Source",d.id?"PCI Express":"Firmware device tree",FG);
+        else device_prop(b,3,"Source","Firmware device tree",FG);
+        if(d.irq){number(v,d.irq);device_prop(b,4,"GIC interrupt",v,FG);}
         if(d.reason)device_prop(b,5,"Reason",d.reason,WARM);
+        else if(d.dma_bits){number(v,d.dma_bits);device_prop(b,5,"DMA address bits",v,FG);}
 #else
         hw_pair(v,d.id,d.id>>16);device_prop(b,2,"Vendor / Device",v,FG);
         hw_address(v,d.address);device_prop(b,3,"PCI address",v,FG);
@@ -110,19 +111,16 @@ static void device_properties(Bounds b,uint64_t key){
         if(d.reason&&*d.reason)
             device_prop(b,5,active?"Driver result":"Reason",d.reason,active?FG:WARM);
         else if(d.generation&&!active)device_prop(b,5,"IRQ capabilities",cap,FG);
-        else device_prop(b,5,d.driver?"Interrupt mode":"IRQ capabilities",d.driver?mode:cap,FG);
+        else if(d.dma_bits){
+            number(append_text(append_text(v,mode)," / "),d.dma_bits);
+            device_prop(b,5,"Interrupt / DMA bits",v,FG);
+        }else device_prop(b,5,d.driver?"Interrupt mode":"IRQ capabilities",d.driver?mode:cap,FG);
 #endif
     }else{
         UsbInfo u=port_info(key);
         if(!u.port){device_prop(b,0,"Status","Disconnected",DESK_DIM);return;}
         device_prop(b,0,"Status",device_usb_status(u),u.ready&&!u.ejected?GREEN:WARM);
-        const char *driver=u.cls==1?"USB Audio Class 1":u.cls==3?"USB HID":u.cls==8?"Mass storage":u.cls==9?"USB hub":"USB";
-        if(u.cls==3){
-            if(!u.boot)driver="USB HID report";
-            else if(u.boot==u.protocol)driver="USB HID boot";
-            else driver=u.boot==1?"HID boot keys / report mouse":"HID report keys / boot mouse";
-        }
-        device_prop(b,1,"Driver",u.ready?driver:"No Native driver",FG);
+        device_prop(b,1,"Driver",device_usb_driver(u),FG);
         hw_pair(v,u.vid,u.pid);device_prop(b,2,"Vendor / Product",u.vid?v:"Unknown",FG);
         static const char speed[][16]={"Unknown","Full speed","Low speed","High speed","SuperSpeed","SuperSpeedPlus"};
         device_prop(b,3,"Bus speed",speed[u.speed<=5?u.speed:0],FG);

@@ -61,7 +61,7 @@ static void pi_pcie(const void *dt,int node,uintptr_t rc){
         if(!(id&65535)||(id&65535)==65535)continue;
         if(!fn&&(read32(rc+0x800c)&0x800000))count=8;
         unsigned cls=read32(rc+0x8008)>>8;
-        arm_device[arm_count++]=(ArmDevice){NULL,NULL,(bus<<8)|fn,cls,0,id};
+        arm_device[arm_count++]=(ArmDevice){NULL,NULL,(bus<<8)|fn,cls,0,id,(bus<<8)|fn,first};
         if(cls==0x0c0330)arm_log("PCIe xHCI detected\n");
     }
     if(arm_count==first+1&&count==1&&arm_device[first].cls==0x0c0330)

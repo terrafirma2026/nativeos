@@ -4,7 +4,7 @@ ArmDevice arm_device[ARM_DEVICES];
 unsigned arm_count;
 static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,const char *driver){
     if(base&&arm_count<ARM_DEVICES)
-        arm_device[arm_count++]=(ArmDevice){name,driver,base,cls,irq,0};
+        arm_device[arm_count++]=(ArmDevice){name,driver,base,cls,irq,0,0,0};
 }
 
 uint64_t hz;

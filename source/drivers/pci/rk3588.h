@@ -9,9 +9,10 @@ static const RkRoot rk_roots[]={
     {3,1,277,0x01c1,0x8421,0x90,38,15},
     {4,1,282,0x01c1,0x0842,0xa1,38,13}
 };
-// Cache only device-tree offsets. Power and link state must be checked
+// Cache tree offsets and one-based bridge slots. Power and link state must be checked
 // again when each endpoint binds. A repeated domain is ambiguous.
 static int rk_bus[5];
+static uint8_t rk_parent[5];
 static void rk_pci_discover(const void *dt){
     memset(rk_bus,0,sizeof rk_bus);
     int n=-1;
@@ -23,10 +24,13 @@ static void rk_pci_discover(const void *dt){
         const fdt32_t *domain=dt_cells(dt,n,"linux,pci-domain",1);
         if(!domain)continue;
         unsigned d=fdt32_to_cpu(*domain);
-        if(d<sizeof rk_bus/sizeof *rk_bus)rk_bus[d]=rk_bus[d]?-1:n;
+        if(d<sizeof rk_bus/sizeof *rk_bus){
+            rk_bus[d]=rk_bus[d]?-1:n;
+            rk_parent[d]=arm_count;
+        }
     }
 }
-typedef struct {uintptr_t base,apb;uint32_t id,irq;} RkEndpoint;
+typedef struct {uintptr_t base,apb;uint32_t id,irq;uint16_t bdf,parent;} RkEndpoint;
 static int rk_direct_dma(const void *dt,int n,unsigned rid){
     int len;
     const fdt32_t *map=fdt_getprop(dt,n,"iommu-map",&len);
@@ -74,7 +78,7 @@ static int rk_pcie(const void *dt,const RkRoot *root,const PciMatch *match,int c
        !rk_direct_dma(dt,n,d<<12))return 0;
     DwPort port={.dbi=dbi,.cfg=cfg};
     if((read32(apb+0x300)&0x3003f)!=0x30011||!rk_port(dt,n,d,&port))return 0;
-    RkEndpoint e={.apb=apb,.irq=root->irq};
+    RkEndpoint e={.apb=apb,.irq=root->irq,.bdf=port.buses&0xff00,.parent=rk_parent[d]};
     e.base=dw_endpoint(port,match,claim,&e.id);
     if(!e.base)return 0;
     *out=e;
@@ -84,7 +88,7 @@ static int rk_pcie(const void *dt,const RkRoot *root,const PciMatch *match,int c
 static uintptr_t pci_nvme_endpoint(const void *dt,int selected,ArmNvme *out){
     RkEndpoint e;
     if(!rk_pcie(dt,rk_roots,&nvme_pci,selected,&e))return 0;
-    *out=(ArmNvme){selected?e.base:0,e.id,e.irq,arm_count};
+    *out=(ArmNvme){selected?e.base:0,e.id,e.irq,arm_count,e.bdf,e.parent};
     return e.base;
 }
 static void pci_nvme_unmask(void){
@@ -98,7 +102,7 @@ static inline void rk_ethernet(const void *dt,int (*attach)(uintptr_t,unsigned,u
         unsigned slot=arm_count;
         if(slot>=ARM_DEVICES||!rk_pcie(dt,rk_roots+i,&nic,1,&e))continue;
         device("Realtek 2.5 GbE",e.base,nic.cls,e.irq,NULL);
-        arm_device[slot].id=e.id;
+        arm_device[slot].id=e.id;arm_device[slot].bdf=e.bdf;arm_device[slot].parent=e.parent;
         if(attach(e.base,e.irq,slot))rk_bits(e.apb+0x1c,1,0);
     }
 }

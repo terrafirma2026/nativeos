@@ -73,7 +73,7 @@ struct XHost {
     Device *dev;
     IntxSource pin;
     volatile UINT8 *cap,*op,*db,*intr;
-    unsigned controller,ports,slots,stride,head,cycle,state,used,code;
+    unsigned controller,ports,slots,stride,head,cycle,state,used,code,dma_bits;
     unsigned mode,changes,attached,removed,quarantined,last_port,last_connected,backlog;
     UINT64 due;
     RootPort *root;

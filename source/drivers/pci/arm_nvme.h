@@ -9,7 +9,8 @@ static void arm_nvme_discover(const void *dt,int selected){
     uintptr_t address=pci_nvme_endpoint(dt,selected,&endpoint);
     if(!address)return;
     device("NVMe",address,0x010802,endpoint.irq,NULL);
-    arm_device[endpoint.slot].id=endpoint.id;
+    ArmDevice *d=arm_device+endpoint.slot;
+    d->id=endpoint.id;d->bdf=endpoint.bdf;d->parent=endpoint.parent;
     if(selected)board_nvme=endpoint;
     arm_log("NVMe controller detected\n");
 }

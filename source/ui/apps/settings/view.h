@@ -96,8 +96,9 @@ static int draw_settings(Bounds b){
         }
         static unsigned row;
         if(!body_row)row=0;
-        for(unsigned i=body_row;i<hw_usb_count();i++){
-            UsbInfo u=hw_usb(i);
+        topology_sync(ui_media());
+        for(unsigned i=body_row;i<hw_tree.count;i++){
+            UsbInfo u=attached_usb(i);
             if(!u.port)continue;
             if((int)(row+1)*32>body.h){
                 label(x,y+row*32,end,16,DESK_DIM,"See Device Manager for more devices");break;

@@ -1,6 +1,8 @@
 static int bind_nic(uintptr_t base,unsigned irq,unsigned slot){
     assert(base==atu[2]&&irq==(domain==3?277:282));
     assert(arm_device[slot].id==0x812510ec&&arm_device[slot].irq==irq);
+    assert(arm_device[slot].parent==rk_parent[domain]&&arm_device[slot].parent<=slot);
+    assert(arm_device[slot].bdf==((domain*16+1)<<8));
     return !route_fail;
 }
 static void check_cold_nvme(const void *dt){
@@ -115,6 +117,7 @@ static void check_pcie(const void *dt){
     config[0]=0x12348086;config[1]=0x100006;config[2]=0x01080200;
     config[4]=0xf0200004;config[15]=0x100;config[13]=0x40;config[16]=17;
     assert(pci_nvme_endpoint(dt,1,&dev)&&dev.irq==292&&dev.mmio==0xf0200000&&dev.id==config[0]);
+    assert(dev.bdf==0x100&&dev.parent&&dev.parent==rk_parent[0]);
     assert(!memcmp(atu+128,io,sizeof io));
     struct {uint32_t *reg,bit;} reject[]={
         {pmu+0x290/4,1<<20},{pmu+0x290/4,1<<22},{pmu+0x120/4,1<<21},{cru+0x880/4,1<<13},

@@ -1,9 +1,9 @@
 // Preorder rows with stable application keys. Only visible indices scroll.
 // Text and properties stay with the application, never in the control.
 enum { TREE_CAP=420+CPU_LIMIT,TREE_PITCH=24,TREE_INDENT=18 };
-// Keys use at most 56 bits. A refresh keeps the old tree on the stack
+// Keys use at most 55 bits. A refresh keeps the old tree on the stack
 // while the new one is built, so each node occupies one machine word.
-typedef struct {uint64_t key:56,depth:7,open:1;} TreeNode;
+typedef struct {uint64_t key:55,depth:8,open:1;} TreeNode;
 _Static_assert(sizeof(TreeNode)==8,"tree node layout");
 typedef struct {
     TreeNode nodes[TREE_CAP];

@@ -74,11 +74,12 @@ static void terminal_elapsed(void){
 #if defined(NATIVE_X64_HOST)||defined(NATIVE_USB_MODULES)
 #include "drivers.h"
 #endif
+#include "devices.h"
 // Tab completion and launch dispatch use the same command names.
 static const struct {char name[10];uint8_t target;} terminal_commands[]={
     {"files",GO_HOME},{"computer",GO_COMPUTER},{"notepad",APP_NOTEPAD},{"monitor",APP_MONITOR},
     {"settings",GO_SETTINGS+SEC_SYSTEM},{"elapsed",GO_ELAPSED},{"store",APP_STORE},
-    {"help",0},{"status",0},{"net",0},{"cpu",0},{"temp",0},{"freq",0},{"mem",0},{"fs",0},{"ls",0},{"app",0},
+    {"help",0},{"devices",0},{"status",0},{"net",0},{"cpu",0},{"temp",0},{"freq",0},{"mem",0},{"fs",0},{"ls",0},{"app",0},
 #if defined(NATIVE_X64_HOST)||defined(NATIVE_USB_MODULES)
     {"driver",0},
 #endif
@@ -104,6 +105,7 @@ static void terminal_run(void){
     else if(same_text(s,"help")){
         terminal_line(panel.freq_limit?"status   net   cpu   temp   freq [percent|max]   mem   fs   ls [path]":
                                      "status   net   cpu   temp   freq   mem   fs   ls [path]");
+        terminal_line("devices [first ID]    List devices, parents, drivers and interrupts");
         terminal_line("board    usb   gpu   audio   wifi   pci   rtc    sensors    sata   watchdog");
 #ifdef BOARD_IR
         terminal_line("ir [learn | off]    Infrared navigation");
@@ -120,7 +122,8 @@ static void terminal_run(void){
 #if defined(NATIVE_X64_HOST)||defined(NATIVE_USB_MODULES)
         terminal_line("driver    Manage local drivers. Type driver for help.");
 #endif
-    }else if(same_text(s,"exit"))win_action(APP_CONSOLE,WIN_CLOSE);
+    }else if(same_text(s,"devices")||begins(s,"devices "))terminal_devices(s[7]?s+8:"");
+    else if(same_text(s,"exit"))win_action(APP_CONSOLE,WIN_CLOSE);
 #if defined(NATIVE_X64_HOST)||defined(NATIVE_USB_MODULES)
     else if(same_text(s,"driver")||begins(s,"driver "))terminal_driver(s[6]?s+7:"");
 #endif

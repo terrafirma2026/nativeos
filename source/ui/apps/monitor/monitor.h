@@ -217,9 +217,9 @@ static void task_info_row(int x,int y,int end,unsigned i){
             hw_address(v,p.address);
             value=device_pci_status(p.status);
         }else{
-            UsbInfo u=hw_usb(i-n);
-            name=u.port?device_usb_type(u):"USB slot";
-            device_port(v,u);
+            UsbInfo u=attached_usb(i-n);
+            name=u.driver?u.driver:u.port?device_usb_type(u):"USB slot";
+            device_port(append_text(number(append_text(v,"#"),u.controller+1),"  "),u);
             value=!u.port?"Releasing":u.boot?"Boot protocol":device_usb_status(u);
         }
         label(x+(end-x)/2,y+23,end-140,16,DESK_DIM,location);
@@ -235,7 +235,7 @@ static Scroll task_scroll(Bounds b,int *rows,int *count){
     case TM_PROCESSES:n=task_rows(rows);break;
     case TM_PERFORMANCE:return performance_scroll(b);
     case TM_SERVICES:n=sizeof task_services/sizeof *task_services;break;
-    case TM_DRIVERS:n=hw_pci_count()+hw_usb_count();break;
+    case TM_DRIVERS:topology_sync(ui_media());n=hw_tree.board+hw_tree.count;break;
     default:n=sizeof task_events/sizeof *task_events;break;
     }
     if(count)*count=n;

@@ -242,6 +242,7 @@ static int xstart(XHost *hc){
     UINT32 h=mm32(p,4),h2=mm32(p,8),hcc=mm32(p,16);
     hc->ports=h>>24;hc->slots=h&255;
     hc->stride=hcc&4?64:32;
+    hc->dma_bits=hcc&1?64:32; // HCCPARAMS1.AC64, independent of the current buffer pool.
     unsigned db=mm32(p,20)&~3u,rt=mm32(p,24)&~31u,off=(hcc>>16)*4;
     UINT64 n=d->length[0];
     if(!hc->ports||!hc->slots||!db||!rt||db+4ULL*(hc->slots+1)>n||

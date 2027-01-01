@@ -2,7 +2,15 @@
 // hop occupies four bits, starting at the low end nearest the root.
 #ifndef NATIVE_USB_ROUTE_H
 #define NATIVE_USB_ROUTE_H
+#include <stdint.h>
 enum { USB_HOPS=5, USB_HUB_PORTS=15 };
+// The controller slot scopes the root port. A missing hop cannot be a
+// downstream address, even if removing it would give a valid parent path.
+static inline uint64_t usb_path_key(unsigned controller,unsigned port,unsigned route){
+    if(!port||port>255||route>0xfffff)return 0;
+    for(unsigned r=route;r;r>>=4)if(!(r&15))return 0;
+    return ((uint64_t)controller<<28)|(port<<20)|route;
+}
 static inline unsigned usb_depth(unsigned route){
     return route?(32u-__builtin_clz(route)+3)/4:0;
 }

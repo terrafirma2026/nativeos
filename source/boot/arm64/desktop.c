@@ -58,7 +58,7 @@ static unsigned hw_pci_count(void){return arm_count;}
 static PciInfo hw_pci(unsigned i){
     if(i>=arm_count)return (PciInfo){0};
     ArmDevice *p=arm_device+i;
-    PciInfo info={.address=i,.id=p->id,.cls=p->cls,.driver=p->driver,.irq=p->irq,
+    PciInfo info={.address=i,.parent=p->parent,.id=p->id,.cls=p->cls,.driver=p->driver,.irq=p->irq,
                   .status=p->driver?DEVICE_DETECTED:DEVICE_UNBOUND};
     if((p->cls>>8)==0x0c03)usb_controller_info(i,&info);
     return info;

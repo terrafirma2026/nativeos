@@ -58,7 +58,7 @@ static uintptr_t pci_nvme_endpoint(const void *dt,int selected,ArmNvme *out){
         base=pci_claim(cfg,cmd,&nvme_pci,range);
         if(!base)return 0;
     }
-    *out=(ArmNvme){base,id,37,arm_count};
+    *out=(ArmNvme){base,id,37,arm_count,2<<3,0};
     return selected?base:cfg;
 }
 static void pci_nvme_unmask(void){}

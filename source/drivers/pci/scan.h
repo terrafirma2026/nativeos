@@ -11,6 +11,8 @@ static Device *pci_device(UINT32 key){
     return NULL;
 }
 #include "index.h"
+#include "bridge.h"
+static uint8_t pci_parent[MAX_DEVICES];
 static UINT64 pci_base(const Device *dev,unsigned i){
     if(!dev||i>5||!dev->bar[i]||(dev->bar[i]&1))return 0;
     UINT64 a=dev->bar[i]&~15u;
@@ -21,7 +23,7 @@ static UINT64 pci_base(const Device *dev,unsigned i){
 #include "../../boot/x86/multiboot/bars.h"
 #endif
 static void pci_discover(void){
-    UINT8 buses[256]={1};firmware_count=device_count;
+    UINT8 buses[256]={1},owners[256]={0};firmware_count=device_count;
     for(unsigned i=0;i<firmware_count;i++)buses[(devices[i].key>>16)&255]=1;
     for(unsigned b=0;b<256;b++)if(buses[b])for(unsigned s=0;s<32;s++){
         unsigned count=1;
@@ -37,7 +39,7 @@ static void pci_discover(void){
             }
             if(d->id!=id)d->assigned=0;
             d->id=id;d->class_rev=pci_read(key,8);
-            if((hdr&127)==1)buses[(pci_read(key,24)>>8)&255]=1;
+            if((hdr&127)==1)buses[pci_secondary(owners,b,pci_read(key,24),d-devices)]=1;
             if(!(hdr&127)){
                 for(unsigned j=0;j<6;j++){
                     UINT32 raw=pci_read(key,16+j*4);
@@ -54,5 +56,6 @@ static void pci_discover(void){
             d->msix=c.complete?c.msix:0;
         }
     }
+    for(unsigned i=0;i<device_count;i++)pci_parent[i]=pci_upstream(owners,devices[i].key);
     pci_index();
 }

@@ -6,7 +6,7 @@
 #include "board.h"
 static RkBoard hw;
 static unsigned arm_count;
-static struct {unsigned irq,id;uintptr_t base;const char *name,*driver;} arm_device[ARM_DEVICES];
+static struct {unsigned irq,id,bdf,parent;uintptr_t base;const char *name,*driver;} arm_device[ARM_DEVICES];
 static uint32_t analog[0x164/4],adc_route,adc_access,adc_writes;
 static uint32_t grf[1024],gpio[64],display_regs[0x8000/4],pmu[256],cru[1024];
 static unsigned video_writes,video_reads,vop_grf,drop_pin;

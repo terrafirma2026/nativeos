@@ -1,17 +1,13 @@
-#include "drivers/pci/names.h"
-#include "drivers/usb/host/route.h"
 enum { HW_ROOT=1,HW_CPU,HW_RAM,HW_DISPLAY,HW_NET,HW_STORAGE,HW_USB,HW_SOUND,HW_SYSTEM,
        HW_CORE=32,HW_DIMM=HW_CORE+CPU_LIMIT,HW_PCI=128,HW_PORT=256 };
 enum {HW_MONITORS=HW_SYSTEM+1};
 #define HW_MONITOR_KEY (1ULL<<40)
-_Static_assert(HW_PCI_LIMIT<=4096,"port key fits below monitor keys");
 _Static_assert(TREE_CAP>=HW_PCI_LIMIT+HW_USB_LIMIT+MODULE_LIMIT+CPU_LIMIT+HW_MONITORS+DISPLAY_MAX,"hardware tree");
 static const char device_groups[][21]={"","Computer","Processors","Memory","Display adapters",
     "Network adapters","Storage controllers","USB controllers","Audio","System devices"};
 static struct {
     Tree tree;
-    unsigned media,outputs,usb,counts[HW_SYSTEM+1],cached,overflow;
-    struct {uint64_t key:40,index:24;} slot[HW_USB_LIMIT];
+    unsigned media,outputs,usb,counts[HW_SYSTEM+1];
 } manager;
 static const UiMonitor *device_monitor(uint64_t key){
     for(unsigned i=0;i<displays.count;i++)
@@ -28,45 +24,22 @@ static int hardware_group(unsigned cls){
     default:return HW_SYSTEM;
     }
 }
-// The PCI inventory is stable for this boot. Port and route are only
-// unique within their owning controller, including when slot IDs repeat.
-static uint64_t port_key(UsbInfo u){return ((uint64_t)u.controller<<28)|(u.port<<20)|u.route;}
-// Look up just the requested slot. Verify its path again before display
-// in case a device disappeared between the USB event and the next UI tick.
-static UsbInfo port_info(uint64_t key){
-    for(unsigned i=0;i<manager.cached;i++)if(manager.slot[i].key==key){
-        UsbInfo u=hw_usb(manager.slot[i].index);
-        if(u.port&&port_key(u)==key)return u;
-    }
-    return (UsbInfo){0};
-}
 static Bounds device_area(Bounds b){
     int w=b.w-SIDE-28;
     return (Bounds){b.x+SIDE+10,b.y+CONTENT_Y+60,clamp_value(w/2,253,480),b.h-CONTENT_Y-96};
 }
 static Scroll device_scroll(Bounds b){return tree_scroll(&manager.tree,device_area(b));}
-static void device_usb(Tree *t,unsigned root,unsigned parent,unsigned depth){
-    if(depth>USB_HOPS)return;
-    for(unsigned i=0;i<manager.cached;i++){
-        uint64_t key=manager.slot[i].key;unsigned route=key&0xfffff;
-        // The initial lookup matches a controller. Below it the root
-        // includes the port, so identical routes on other ports stay separate.
-        if(!depth){
-            if((key>>28)!=root||route)continue;
-        }else if((key>>20)!=root||!route||usb_parent(route)!=parent)continue;
-        tree_add(t,key,3+depth,1);manager.usb++;
-        device_usb(t,key>>20,route,depth+1);
-    }
-}
-static void device_snapshot(void){
-    manager.cached=manager.overflow=0;
-    unsigned count=hw_usb_count();
-    for(unsigned i=0;i<count;i++){
-        UsbInfo u=hw_usb(i);
-        if(!u.port)continue;
-        if(manager.cached==HW_USB_LIMIT){manager.overflow++;continue;}
-        manager.slot[manager.cached].index=i;
-        manager.slot[manager.cached++].key=port_key(u);
+// Walk the shared links without recursion, even behind multiple PCI bridges.
+static void device_branch(Tree *t,unsigned root){
+    unsigned depth=2,id=root;
+    for(;;){
+        uint64_t key=id<=hw_tree.board?HW_PCI+id-1:
+            hw_tree.port[hw_tree.attached[id-hw_tree.board-1]].key;
+        tree_add(t,key,depth,1);
+        if(hw_tree.link[id].first){id=hw_tree.link[id].first;depth++;continue;}
+        while(id!=root&&!hw_tree.link[id].next){id=hw_tree.link[id].parent;depth--;}
+        if(id==root)return;
+        id=hw_tree.link[id].next;
     }
 }
 // Rebuild the index only on first use and topology changes. Port paths are
@@ -76,11 +49,9 @@ static void device_refresh(void){
     Tree *t=&manager.tree;
     Tree old=*t;
     uint64_t selected=tree_value(&old);
-    manager.media=ui_media();manager.usb=0;t->count=0;
-    unsigned char group[HW_PCI_LIMIT];
-    unsigned total=hw_pci_count();
-    device_snapshot();
-    for(unsigned i=0;i<total;i++)group[i]=hardware_group(hw_pci(i).cls);
+    manager.media=ui_media();t->count=0;
+    topology_sync(manager.media);
+    manager.usb=hw_tree.count;
     tree_add(t,HW_ROOT,0,1);
     for(int g=HW_CPU;g<=HW_SYSTEM;g++){
         int start=t->count;
@@ -89,10 +60,8 @@ static void device_refresh(void){
             for(unsigned i=0;i<hw_topology()->count;i++)tree_add(t,HW_CORE+i,2,0);
         }else if(g==HW_RAM){
             for(unsigned i=0;i<hardware.count;i++)tree_add(t,HW_DIMM+i,2,0);
-        }else for(unsigned i=0;i<total;i++){
-            if(group[i]!=g)continue;
-            tree_add(t,HW_PCI+i,2,1);
-            if(g==HW_USB)device_usb(t,i,0,0);
+        }else for(unsigned id=hw_tree.link[0].first;id;id=hw_tree.link[id].next){
+            if(hardware_group(hw_tree.cls[id-1])==g)device_branch(t,id);
         }
         manager.counts[g]=t->count-start-1;
         if(!manager.counts[g]&&g!=HW_RAM)t->count--;
@@ -102,8 +71,12 @@ static void device_refresh(void){
                 tree_add(t,HW_MONITOR_KEY|displays.list[i].id,2,0);
         }
     }
-    uint64_t fallback=selected>=HW_MONITOR_KEY?(displays.count?HW_MONITORS:HW_DISPLAY):
-                      selected>=HW_PORT?HW_USB:HW_ROOT;
+    uint64_t fallback=HW_ROOT;
+    if(selected>=HW_MONITOR_KEY)fallback=displays.count?HW_MONITORS:HW_DISPLAY;
+    else if(selected>=HW_PORT){
+        unsigned host=selected>>28;
+        fallback=host<hw_tree.board&&hw_tree.link[host+1].parent?HW_PCI+host:HW_USB;
+    }
     tree_restore(t,&old,device_area(desk.windows[APP_SETTINGS].b),fallback);
     desk.dirty=1;
 }
@@ -111,45 +84,6 @@ static void device_sync(void){
     if(desk.section==SEC_DISPLAY)display_sync();
     if(desk.section==SEC_DEVICES&&(!manager.tree.count||manager.media!=(unsigned)ui_media()||
                                   manager.outputs!=ui_display_revision()))device_refresh();
-}
-static char *hw_hex(char *p,unsigned value,int digits){
-    while(digits--)*p++="0123456789ABCDEF"[(value>>(digits*4))&15];
-    *p=0;return p;
-}
-static char *hw_pair(char *p,unsigned a,unsigned b){
-    p=hw_hex(p,a,4);*p++=':';return hw_hex(p,b,4);
-}
-#ifdef NATIVE_ARM64
-#define HW_BUS "SoC / PCIe"
-#define HW_ID "Affinity ID"
-static char *hw_address(char *s,unsigned a){
-    if(a>=arm_count)return append_text(s,"Unknown");
-    uint64_t base=arm_device[a].base;
-    if(arm_device[a].id){
-        char *p=hw_hex(s,base>>8,2);
-        return number(append_text(p,":00."),base&7);
-    }
-    char *p=append_text(s,"0x");
-    if(base>>32)p=hw_hex(p,base>>32,2);
-    return hw_hex(p,base,8);
-}
-#else
-#define HW_BUS "PCI"
-#define HW_ID "APIC ID"
-static char *hw_address(char *s,unsigned a){
-    char *p=hw_hex(s,a>>16,2);*p++=':';p=hw_hex(p,a>>11&31,2);
-    *p++='.';return number(p,a>>8&7);
-}
-#endif
-static const char *device_model(void){return *model_name?model_name:"Computer";}
-static const char *device_pci_type(PciInfo p){
-#ifdef NATIVE_ARM64
-    if(!p.id&&p.address<arm_count)return arm_device[p.address].name;
-#endif
-    if(p.id==0x816810ec)return "Realtek Ethernet";
-    if(p.id==0x24fd8086)return "Intel Wireless";
-    if((p.id&65535)==0x8086&&(p.cls>>16)==3)return "Intel Graphics";
-    return pci_class_name(p.cls,0);
 }
 static unsigned device_label(uint64_t key,char *out,unsigned cap){
     char buf[80],*p=buf;
@@ -211,6 +145,6 @@ static int draw_devices(Bounds b){
     emit_op(dx(split),dy(area.y),clamp_value(px(1),1,4),dy(area.y+area.h)-dy(area.y),FILL,0,display_color(DESK_EDGE));
     begin_layer();
     device_properties((Bounds){split+18,area.y,end-split-18,area.h},tree_value(&manager.tree));
-    statusbar(b,manager.overflow?"USB display limit reached (255 devices)":"Up / Down  Select     Left / Right  Fold or expand     Tab  Settings");
+    statusbar(b,hw_tree.overflow?"USB display limit reached (255 devices)":"Up / Down  Select     Left / Right  Fold or expand     Tab  Settings");
     return 1;
 }

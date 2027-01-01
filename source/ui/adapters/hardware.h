@@ -9,7 +9,7 @@ static int module_inventory(unsigned index,PciInfo *p);
 static PciInfo hw_pci(unsigned i){
     const Device *d=devices+i;
     DriverBinding binding=driver_builtin(d);
-    PciInfo p={.id=d->id,.address=d->key,.cls=d->class_rev>>8,.revision=d->class_rev&255,
+    PciInfo p={.id=d->id,.parent=pci_parent[i],.address=d->key,.cls=d->class_rev>>8,.revision=d->class_rev&255,
                .msi=d->msi,.msix=d->msix,.driver=binding.name};
     if(binding.kind==DRIVER_GPU){
         p.status=outputs.count?DEVICE_RUNNING:DEVICE_NO_LINK;

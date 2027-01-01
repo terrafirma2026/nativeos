@@ -1,7 +1,7 @@
 #include "filesystem/usb_format.h"
 // Query only attached drivers. Discovery and register access stay off the UI path.
 static void xhci_info(const XHost *h,PciInfo *device){
-    device->ports=h->ports;
+    device->ports=h->ports;device->dma_bits=h->dma_bits;
     device->status=h->state==X_RUNNING?DEVICE_RUNNING:DEVICE_STOPPED;
     device->reason=xirq_error(h->state);
 }
@@ -47,6 +47,10 @@ static UsbInfo usb_slot_info(const XSlot *s,unsigned controller){
     UsbInfo u={.controller=controller,.port=s->port,.route=s->route,.vid=s->vid,.pid=s->pid,.cls=s->cls,
         .protocol=s->protocol,.ready=s->ready,.ejected=s->ejected,.capacity=s->capacity,
         .ports=s->ports,.speed=s->speed,.diag=s->diag};
+    // Borrow the live binding only for this read. Detach clears driver
+    // before outstanding transfers and their DMA pages are retired.
+    if(s->external&&s->external->driver)u.driver=s->external->driver->name;
+    if(s->cls==USB_EXTERNAL)u.ready=s->external&&s->external->driver;
     if(s->cls==USB_HID){
         if((s->protocol&HID_KEYS)&&!s->key_plan.bytes)u.boot|=HID_KEYS;
         if(s->mouse&&!s->mouse->layout.count)u.boot|=HID_POINTER;

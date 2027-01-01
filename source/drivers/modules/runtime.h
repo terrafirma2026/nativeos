@@ -155,7 +155,7 @@ static const char *module_attach(ModuleImage *candidate,unsigned slot,Device *ta
     }
     const char *why=NULL;
     if(usb){
-        m->usb=(UsbClass){.id=candidate->match,.context=m,.event=module_usb_event};
+        m->usb=(UsbClass){.id=candidate->match,.context=m,.event=module_usb_event,.name=m->image.name};
         if(!usb_class_register(&m->usb))why="USB driver already registered.";
     }
 #ifndef NATIVE_USB_MODULES

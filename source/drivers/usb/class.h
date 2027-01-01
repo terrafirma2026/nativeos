@@ -48,6 +48,7 @@ struct UsbClass {
     void (*event)(UsbClass *,unsigned);
     UsbBinding *bound;
     UsbClass *next;
+    const char *name;
 };
 static UsbClass *usb_classes;
 static void usb_class_scan(unsigned id);

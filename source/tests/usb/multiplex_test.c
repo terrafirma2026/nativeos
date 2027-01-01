@@ -12,6 +12,9 @@ static UINT8 input[4096],output[4096];
 static XHost hc;
 static XSlot disk,peer,*slots[2];
 static unsigned pass;
+// Inspecting an external class binding must not query a volume.
+unsigned usb_writable(unsigned i){(void)i;abort();}
+unsigned usb_volume_type(unsigned i){(void)i;abort();}
 // Run startup on the test stack. A missing BAR must never park a task.
 void io_switch(uint64_t **saved){
     assert(executing&&saved==&executing->sp&&!executing->wait&&executing->run);
@@ -289,7 +292,7 @@ static void late_registration(void){
     assert(!discover(&disk,sizeof descriptor)&&disk.cls!=USB_EXTERNAL);
     data[27]=2;
     assert(!discover(&disk,sizeof descriptor)&&disk.cls==USB_EXTERNAL);
-    UsbClass d={.id=0x12341d50,.event=class_event};
+    UsbClass d={.id=0x12341d50,.event=class_event,.name="Test class"};
     assert(usb_class_register(&d)&&disk.class_due&&hc.due);
     // Both endpoints share one Configure Endpoint command after SET_CONFIGURATION.
     UsbBinding binding={0};disk.external=&binding;
@@ -302,6 +305,8 @@ static void late_registration(void){
     event(0,(UINTN)ctrl[1],32,1,1,1u<<24);
     event(1,(UINTN)commands[0],33,1,0,1u<<24);
     assert(usb_class_probe(&disk)&&class_events[USB_CLASS_ATTACH]==1);
+    UsbInfo info=usb_slot_info(&disk,0);
+    assert(info.ready&&info.driver==d.name);
     binding.allocate=test_page;
     assert(hc.head==2&&hc.command.tail==1&&u32le(input+4)==25&&disk.extra_mask==24&&d.bound->endpoint[4].kind==USB_PIPE_BULK);
     assert(!usb_class_submit(d.bound,129,65537,0,NULL)&&usb_class_submit(d.bound,129,64,1,NULL));
@@ -310,6 +315,8 @@ static void late_registration(void){
     assert(usb_class_submit(d.bound,129,64,1,NULL));
     usb_class_unregister(&d);
     assert(!d.bound&&class_events[USB_CLASS_DETACH]==1);
+    info=usb_slot_info(&disk,0);
+    assert(!info.driver&&!info.ready);
     xtransfer_event(&hc,extra[3].active,1,3,13,7);
     assert(!usb_dispatch(&host_returns)&&class_events[USB_CLASS_DONE]==1);
     assert(usb_class_register(&d)&&usb_class_probe(&disk));
