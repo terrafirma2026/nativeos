@@ -16,11 +16,21 @@ typedef struct {UINT32 key,id,msi,msix;} Device;
 typedef struct {int complete,msi,msix;} PciCaps;
 static Device devices[]={{0x80021800,1},{0x80022000,2}};
 static int clock_ready;
-static int device_vectors(Device *d,UINT16 v,unsigned n){
+static int inactive,armed,released;
+static int device_irq_available(const Device *d,void *caps){
+    assert(d==devices+1&&!caps);return inactive;
+}
+static int device_messages(Device *d,UINT16 v,unsigned n,int allow_msi){
+    assert(allow_msi);
+    if(v==VECTOR_USB){
+        assert(d==devices+1);
+        return n?IRQ_MSIX:IRQ_MSI;
+    }
     assert(d==devices&&v==VECTOR_WIFI&&n==2);return IRQ_NONE;
 }
 static int device_interrupts(Device *d,unsigned mode,unsigned slots,int enable){
-    (void)d;(void)mode;(void)slots;(void)enable;assert(0);return 0;
+    assert(d==devices+1);
+    return enable?mode==armed:released;
 }
 static unsigned device_count=2;
 static struct {int allows;} dma_guard;
@@ -32,7 +42,7 @@ static struct {unsigned b;} mock_bsp;
 #define cpu_leaf(a,b) mock_bsp
 static UINT32 pci_read(UINT32 key,unsigned off){return cfg[key==devices[1].key][off/4];}
 static void pci_write16(UINT32 key,unsigned off,UINT16 v){cfg[key==devices[1].key][off/4]=v;}
-static PciCaps pci_caps(UINT32 key){(void)key;return (PciCaps){.complete=1};}
+static PciCaps pci_caps(UINT32 key){Device d=devices[key==devices[1].key];return (PciCaps){1,d.msi,d.msix};}
 enum {MT_UC,mapping_types};
 static int span_type(int m,UINT32 base,unsigned len){
     assert(m==mapping_types&&base==0xfec00000&&len==4096);return MT_UC;
@@ -41,6 +51,8 @@ static int span_type(int m,UINT32 base,unsigned len){
 #define pin_write(io,r,v) ((regs[r]=(v)),1)
 #include "core/interrupts/intx.h"
 #include "core/interrupts/routes.h"
+static volatile UINT64 usb_irqs;
+#include "core/interrupts/usb.h"
 
 static void shared(UINT8 *table){
     IntxSource a={0},b={0};
@@ -69,14 +81,36 @@ static void shared(UINT8 *table){
     assert(!intx_dispatch(intx_bsp)); // already masked
     mask=1;iman=3;
     assert(intx_dispatch(intx_bsp)&&rx==2&&usb==1&&!mask&&!iman);
+    // An installed driver and xHCI share the pin with different sinks.
+    assert(irq_stop(devices,&wifi,&a));
+    volatile UINT32 bits=0;
+    a.pending=&bits;a.bit=4;
+    assert(irq_route(devices,VECTOR_MODULE,0,0,&wifi,&a,NULL,&cause,&mask));
+    mask=1;iman=3;
+    assert(intx_dispatch(intx_bsp)&&bits==4&&!mask&&usb==2&&!iman);
     cfg[0][0]=~0u;
     assert(irq_stop(devices,&wifi,&a)&&!wifi&&regs[50]==PIN_LOW);
     mask=1;iman=3;
-    assert(intx_dispatch(intx_bsp)&&usb==2&&rx==2&&mask);
+    assert(intx_dispatch(intx_bsp)&&usb==3&&rx==2&&mask);
     assert(irq_stop(devices+1,&host,&b)&&!host&&regs[50]==PIN_MASK&&!intx_dispatch(intx_bsp));
     assert(intx_claim(devices+1,&b,0,&usb,&iman,&iman)&&intx_enable(&b));
     assert(intx_bsp==&b&&b.next==&a&&!a.next);
     assert(intx_release(&b));
+    Device *d=devices+1;
+    d->msix=64;d->msi=80;
+    cfg[1][1]=0x100402; // Host is fenced until its DMA domain is attached.
+    armed=IRQ_MSI;
+    assert(!usb_irq_start(d,&host,&b,&iman)&&host==IRQ_MSIX&&!b.io);
+    released=1;
+    assert(usb_irq_stop(d,&host,&b)&&!host);
+    assert(usb_irq_start(d,&host,&b,&iman)&&host==IRQ_MSI);
+    assert(usb_irq_stop(d,&host,&b));
+    armed=IRQ_NONE;
+    assert(!usb_irq_start(d,&host,&b,&iman)&&!host&&!b.io);
+    inactive=1;
+    assert(usb_irq_start(d,&host,&b,&iman)&&host==IRQ_INTX);
+    assert(usb_irq_stop(d,&host,&b)&&!host&&!b.io);
+    d->msix=d->msi=0;cfg[1][1]=0x406;
     table[75]=18;cfg[0][0]=1;cfg[0][1]=0x406;
     IntxSource remote={0};
     worker[AP_ID/4]=worker[AP_EXPECTED_ID/4]=0;

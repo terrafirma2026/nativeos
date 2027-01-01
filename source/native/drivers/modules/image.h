@@ -13,6 +13,9 @@ typedef struct {
     NxSpace space;
     uint32_t entry,generation,profile,match;
     NativePciMatch filter;
+#ifndef NATIVE_USB_MODULES
+    NativeIrq request;
+#endif
     char name[25],status[65];
 } ModuleImage;
 
@@ -40,6 +43,12 @@ static const char *module_call(ModuleImage *image,unsigned event,Device *d,uint3
     if(event==ND_IDENTIFY){
 #ifdef NATIVE_USB_MODULES
         if(m->profile!=ND_USB)return "Choose a USB driver for this platform.";
+#else
+        if(m->op==ND_IRQ_REQUEST){
+            NativeIrq *q=(NativeIrq *)(pci+1);
+            if((m->profile==ND_PCI&&!m->value)||!module_irq_valid(*q))return "Invalid PCI interrupt request.";
+            image->request=*q;
+        }
 #endif
         if(!module_filter(m->profile,m->value,pci->match))return "Invalid device selection.";
         image->profile=m->profile;

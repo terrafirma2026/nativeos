@@ -20,6 +20,7 @@ static PciInfo hw_pci(unsigned i){
         XHost *hc=binding.usb;
         p.irq=hc->mode;p.ports=hc->ports;
         p.status=hc->state==X_RUNNING?DEVICE_RUNNING:DEVICE_STOPPED;
+        p.reason=xirq_error(hc->state);
     }else if(binding.kind==DRIVER_WIFI){
         p.irq=wifi.irq;p.status=sta.phase==STA_UP?DEVICE_RUNNING:DEVICE_NO_LINK;
     }else if(binding.kind==DRIVER_HDA){

@@ -10,10 +10,7 @@ static Device *pci_device(UINT32 key){
     for(unsigned i=0;i<device_count;i++)if(devices[i].key==key)return &devices[i];
     return NULL;
 }
-static Device *pci_class(UINT32 type){
-    for(unsigned i=0;i<device_count;i++)if((devices[i].class_rev>>8)==type)return &devices[i];
-    return NULL;
-}
+#include "pci_index.h"
 static UINT64 pci_base(const Device *dev,unsigned i){
     if(!dev||i>5||!dev->bar[i]||(dev->bar[i]&1))return 0;
     UINT64 a=dev->bar[i]&~15u;
@@ -57,4 +54,5 @@ static void pci_discover(void){
             d->msix=c.complete?c.msix:0;
         }
     }
+    pci_index();
 }

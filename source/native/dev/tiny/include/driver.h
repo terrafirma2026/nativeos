@@ -3,9 +3,9 @@
 #define NATIVE_NRD1_H
 enum { ND_MAGIC=0x3144524e, ND_ABI=1 };
 // Event 3 was ND_COMPLETE. Never reuse it for a different NRD1 event.
-enum { ND_IDENTIFY, ND_ATTACH, ND_REQUEST, ND_DETACH=4, ND_USB_DONE };
+enum { ND_IDENTIFY, ND_ATTACH, ND_REQUEST, ND_DETACH=4, ND_USB_DONE, ND_IRQ_READY, ND_IRQ };
 enum { ND_EDU=1, ND_PCH, ND_SATA, ND_PCI, ND_USB };
-enum { ND_IDLE };
+enum { ND_IDLE, ND_IRQ_REQUEST };
 typedef struct {
     unsigned magic, abi, event, profile, id, class_rev, generation, input, op, value, state[8];
     char name[25], status[65];
@@ -21,7 +21,7 @@ extern volatile unsigned __nx_scratch[];
 #define ND_MAIL ((volatile NativeDriver *)__nx_mail)
 #define driver_state (ND_MAIL->state)
 // Optional extension immediately after the original 164-byte NRD1 mailbox.
-// ND_PCI receives a read-only standard-field snapshot. ND_EDU receives the
+// ND_PCI receives a standard-field snapshot and IRQ owners get BAR0. ND_EDU receives the
 // matched function address, BAR0 location/length and the physical address of
 // the 4 KiB scratch page mapped at ND_SCRATCH. The driver owns the EDU BAR
 // and performs its own transfers.
@@ -58,6 +58,20 @@ static inline void driver_bind(unsigned profile,const char *name){
 static inline void driver_match(unsigned vendor,unsigned device){
     if(driver_event()==ND_IDENTIFY)
         ND_MAIL->value=(vendor&0xffffu)|(device<<16);
+}
+// PCI shares the optional extension space with USB. Request at identify,
+// keep device causes masked through attach, then enable on ND_IRQ_READY.
+// driver_input() reports the active mode on ND_IRQ_READY and ND_IRQ.
+enum { ND_IRQ_MSI=1, ND_IRQ_MSIX=2, ND_IRQ_INTX=4 };
+typedef struct {unsigned modes,slots,status,mask;} NativeIrq;
+#define ND_IRQ_DATA ((volatile NativeIrq *)(ND_PCI_DATA+1))
+static inline void driver_pci_irq(unsigned modes,unsigned slots,unsigned status,unsigned mask){
+    if(driver_event()!=ND_IDENTIFY)return;
+    ND_MAIL->op=ND_IRQ_REQUEST;
+    ND_IRQ_DATA->modes=modes;
+    ND_IRQ_DATA->slots=slots;
+    ND_IRQ_DATA->status=status;
+    ND_IRQ_DATA->mask=mask;
 }
 // USB addresses include the direction bit. OUT bytes come from scratch
 // offsets. IN data is returned at scratch offset zero on ND_USB_DONE.

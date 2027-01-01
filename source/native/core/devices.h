@@ -2,11 +2,6 @@
 // same work list. Only the foreground starts topology and audio control.
 // A checkpoint is narrower still. It can only borrow idle transport rings.
 #include "drivers/wifi/events.h"
-static inline UINT64 tcp_retry(UINT64 us){
-    // A runnable socket with no TX credit cannot make progress by spinning.
-    if(tx_blocked&&(!us||us>100))return 100;
-    return us;
-}
 // The suspended caller retains the filesystem, any open host transfer
 // and its live stack. Background control must own independent resources.
 static int transport_ready(void){
@@ -17,15 +12,15 @@ static unsigned io_dispatching;
 // Keep the first requested wake across unrelated device interrupts.
 static void transport_progress(Engine *e){
     UINT64 irq=ether_irqs;
-    if(!transport_due||!tick_before(e->now,transport_due)||irq!=transport_irq||
+    if((transport_due?!tick_before(e->now,transport_due):!tx_blocked)||irq!=transport_irq||
        ether_ready()){
         transport_irq=irq;
-        UINT64 us=tcp_retry(transport_step(transport_arg));
-        if(!msi_live&&us>100)us=100;
+        UINT64 us=transport_step(transport_arg);
+        if(!us&&tx_blocked){transport_due=0;return;}
         UINT64 delay=ticks_us(us);
         transport_due=e->now+delay;
         if(delay<e->delay)e->delay=delay;
-    }else engine_due(e,transport_due);
+    }else if(transport_due)engine_due(e,transport_due);
 }
 static void engine_progress(Engine *e,void *owner,unsigned backlog){
     if(io_dispatching)return;
@@ -35,9 +30,10 @@ static void engine_progress(Engine *e,void *owner,unsigned backlog){
     // walk on unrelated network, timer or storage interrupts.
     static UINT64 seen;
     UINT64 irq=usb_irqs;
-    if(xhost_count&&(irq!=seen||backlog||usb_polling)){
+    unsigned notified=irq!=seen;
+    if(xhost_count&&(notified||backlog)){
         seen=irq;
-        usb_progress(owner);
+        usb_progress(owner,notified);
     }
     io_dispatching=0;
 }

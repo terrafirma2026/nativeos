@@ -15,7 +15,7 @@ _Static_assert((unsigned)ND_COUNT<ND_AMBIGUOUS,"driver index width");
 static struct {unsigned starting,draining,stopped;const char *error;} ha_state;
 static void audio_probe(void){
     if(hd.dev||hd.started||ha_state.starting||audio_closing)return;
-    nd_enumerate(pci_adapters,ND_COUNT);
+    nd_enumerate(pci_adapters,ND_COUNT,PCI_MEDIA);
     hd.dev=pci_adapters[ND_HDA].selected;
     if(hd.dev)sound.status="HD Audio detected";
 }

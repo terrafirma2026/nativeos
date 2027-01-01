@@ -42,8 +42,7 @@ static void watch_report(Report *r){
 }
 static void sata_report(Report *r){
     unsigned count=0;
-    for(unsigned i=0;i<device_count;i++){
-        Device *d=devices+i;
+    for(Device *d=pci_first(PCI_STORAGE);d;d=pci_next(d)){
         if(d->class_rev>>8!=0x010601)continue;
         count++;bdf(r,d);SAY(" AHCI ");
         volatile UINT8 *p=mapped(d,5,0x100);

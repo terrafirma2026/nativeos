@@ -17,7 +17,7 @@ static void hub_notice(UsbTransfer *t,enum UsbDeviceEvent event,unsigned got){
     if(h->retiring)return;
     if(event!=USB_DEV_COMPLETE){retire_branch(h->host,h->port,h->route);return;}
     if(got)h->changes|=(t->data[0]|(got>1?t->data[1]<<8:0))&((2u<<h->ports)-1);
-    h->host->due=1;
+    xdeadline(h->host,1);
 }
 static int xhub_bind(XSlot *s,UsbInterface f){
     unsigned bytes=f.bytes<2?f.bytes:2;
@@ -35,7 +35,7 @@ static int xhub_bind(XSlot *s,UsbInterface f){
     if(!pipe.data)return 0;
     *hub_state(s)=(HubState){.power=1,.delay=delay,.status=pipe,
         .notice={.data=pipe.data,.bytes=bytes,.context=s,.done=hub_notice}};
-    s->host->due=1;
+    xdeadline(s->host,1);
     return 1;
 }
 static int hub_status(XSlot *h,unsigned port,UINT32 *status){

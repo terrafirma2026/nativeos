@@ -21,7 +21,7 @@ static __attribute__((hot,noinline)) void cycle_report(Report *r){
             bench_yield();
             // No foreground dispatch inside the batch. Never consume a wake
             // or admit work on behalf of the real event loop.
-            if(timers.woke||desk.pending||power_pending||usb_more||
+            if(timers.woke||desk.pending||power_pending||usb_more||host_returns.first||
                sound.playing||sound.listening||wifi.scanning)break;
             unsigned path=(round+k)%PATHS;
             UINT64 now=ticks(),cap=hz;

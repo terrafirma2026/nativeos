@@ -36,7 +36,7 @@ static void rx_test(void){
     UINT8 *p;
     assert(receive(&p)==60);
     release_rx();
-    assert(ether_delay(now,1000)==400&&ether_quiet(now+1)&&reads==1);
+    assert(ether_delay(now,1000)==500&&ether_quiet(now+1)&&reads==1);
     // An arriving packet is visible even before the interrupt.
     ring->r[rd].flags=SINGLE|64;
     assert(!ether_quiet(now+2));
@@ -77,7 +77,7 @@ static void quiet_test(void){
     assert(ether_online(now)&&phy_due==now+100000);
     R8(0x6c)=0;
     assert(ether_online(now+10)&&!ether_online(now+100000));
-    assert(ether_delay(now+2000,200000)==98000);
+    assert(ether_delay(now+2000,200000)==200000);
     ether_irqs++;
     assert(!ether_quiet(now+2001));
     R16(0x3e)=0x20;
@@ -87,11 +87,11 @@ static void quiet_test(void){
     R16(0x3e)=0;msi_live=0;
     assert(!ether_online(now+2001));
     msi_live=1;phy_due=0;
-    assert(ether_delay(now,200000)==100000&&quiet_until==now+100000);
-    // Simulate a missed link MSI. Timer-only turns do not slide the cap.
-    R16(0x3e)=0x20;
-    assert(ether_quiet(now+10)&&ether_delay(now+100,200000)==99900);
-    assert(!ether_delay(now+100000,400)&&!ether_quiet(now+100000));
+    assert(ether_delay(now,200000)==200000&&quiet_until==lease_due);
+    // An unrelated timer never shortens the lease into a poll.
+    assert(ether_quiet(now+10)&&ether_delay(now+100,200000)==200000);
+    R16(0x3e)=0x20;ether_irqs++;
+    assert(!ether_delay(now+101,400)&&!ether_quiet(now+101));
     assert(!quiet_until&&link_changed());
     R16(0x3e)=0;
     assert(ether_delay(now,300)==300);
@@ -105,16 +105,16 @@ static void quiet_test(void){
     assert(ether_delay(now,300)==300&&ether_quiet(now));
     ring->t[wr].flags=OWN;
     assert(!ether_quiet(now)&&!tx_credit()&&tx_blocked&&!quiet_until);
-    assert(ether_delay(now,300)==100);
+    assert(ether_delay(now,300)==300);
     ring->t[wr].flags=0;
     assert(!ether_delay(now,300)&&tx_credit()&&!tx_blocked);
     R16(0x3e)=0;
     lease_due=now+80;
     assert(ether_delay(now,300)==80&&!ether_delay(now+80,300)&&!ether_quiet(now+80));
     msi_live=0;
-    assert(ether_delay(now,300)==100&&!quiet_until);
+    assert(ether_delay(now,300)==300&&!quiet_until);
     msi_live=1;R16(0x3e)=0xffff;
-    assert(ether_delay(now,200000)==100000&&!quiet_until);
+    assert(ether_delay(now,200000)==200000&&!quiet_until);
     lease_due=0;
     dropped=frames=0;
     ring_init();
@@ -216,7 +216,7 @@ int main(int argc,char **argv){
     rx_test();
     R16(0x3e)=0xffff;
     assert(link_changed()<0&&!overflows);
-    assert(ether_delay(0,1000000)==100000&&ether_delay(0,45)==45);
+    assert(ether_delay(0,1000000)==1000000&&ether_delay(0,45)==45);
     R16(0x3e)=RTL_RX_LINK;
     assert(ether_delay(0,1000000)==0);
     // W1C clears only the bits acknowledged by the driver.
@@ -232,16 +232,16 @@ int main(int argc,char **argv){
     R16(0x3e)=0;
     ring->t[wr].flags=OWN;
     assert(!lab_tx()&&tx_blocked&&R16(0x3c)==(RTL_RX_LINK|RTL_TX));
-    assert(tcp_retry(0)==100&&ether_delay(0,500)==100&&ether_delay(0,10)==10);
+    assert(ether_delay(0,500)==500&&ether_delay(0,10)==10);
     assert(!rx_held&&!rd&&!wr);
     ring->t[wr].flags=0;
     assert(!ether_delay(0,500)&&lab_tx()==ring->out[wr]+14&&!tx_blocked&&R16(0x3c)==RTL_RX_LINK);
-    assert(!tcp_retry(0)&&!ether_delay(0,500));
+    assert(!ether_delay(0,500));
     msi_live=0;ring->t[wr].flags=OWN;
-    assert(!tx_credit()&&ether_delay(0,500)==100&&R16(0x3c)==RTL_RX_LINK);
+    assert(!tx_credit()&&ether_delay(0,500)==500&&R16(0x3c)==RTL_RX_LINK);
     ring->t[wr].flags=0;assert(tx_credit()&&!tx_blocked);
     ring_init();
-    puts("PASS TX credit wake, pending RX retained, interrupt mask restore and timed recovery");
+    puts("PASS TX credit wake, pending RX retained, interrupt mask restore and no polling deadline");
     UINT8 buf[4][342];
     for(int i=0;i<4;i++)assert(fread(h,4,4,f)==4&&h[2]==342&&fread(buf[i],1,342,f)==342);
     fclose(f);

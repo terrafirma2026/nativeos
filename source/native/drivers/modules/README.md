@@ -72,6 +72,20 @@ On attach or request, `driver_pci_info()` gives the current command, status, sub
 
 Run `driver check` in Console or a provisioned SSH session. The diagnostic compiles only the bundled PCI, PCH and SATA readers. It skips missing or occupied devices and reports the PCI address, result and cleanup status. It accepts no path or source. Use `dma` to see the active core DMA channels.
 
+## Request PCI interrupts
+
+On x86-64, call `driver_pci_irq(modes, slots, status, mask)` after `driver_bind` during `ND_IDENTIFY`. Choose `ND_PCI` with an exact vendor and device match, or `ND_EDU`. The device needs an assigned memory BAR0 of 4 bytes to 4 GiB minus one byte. Passive readers can omit the request.
+
+- For MSI alone use `driver_pci_irq(ND_IRQ_MSI, 0, 0, 0)`.
+- For two MSI-X entries with MSI fallback use `driver_pci_irq(ND_IRQ_MSIX | ND_IRQ_MSI, 2, 0, 0)`. Entries start at zero and share one notification. Request 1 to 2048 entries for MSI-X and zero otherwise.
+- Include `ND_IRQ_INTX` only if two distinct aligned 32-bit BAR0 registers expose cause and enable bitmaps. Supply their byte offsets as `status` and `mask`. Shared INTx requires a firmware route and direct DMA. Native declines this route under active DMA remapping. The handler tests the intersection and writes zero to the enable register before waking the driver.
+
+For MSI or MSI-X, the DMA engine admits the first 4 KiB of `ND_SCRATCH` before attachment. Native enables bus mastering for the message route after the driver prepares the device. If admission fails, the load stops.
+
+Keep causes disabled on `ND_ATTACH`. Save the BAR0 address from `driver_pci_info()` in driver state. Enable device causes on `ND_IRQ_READY`. On both `ND_IRQ_READY` and `ND_IRQ`, `driver_input()` gives the selected mode. An `ND_IRQ` can cover several completions. Check device status, acknowledge causes, drain ready work and restore the INTx enable mask when appropriate. Ignore notifications with no cause. Keep callbacks short.
+
+Core 0 dispatches one ready driver per turn in rotation. Five interrupt drivers can be active together. Exhaustion or an unsupported route fails the load. Stop the source and drain transfers on `ND_DETACH`, including after a failed route setup. The loader releases the route on unload or shutdown and retains ownership for retry on failure. Unload before replacing an interrupt driver. See the [two-device QEMU test](../../tests/vm/modules.h).
+
 ## What can a module do?
 
 The NRD1 mailbox is the loader protocol and a small host-adapter interface. It is not a privilege boundary: a ring-0 driver can access memory and hardware directly. Loading still requires the driver to answer `ND_IDENTIFY` and later events with a valid NRD1 reply. The host-mediated operations below are optional:
@@ -79,7 +93,7 @@ The NRD1 mailbox is the loader protocol and a small host-adapter interface. It i
 | Profile | Host input | Allowed request |
 |---|---|---|
 | ND_USB | Endpoint addresses and transfer limits | Queued bulk, interrupt and isochronous transfers, EP0 requests and alternate selection |
-| ND_PCI | Standard configuration fields from an unoccupied PCI function | Read-only snapshot |
+| ND_PCI | Standard configuration fields from an unoccupied PCI function | Read-only snapshot or an explicit IRQ request with BAR0 access |
 | ND_EDU | PCI config address, BAR0 location and length, and the physical address of a 4 KiB scratch page | Driver owns the BAR directly; the host enables memory decode and restores the command on detach |
 | ND_PCH | Raw reading from an enabled Intel sensor | Read only |
 | ND_SATA | Implemented port mask of an active AHCI controller | Read only |

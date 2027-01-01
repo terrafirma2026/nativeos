@@ -99,6 +99,7 @@ static void device_properties(Bounds b,uint64_t key){
         if(d.id){hw_pair(v,d.id,d.id>>16);device_prop(b,3,"Vendor / Device",v,FG);}
         else if(d.irq){number(v,d.irq);device_prop(b,3,"GIC interrupt",v,FG);}
         device_prop(b,4,"Source",d.id?"PCI Express":"Firmware device tree",FG);
+        if(d.reason)device_prop(b,5,"Reason",d.reason,WARM);
 #else
         hw_pair(v,d.id,d.id>>16);device_prop(b,2,"Vendor / Device",v,FG);
         hw_address(v,d.address);device_prop(b,3,"PCI address",v,FG);

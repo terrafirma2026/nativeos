@@ -48,4 +48,20 @@ int main(void){
     disk.ready=1;
     assert(!pump(6,100)&&a.result==IO_DONE&&!io_work);
     puts("PASS independent pending work across TSC wrap and completion on the timeout boundary");
+    IoWork jobs[32];
+    Mock devices[32]={0};
+    for(unsigned i=0;i<32;i++){
+        devices[i].due=110+i;
+        assert(io_submit(jobs+i,check,devices+i,devices+i));
+        assert(!io_window(100,200));
+        assert(pump(100,1)==1&&io_window(101,200)==9);
+    }
+    devices[31].due=104;
+    assert(pump(101,200)==3&&io_window(102,200)==2);
+    devices[31].ready=1;
+    assert(!pump(102,200)&&!io_window(102,200));
+    assert(pump(102,200)==8&&io_window(103,200)==7);
+    for(unsigned i=0;i<31;i++)devices[i].ready=1;
+    assert(!pump(103,200)&&!io_work&&io_window(103,200)==200);
+    puts("PASS 32-owner deadline reduction, earlier wake, removal and recheck");
 }

@@ -15,6 +15,11 @@ static UINT64 step(void *ctx){
 // Advance directly to the deadline. No hardware interrupt or delay required.
 static unsigned parks;
 static int at_deadline(IoRequest *r){
+    if(r->step==xirq_step){
+        XCompletion *c=r->ctx;
+        parks++;
+        return io_resume(r,&(Engine){c->ring->channel.end,r->cap});
+    }
     assert(r->step==probe_step);
     ProbeWait *w=r->ctx;
     Engine e={w->end,r->cap};
@@ -119,12 +124,12 @@ static void usb_backlog(XHost *hc){
     XCompletion c=xcompletion(hc,&rx,0x4560,1,3,&left);
     hc->waits=&c;
     hc->due=usb_more=0;
-    assert(xdrain(hc,&c)==IO_DONE&&left==7&&hc->head==first+1&&usb_more&&hc->due==1);
+    assert(xdrain(hc,&c)==IO_DONE&&left==7&&hc->head==first+1&&usb_more&&hc->backlog&&!hc->due);
     c.target=0;
     hc->due=usb_more=0;
-    assert(xdrain(hc,&c)==IO_PENDING&&hc->head==first+33&&usb_more&&hc->due==1);
+    assert(xdrain(hc,&c)==IO_PENDING&&hc->head==first+33&&usb_more&&hc->backlog&&!hc->due);
     hc->due=usb_more=0;
-    assert(xdrain(hc,&c)==IO_PENDING&&hc->head==first+34&&!usb_more&&!hc->due);
+    assert(xdrain(hc,&c)==IO_PENDING&&hc->head==first+34&&!usb_more&&!hc->backlog&&!hc->due);
     hc->waits=NULL;
     puts("PASS xHCI target and batch limit preserve pending events without a second IRQ");
 }
@@ -512,20 +517,21 @@ int main(void){
     XHost hosts[2]={0};
     unsigned called=0;
     for(unsigned i=0;i<2;i++){
-        hosts[i].state=X_RUNNING;
+        hosts[i].state=X_RUNNING;hosts[i].mode=IRQ_MSI;
+        hosts[i].op=(void *)regs[i];
         hosts[i].cycle=1;
         hosts[i].events=rings[i];
         hosts[i].intr=(UINT8*)regs[i];
         rings[i][0][3]=(32u<<10)|1;
     }
-    xhosts=hosts;xhost_count=2;nic_key=1;usb_polling=1;
+    xhosts=hosts;xhost_count=2;nic_key=1;usb_irqs++;
     static Area sim;
     ring=&sim;ring->r[rd].flags=OWN;
     Engine turn={500,9000};msi_live=1;
     lab_transport(step,&called);
     engine_progress(&turn,hosts,0);
     assert(called==1&&!hosts[0].head&&hosts[1].head==1);
-    rx_held=1;
+    rx_held=1;usb_irqs++;
     engine_progress(&turn,hosts+1,0);
     assert(called==1&&hosts[0].head==1&&hosts[1].head==1);
     rx_held=0;session_ended=1;
@@ -546,16 +552,17 @@ int main(void){
     assert(called==5);
     msi_live=0;ether_irqs++;ring->r[rd].flags=OWN;
     turn=(Engine){1640,9000};engine_progress(&turn,NULL,0);
-    assert(called==6&&turn.delay==100);
+    assert(called==6&&turn.delay==1000);
     lab_transport(NULL,NULL);
-    puts("PASS parked TCP deadline, independent IRQ, queued descriptor and non-MSI recovery");
+    puts("PASS parked TCP deadline, independent IRQ, queued descriptor without a polling cap");
     assert(channel_begin(&hosts->command.channel,20));
     XCompletion request=xcompletion(hosts,&hosts->command,0x1230,0,0,NULL);
     hosts->waits=&request;
     Engine e={17,200};
-    assert(engine_poll(&e,xmatched,&request,20)==IO_PENDING&&e.delay==3);
+    assert(xirq_step(&request,&e)==IO_PENDING&&e.delay==3);
+    usb_irqs++;
     rings[0][1][0]=0x1230;rings[0][1][2]=1<<24;rings[0][1][3]=(33u<<10)|1;
-    assert(engine_poll(&e,xmatched,&request,20)==IO_DONE&&hosts[0].head==2);
+    assert(xirq_step(&request,&e)==IO_DONE&&hosts[0].head==2);
     hosts->waits=NULL;
     usb_backlog(hosts);
     usb_timeout(hosts);

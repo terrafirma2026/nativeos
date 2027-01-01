@@ -1,10 +1,9 @@
 static Device *pci_network(void){
-    if(!cache_supported())return NULL;
+    if(!clock_ready||!cache_supported())return NULL;
     Device *best=NULL;
-    for(unsigned i=0;i<device_count;i++){
-        Device *d=&devices[i];
+    for(Device *d=pci_first(PCI_NETWORK);d;d=pci_next(d)){
         UINT64 a=pci_base(d,2);
-        if(!rtl_candidate(d->id,d->class_rev)||a<0x100000||
+        if(!d->msi||!rtl_candidate(d->id,d->class_rev)||a<0x100000||
            a>=0xfffff000||(a&4095)||!d->assigned||(d->length[2]&&d->length[2]<256)||
            !cache_mmio(a,256)||!dma_region(ring,sizeof(*ring),0))continue;
         // Firmware may leave memory decode off during the handoff. Only

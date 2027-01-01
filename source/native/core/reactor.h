@@ -66,7 +66,6 @@ static void io_loop(void){
             continue;
         }
         if(io_service(&e,r->owner,backlog)||fired)continue;
-        if(usb_polling&&e.delay>ticks_ms(1))e.delay=ticks_ms(1);
         e.delay=timer_delay(e.now,e.delay);
         engine_idle(e.now,e.delay,transport_ready());
     }

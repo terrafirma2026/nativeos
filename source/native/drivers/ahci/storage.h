@@ -66,8 +66,8 @@ static int ahci_issue(unsigned op,UINT64 lba,unsigned sectors){
     if(!id)return 0;
     UINT64 before=idle_waits;
     dma_publish32(ahci_reg(PX_CI),1);
-    int rc=io_probe(ahci_done,NULL,&ahci,lease->end,nv_irq_mode?ticks_ms(10):ticks_us(50));
-    if(nv_irq_mode)nv_waits+=idle_waits-before;
+    int rc=io_probe(ahci_done,NULL,&ahci,lease->end,INT64_MAX);
+    nv_waits+=idle_waits-before;
     dma_acquire();
     if(rc!=IO_DONE||slot->list[1]!=sectors*bytes){
         ahci_set(PX_IE,0);
@@ -108,18 +108,15 @@ static int ahci_shutdown(void){
 }
 // Bus mastering and MSI routing apply to the whole controller. Never
 // re-enable DMA into another port's old command list or receive area.
-// An existing peer interrupt source keeps us on timer-driven completion.
-static int ahci_peers(const Device *ctl,int master,int *allow_irq){
+// Never take over an interrupt line that another port is using.
+static int ahci_peers(const Device *ctl,int master){
     UINT32 ports=reg_get(AHCI_PI)&~(1u<<ahci.index);
     while(ports){
         unsigned off=0x100+128*__builtin_ctz(ports);
-        if(off+128>ctl->length[5]||!cache_mmio(nv.mmio+off,128)){
-            *allow_irq=0;
-            return master;
-        }
+        if(off+128>ctl->length[5]||!cache_mmio(nv.mmio+off,128))return 0;
         if(!master&&((reg_get(off+PX_CMD)&(PX_ST|PX_CR|PX_FRE|PX_FR))||
                      reg_get(off+PX_CI)||reg_get(off+PX_SACT)))return 0;
-        if(reg_get(off+PX_IE))*allow_irq=0;
+        if(reg_get(off+PX_IE))return 0;
         ports&=ports-1;
     }
     return 1;
@@ -143,8 +140,7 @@ static int ahci_start(BootDisk *d){
         if(!io_register((void *)(UINTN)(nv.mmio+AHCI_BOHC),4,0x13,2,3*hz,ticks_ms(1)))return 0;
     }
     nv.stage=8;
-    int allow_irq=clock_ready;
-    if(!ahci_peers(ctl,!!(cmd&4),&allow_irq)||
+    if(!clock_ready||!ahci_peers(ctl,!!(cmd&4))||
        (ahci_get(PX_SSTS)&15)!=3||ahci_get(PX_SIG)!=0x101||
        ahci_get(PX_CI)||ahci_get(PX_SACT)||!ahci_stop())return 0;
     nv.stage=9;
@@ -152,6 +148,7 @@ static int ahci_start(BootDisk *d){
         pci_write16(nv.pci,4,cmd|6);
         if((pci_read(nv.pci,4)&6)!=6)return 0;
     }
+    if(!device_irq_start(ctl,VECTOR_NV,1,&nv_irq_mode))return 0;
     queue_addr(ahci_base()+PX_CLB,(UINTN)&nv.dma->sata);
     queue_addr(ahci_base()+PX_FB,(UINTN)nv.dma->sata.received);
     ahci_set(PX_SERR,~0u);
@@ -160,12 +157,8 @@ static int ahci_start(BootDisk *d){
     dma_publish32(ahci_reg(PX_CMD),ahci_get(PX_CMD)|PX_FRE);
     if(!io_register(ahci_reg(PX_TFD),4,0x88,0,hz,ticks_ms(1)))return 0;
     ahci_set(PX_CMD,ahci_get(PX_CMD)|PX_ST);
-    if(allow_irq){
-        if(device_irq_start(ctl,VECTOR_NV,1,&nv_irq_mode)){
-            ahci_set(PX_IE,PX_ERRORS|PX_CHANGED|1);
-            reg_set(AHCI_GHC,reg_get(AHCI_GHC)|2);
-        }else if(nv_irq_mode)return 0;
-    }
+    ahci_set(PX_IE,PX_ERRORS|PX_CHANGED|1);
+    reg_set(AHCI_GHC,reg_get(AHCI_GHC)|2);
     nv.stage=10;
     if(!ahci_issue(ATA_IDENTIFY,0,1))return 0;
     nv.stage=11;

@@ -115,9 +115,9 @@ enum Operation {IDENTIFY_CTRL,IDENTIFY_NS,SET_QUEUES,CREATE_CQ,CREATE_SQ,READ_SE
 // pages and retains them until its own client has consumed the result.
 typedef struct {
     EngineChannel lease;
-    UINT64 watchdog,seen,waits;
+    UINT64 seen;
     UINT16 cid;
-    unsigned q,checks,pending;
+    unsigned q,pending;
 } NvGroup;
 static NvGroup nv_io,nv_peer;
 static inline NvGroup *nv_other(NvGroup *g){return g==&nv_io?&nv_peer:&nv_io;}
@@ -199,11 +199,8 @@ static UINT32 nv_begin_group(NvGroup *g,enum Operation op,UINT64 lba,unsigned n,
     UINT64 now=ticks();
     UINT32 id=channel_begin(&g->lease,channel_deadline(now,2*hz));
     g->q=q;g->pending=pending;
-    g->checks=q&&nv_irq_mode?3:0;
-    if(g->checks){
-        g->watchdog=now+ticks_ms(10);
-        g->seen=nv_irqs;g->waits=idle_waits;
-    }
+    // Inspect once on submission, then only after an IRQ or at timeout.
+    g->seen=nv_irqs-1;
     g->cid=c->cid;
     unsigned db=0x1000+2*q*nv.stride;
     dma_publish32((volatile UINT32 *)(UINTN)(nv.mmio+db),c->tail);
@@ -303,25 +300,16 @@ static int nv_power_idle(void){
 static int nv_poll(NvGroup *g,UINT32 id,Engine *e){
     EngineChannel *lease=&g->lease;
     if(!channel_active(lease,id))return IO_FAILED;
+    UINT64 irq=nv_irqs;
+    if(g->pending&&nv_irq_mode&&g->seen==irq&&tick_before(e->now,lease->end)){
+        engine_due(e,lease->end);
+        return IO_PENDING;
+    }
+    g->seen=irq;
     int rc=g->pending?nv_collect(g,e):IO_DONE;
-    if(g->checks){
-        UINT64 seen=nv_irqs;
-        if(seen!=g->seen)nv_timeouts=0;
-        if(rc==IO_PENDING&&!tick_before(e->now,g->watchdog)){
-            // Count one missed wake per controller, even with two readers.
-            if((g==&nv_io||!nv_io.pending)&&seen==g->seen&&idle_waits!=g->waits&&
-               ++nv_timeouts>=3)nv_irq_mode=0;
-            g->seen=seen;g->waits=idle_waits;
-            g->checks--;
-            g->watchdog=e->now+ticks_ms(10);
-        }
-    }
-    if(rc==IO_PENDING){
-        UINT64 left=g->checks?g->watchdog-e->now:ticks_us(20);
-        if(left<e->delay)e->delay=left;
-        return rc;
-    }
+    if(rc==IO_PENDING)return rc;
     if(rc!=IO_DONE){
+        if(rc==IO_TIMEOUT)nv_timeouts++;
         nv_quarantine(g,id,rc==IO_TIMEOUT);
         return rc;
     }
@@ -504,7 +492,7 @@ static __attribute__((cold)) void storage_start(void){
     nv.stage=8;
     reg_set(0x14,0);
     if(!wait_ready(0))return;
-    nv_prepare_irq(); // masked until the I/O queues are live
+    nv_prepare_irq(); // Keep vector zero masked until the admin queue is live.
     nv.cursor[0].phase=nv.cursor[1].phase=1;
     reg_set(0x24,((QDEPTH-1)<<16)|(QDEPTH-1));
     queue_addr(0x28,(UINTN)nv.dma->q[0].sq);
@@ -513,6 +501,8 @@ static __attribute__((cold)) void storage_start(void){
     nv.stage=9;
     reg_set(0x14,(4<<20)|(6<<16)|1);
     if(!wait_ready(1))return;
+    nvme_events();
+    if(!nv_irq_mode)return;
     nv.stage=10;
     if(!execute_nv(IDENTIFY_CTRL,0))return;
     UINT8 *desc=nv.dma->data;
@@ -528,9 +518,6 @@ static __attribute__((cold)) void storage_start(void){
     if(!nv_negotiate()||!execute_nv(CREATE_CQ,0))return;
     nv.stage=13;
     if(!execute_nv(CREATE_SQ,0))return;
-    // The partition walk issues thousands of reads on larger images.
-    // Unmask only after both rings and the interrupt table are ready.
-    nvme_events();
     d->read_one=storage_sector;
 #ifdef NATIVE_PORTABLE
     portable_mount(d);

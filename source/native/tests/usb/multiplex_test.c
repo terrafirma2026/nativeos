@@ -23,7 +23,7 @@ void io_switch(uint64_t **saved){
 
 static void setup(void){
     for(unsigned i=0;i<256;i++)events[i][3]=0;
-    hc=(XHost){.state=X_RUNNING,.cycle=1,.events=events,.intr=(void*)regs,
+    hc=(XHost){.state=X_RUNNING,.mode=IRQ_MSI,.cycle=1,.events=events,.intr=(void*)regs,.op=(void*)(regs+8),
                .db=(void*)db,.used=2,.slots_used=slots,.command={commands,0,1}};
     xhosts=&hc;xhost_count=1;
     slots[0]=&disk;slots[1]=&peer;
@@ -40,7 +40,7 @@ static void event(unsigned n,UINT64 ptr,unsigned type,unsigned slot,unsigned ep,
     p[0]=ptr;p[1]=ptr>>32;p[2]=status;p[3]=(slot<<24)|(ep<<16)|(type<<10)|1;
 }
 static int resume(IoRequest *r){
-    assert(!r->owner&&r->step==probe_step);
+    assert(!r->owner&&r->step==xirq_step);
     Engine e={ticks(),r->cap};
     return io_resume(r,&e);
 }
@@ -60,7 +60,7 @@ static int nested(IoRequest *r){
         event(4,0x120,32,1,3,(13u<<24)|7);
         event(5,0x120,32,1,3,1u<<24); // Duplicate completion.
         event(6,(UINTN)commands[0],33,7,0,1u<<24);
-        usb_progress(NULL);
+        usb_progress(NULL,1);
         assert(hc.head==7&&io_again&&!channel_busy(&hc.command.channel)&&!channel_busy(&disk.rx.channel));
     }
     return resume(r);
@@ -79,7 +79,7 @@ static int bot(IoRequest *r){
     }
     assert(channel_pending(&w->ring->channel)==1);
     event(0,w->target,32,1,w->ep,1u<<24);
-    usb_progress(NULL);
+    usb_progress(NULL,1);
     return resume(r);
 }
 static int removed(IoRequest *r){
@@ -94,14 +94,59 @@ static int removed(IoRequest *r){
     event(0,w->target,32,1,w->ep,(1u<<24)|12);
     unsigned head=hc.head;
     assert(resume(r)==IO_FAILED&&hc.head==head);
-    usb_progress(NULL);
+    usb_progress(NULL,1);
     assert(hc.head==head+1&&w->result==IO_FAILED&&!*w->residual);
     EngineChannel *c=&w->ring->channel;
     assert(!channel_pending(c)&&!channel_begin(c,0));
     return IO_FAILED;
 }
+// Simulate an unrelated wake with a staged but unannounced completion.
+// Check normal delivery, a lost notification and a genuinely absent TD.
+static unsigned irq_case;
+static int interrupt_wait(IoRequest *r){
+    assert(r->step==xirq_step&&r->cap==INT64_MAX);
+    XCompletion *w=r->ctx;
+    UINT64 end=w->ring->channel.end;
+    Engine turn={end-hz,INT64_MAX};
+    if(irq_case!=2)event(0,w->target,32,1,3,1u<<24);
+    usb_more=1; // A different controller still has work.
+    assert(io_resume(r,&turn)==IO_PENDING&&turn.delay==hz&&!hc.head);
+    usb_more=0;
+    if(!irq_case)usb_irqs++;
+    else turn.now=end;
+    int rc=io_resume(r,&turn);
+    assert(rc==(irq_case==2?IO_TIMEOUT:IO_DONE));
+    return rc;
+}
+static int probe_interrupt(IoRequest *r){
+    XCompletion *w=r->ctx;
+    assert(w->hc==&hc&&w->ring==&hc.command&&hc.state==X_PROBING);
+    event(0,w->target,33,0,0,1u<<24);
+    Engine e={w->ring->channel.end-1,INT64_MAX};
+    assert(io_resume(r,&e)==IO_PENDING&&!hc.head&&e.delay==1);
+    if(irq_case)usb_irqs++;
+    e.now++;
+    return io_resume(r,&e);
+}
+static void interrupt_waits(void){
+    // A DMA completion without an IRQ cannot pass the startup probe.
+    for(irq_case=0;irq_case<2;irq_case++){
+        setup();hc.state=X_PROBING;io_park=probe_interrupt;
+        assert(xcmd(&hc,23,0,0,NULL)==irq_case);
+        assert(hc.head==irq_case&&hc.command_fault==!irq_case);
+    }
+    for(irq_case=0;irq_case<3;irq_case++){
+        setup();io_park=interrupt_wait;
+        assert(channel_begin(&disk.rx.channel,ticks()+2*hz));
+        assert(xtransfer(&disk,&disk.rx,3,0x4560,NULL)==(irq_case!=2));
+        assert(disk.retiring==(irq_case==2));
+    }
+    io_park=NULL;
+    puts("PASS IRQ-only wait, unrelated wake, boundary completion and lost IRQ timeout");
+}
 static int timeout(IoRequest *r){
-    Engine e={((ProbeWait *)r->ctx)->end,r->cap};
+    assert(r->step==xirq_step);
+    Engine e={((XCompletion *)r->ctx)->ring->channel.end,r->cap};
     return io_resume(r,&e);
 }
 static unsigned returned;
@@ -511,11 +556,11 @@ static void startup(void){
     xhost_count=0;xhosts=NULL;
     devices[0].class_rev=devices[2].class_rev=0x0c033000;
     device_count=3;
-    usb_online(devices,device_count,0);
+    pci_index();drivers_attach_usb();
     assert(xhost_count==2&&usb_starting==2&&!usb_idle()&&io_work==&xhosts->task.work);
     for(unsigned i=0;i<2;i++){
         XHost *c=xhosts+i;
-        assert(c->state==1&&c->dev==devices+2*i&&c->task.run&&!c->events);
+        assert(c->state==X_DISCOVERED&&c->dev==devices+2*i&&c->task.run&&!c->events);
     }
     io_advance(&(Engine){0,100});
     for(unsigned i=0;i<2;i++)
@@ -526,7 +571,7 @@ static UINT32 halt_regs[5][2];
 static int halt_wait(IoRequest *r){
     ProbeWait *w=r->ctx;
     assert(!pass++&&r->step==probe_step&&w->probe==usb_halt_probe&&r->cap==ticks_ms(1));
-    assert(usb_closing&&!usb_polling&&!usb_more&&!repeat_due);
+    assert(usb_closing&&!usb_more&&!repeat_due);
     assert(xhosts[0].state==0&&xhosts[1].state==X_HALT_FAILED);
     assert(xhosts[2].state==X_HALTING&&xhosts[3].state==X_HALTING);
     for(unsigned i=0;i<4;i++){
@@ -552,7 +597,7 @@ static void shutdown_hosts(void){
     hosts[4].state=3;
     hosts[3].slots_used=slots;hosts[3].used=2;
     assert(channel_begin(&disk.rx.channel,0)&&channel_begin(&hosts[2].command.channel,99));
-    usb_more=usb_polling=repeat_due=1;
+    usb_more=repeat_due=1;
     io_park=halt_wait;pass=0;
     usb_quiesce();
     assert(pass==1&&hosts[2].state==0&&hosts[3].state==X_HALT_FAILED);
@@ -572,6 +617,7 @@ int main(void){
     periodic_class();
     queued_host();
     endpoints();
+    interrupt_waits();
     setup();io_park=nested;
     unsigned left=0;
     assert(channel_begin(&disk.rx.channel,ticks()+hz));

@@ -3,6 +3,8 @@
 #ifndef NATIVE_VECTORS_H
 #define NATIVE_VECTORS_H
 #define VECTOR_CLOCK 0xf0
+#define VECTOR_MODULE 0xeb
+#define MODULE_VECTORS (VECTOR_CLOCK-VECTOR_MODULE)
 // Only the boot CPU uses the wait state. Nonzero states mark an idle IRQ.
 #define IRQ_IDLE 1
 #define IRQ_MEASURE 2

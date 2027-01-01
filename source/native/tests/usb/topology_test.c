@@ -9,13 +9,18 @@ static UINT32 regs[288],intr[16],db[4];
 static UINT8 data[4096] __attribute__((aligned(4096)));
 int ws_usb_mount(unsigned i){(void)i;assert(0);return 0;}
 void ws_usb_remove(unsigned i){(void)i;assert(0);}
+static unsigned callbacks;
+static void irq_callback(UsbTransfer *r,enum UsbDeviceEvent event,unsigned actual){
+    assert(!r->queued&&event==USB_DEV_COMPLETE&&actual==1);
+    if(++callbacks==USB_CALLBACK_BUDGET+1)usb_irqs++;
+}
 static void hosts(void){
     static XHost hc[4];
     static XTrb burst[256];
     RootPort roots[4][3]={0};
     xhosts=hc;xhost_count=4;
     for(unsigned i=0;i<4;i++){
-        if(i==1)continue;
+        if(i==1){hc[i].state=X_NO_IRQ;continue;}
         hc[i]=(XHost){.state=X_RUNNING,.mode=1,.cycle=1,.events=events,.due=1,
                       .op=(void*)regs,.root=roots[i],.ports=2};
         roots[i][1].due=roots[i][2].due=1;
@@ -28,19 +33,55 @@ static void hosts(void){
         unsigned left=0;
         for(unsigned i=0;i<4;i++)left+=roots[i][1].due+roots[i][2].due;
         assert(left==5-n&&usb_window(ticks(),100,0)==(left?0:100));
-        assert(hc[0].seen==usb_irqs&&hc[2].seen==usb_irqs&&hc[3].seen==usb_irqs);
+        assert(usb_seen==usb_irqs);
     }
     // A shared IRQ can cover more than one event batch on a different
     // host. The next turn must drain it without another interrupt.
-    hc[0].due=roots[0][1].due=1;
+    xdeadline(hc,1);roots[0][1].due=1;
     hc[2].events=burst;hc[2].intr=(void*)intr;
     for(unsigned i=0;i<33;i++)burst[i][3]=(37<<10)|1;
     usb_irqs++;
     usb_service();
     assert(!roots[0][1].due&&hc[2].head==32&&usb_more&&!usb_window(ticks(),100,0));
+    // The continuation must touch only the host that exhausted its budget.
+    hc[0].events=hc[3].events=NULL;
     usb_service();
-    assert(hc[2].head==33&&!usb_more&&usb_window(ticks(),100,0)==100);
-    xhosts=NULL;xhost_count=0;
+    hc[0].events=hc[3].events=events;
+    assert(hc[2].head==33&&!hc[2].backlog&&!usb_more&&usb_window(ticks(),100,0)==100);
+    // Completing a callback batch does not authorize an unrelated ring
+    // read. A new IRQ inside the last callback must survive this turn.
+    UsbQueue q={0};
+    UsbTransfer requests[USB_CALLBACK_BUDGET+1]={0};
+    for(unsigned i=0;i<=USB_CALLBACK_BUDGET;i++){
+        requests[i]=(UsbTransfer){.data=data,.done=irq_callback,.bytes=1};
+        assert(usb_queue_push(&q,requests+i));
+        usb_queue_retire(&host_returns,&q,USB_DEV_COMPLETE,1);
+    }
+    burst[33][3]=(37<<10)|1;
+    usb_service();
+    assert(callbacks==USB_CALLBACK_BUDGET&&host_returns.first&&!usb_more);
+    assert(!usb_window(ticks(),100,0)&&hc[2].head==33);
+    usb_service();
+    assert(!host_returns.first&&hc[2].head==33&&usb_seen!=usb_irqs);
+    assert(!usb_window(ticks(),100,0));
+    usb_service();
+    assert(hc[2].head==34&&usb_seen==usb_irqs);
+    // A suspended caller can service only the host with remaining work.
+    hc[0].events=hc[3].events=NULL;
+    burst[34][3]=(37<<10)|1;
+    usb_progress(NULL,0);
+    assert(hc[2].head==34);
+    hc[2].backlog=1;
+    usb_progress(NULL,0);
+    assert(hc[2].head==35&&!hc[2].backlog);
+    // No scan is legal with no notifications and a clean deadline.
+    xhosts=NULL;
+    for(unsigned i=0;i<128;i++){
+        usb_service();
+        assert(usb_window(ticks(),100,0)==100);
+    }
+    xhost_count=0;
+    puts("PASS idle without host traversal, callback backlog and IRQ during dispatch");
 }
 static void slot_ids(void){
     XSlot a={.port=255},b={.port=31},placeholder={0};

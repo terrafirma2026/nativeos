@@ -37,6 +37,18 @@ device gpu
 device audio
 device usb
 device nv
+.globl module_vectors
+# One bit per dedicated BSP vector. Equal priority prevents nested writers.
+.balign 16
+module_vectors:
+.set channel,0
+.rept MODULE_VECTORS
+    sti
+    orl $(1<<channel),module_pending(%rip)
+    jmp .Ldefer
+    .balign 16
+    .set channel,channel+1
+.endr
 .globl ps_vector
 ps_vector:
     irq_save

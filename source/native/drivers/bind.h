@@ -4,9 +4,12 @@ static void drivers_probe(void){
     wifi_probe();
     audio_probe();
 }
+static void drivers_attach_usb(void){
+    usb_online(devices,pci_first(PCI_SERIAL_BUS),0);
+}
 static void drivers_attach(void){
     ether_bind();
-    usb_online(devices,device_count,0);
+    drivers_attach_usb();
 }
 static void drivers_quiesce(void){
     radio_stop();

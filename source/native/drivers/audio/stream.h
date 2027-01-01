@@ -94,7 +94,7 @@ static int ha_start(unsigned in){
     if(!ch->count||ch->muted||!ch->level||!ha_stream_ready())return 0;
     EngineChannel *c=hd.channel+in;
     unsigned off=ha_sd(in);
-    // HDA 1.0a §3.3.35 requires RUN clear before asserting SRST.
+    // HDA 1.0a Â§3.3.35 requires RUN clear before asserting SRST.
     if(channel_busy(c)||(HA8(off)&2))return 0;
     HA8(off)=1;if(!ha_wait(off,1,1))return 0;
     HA8(off)=0;if(!ha_wait(off,1,0))return 0;
@@ -121,12 +121,12 @@ static int ha_start(unsigned in){
     HA16(off+18)=HD_FORMAT;
     HA8(off+2)=(in+1)<<4;
     HA8(off+3)=0x1c;
-    if(hd.irq)HA32(0x20)|=0x80000000u|(1u<<hd.stream[in]);
-    dma_publish8(&HA8(off),hd.irq?0x1e:2);
+    HA32(0x20)|=0x80000000u|(1u<<hd.stream[in]);
+    dma_publish8(&HA8(off),0x1e);
     if(!ha_wait(off,2,2)){ha_stop(in);return 0;}
     if(in)sound.listening=1;
     else sound.playing=1;
-    hd.next=channel_deadline(ticks(),ticks_ms(20));
+    if(!in)hd.next=0;
     return 1;
 }
 static inline int ha_active(void){
@@ -135,8 +135,10 @@ static inline int ha_active(void){
 // Capture and acknowledge without issuing codec commands. A completed
 // stream stops DMA immediately. The control owner retires the route.
 static void ha_progress(UINT64 now){
-    if(audio_irqs==hd.seen&&tick_before(now,hd.next)&&!channel_expired(hd.channel,now))return;
-    hd.seen=audio_irqs;hd.next=channel_deadline(now,ticks_ms(20));
+    UINT64 irq=audio_irqs;
+    if(irq==hd.seen&&(!hd.next||tick_before(now,hd.next))&&!channel_expired(hd.channel,now))return;
+    hd.seen=irq;
+    if(hd.next&&!tick_before(now,hd.next))hd.next=0;
     for(unsigned in=0;in<2;in++){
         if(!channel_live(hd.channel+in))continue;
         unsigned off=ha_sd(in),status=HA8(off+3)&0x1c,pos=HA32(off+4);
@@ -145,14 +147,14 @@ static void ha_progress(UINT64 now){
             sound.status="Audio DMA error";
             if(in)sound.channels[1].muted=1;
         }else if(!in){
-            // HDA 1.0a §§3.3.36-37. Output BCIS means the last byte
+            // HDA 1.0a Â§Â§3.3.36-37. Output BCIS means the last byte
             // reached the FIFO. Only LPIB proves it crossed the link.
             if(pos>=HA_PCM)hd.complete++;
             else if(channel_expired(hd.channel,now))sound.status="Output timeout";
             else{
                 if(status&4){
                     UINT64 drain=channel_deadline(now,ticks_for(hz,HA_PCM-pos,48000*4));
-                    if(tick_before(drain,hd.next))hd.next=drain;
+                    if(!hd.next||tick_before(drain,hd.next))hd.next=drain;
                 }
                 continue;
             }
@@ -171,7 +173,7 @@ static void ha_progress(UINT64 now){
 static UINT64 ha_delay(UINT64 now,UINT64 delay){
     if(audio_irqs!=hd.seen)return 0;
     Engine turn={now,delay};
-    engine_due(&turn,hd.next);
+    if(hd.next)engine_due(&turn,hd.next);
     channel_due(hd.channel,&turn);
     return turn.delay;
 }

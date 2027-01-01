@@ -131,7 +131,7 @@ static int usb_host_event(XSlot *s,UINT64 ptr,unsigned ep,unsigned result,unsign
     if(n<0&&r->managed){
         // Subsequent TDs can still belong to hardware. The topology task
         // stops the ring and confirms the dequeue position before return.
-        r->fault=1;s->diag=result;s->class_due=s->host->due=1;
+        r->fault=1;s->diag=result;s->class_due=1;xdeadline(s->host,1);
         return 1;
     }
     r->active=0;
@@ -148,7 +148,6 @@ static int usb_host_event(XSlot *s,UINT64 ptr,unsigned ep,unsigned result,unsign
             else usb_queue_retire(&host_returns,&r->queue,USB_DEV_ERROR,0);
         }
     }
-    usb_more=1;
     return 1;
 }
 // Called from a parked-capable I/O task. Never return DMA memory to the

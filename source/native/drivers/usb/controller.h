@@ -38,7 +38,6 @@ static void xring_stop(XRing *r,int stopped){
     if(r->queue.head){
         usb_queue_retire(&host_returns,&r->queue,r->fault?USB_DEV_ERROR:USB_DEV_CANCELLED,0);
         r->fault=0;
-        usb_more=1;
     }
 }
 static void xslot_stop(XSlot *s,int stopped){
@@ -64,7 +63,7 @@ static volatile UINT8 *xport(XHost *hc,unsigned port){
 // record until resume, so a different device can drain through its event.
 struct XCompletion {
     XHost *hc;
-    UINT64 target;
+    UINT64 target,irq;
     XRing *ring;
     unsigned ticket,id,ep,*residual;
     XSlot *device;
@@ -72,7 +71,7 @@ struct XCompletion {
     int result;
 };
 static XCompletion xcompletion(XHost *hc,XRing *r,UINT64 target,unsigned id,unsigned ep,unsigned *out){
-    return (XCompletion){.hc=hc,.target=target,.ring=r,.ticket=channel_ticket(&r->channel),
+    return (XCompletion){.hc=hc,.target=target,.irq=usb_irqs,.ring=r,.ticket=channel_ticket(&r->channel),
                          .id=id,.ep=ep,.residual=out};
 }
 // An EP0 halt can report the setup or data TRB instead of the status
@@ -101,6 +100,7 @@ static int xpending(XHost *hc){
 }
 static int xdrain(XHost *hc,XCompletion *current){
     int rc=IO_PENDING;
+    hc->backlog=0;
     // An INTx assertion can race a drain that already consumed the event.
     if(hc->mode==IRQ_INTX&&!xpending(hc)&&(mm32(hc->intr,0)&3)==1){
         xwr(hc->op,4,8);
@@ -115,10 +115,8 @@ static int xdrain(XHost *hc,XCompletion *current){
         if(++hc->head==256){hc->head=0;hc->cycle^=1;}
         if(kind==34)xchange(hc,(unsigned)(ptr>>24)&255);
         // Clear EINT and any latched IP before releasing event-handler busy.
-        if(hc->mode){
-            xwr(hc->op,4,8);
-            if(mm32(hc->intr,0)&1)xwr(hc->intr,0,3);
-        }
+        xwr(hc->op,4,8);
+        if(mm32(hc->intr,0)&1)xwr(hc->intr,0,3);
         xaddr(hc->intr,24,(UINTN)&hc->events[hc->head]|8);
         if((kind!=32&&kind!=33)||!(status>>24))continue;
         // We submit no Event Data TRBs. Their payload is not a TRB address.
@@ -147,25 +145,39 @@ static int xdrain(XHost *hc,XCompletion *current){
     }
     // Interrupt moderation can coalesce more than one batch. A ready
     // descriptor must force another turn without waiting for a new IRQ.
-    if(xpending(hc)){hc->due=1;usb_more=1;}
+    if(xpending(hc))hc->backlog=usb_more=1;
     return rc;
 }
-static int xmatched(void *ctx){
+// A shared vector is a wake hint. Match the actual completion on this ring.
+// Normal transfers get a final boundary check. The startup No-Op must
+// generate a notification before we accept the controller.
+static int xirq_step(void *ctx,Engine *e){
     XCompletion *w=ctx;
-    // Retirement already woke this waiter. Leave the ring to the next
-    // live consumer, including any late completions for the dead branch.
+    XHost *hc=w->hc;
     if(w->device&&w->device->retiring)return IO_FAILED;
-    int rc=w->result?w->result:xdrain(w->hc,w);
-    // Draining a port change can itself retire the branch.
-    return w->device&&w->device->retiring?IO_FAILED:rc;
+    if(w->result)return w->result;
+    UINT64 irq=usb_irqs,end=w->ring->channel.end;
+    int expired=!tick_before(e->now,end);
+    if(irq!=w->irq||hc->backlog||(expired&&hc->state!=X_PROBING)){
+        w->irq=irq;
+        int rc=xdrain(hc,w);
+        if(w->device&&w->device->retiring)return IO_FAILED;
+        if(rc)return rc;
+    }
+    if(expired)return IO_TIMEOUT;
+    if(hc->backlog)e->delay=0;
+    else engine_due(e,end);
+    return IO_PENDING;
 }
 static unsigned xevent(XCompletion c,XSlot *device){
     XHost *hc=c.hc;
     c.device=device;c.next=hc->waits;
     hc->waits=&c;
-    int rc=xdrain(hc,&c);
-    if(!rc&&(!device||!device->retiring))
-        rc=park_probe(xmatched,&c,NULL,c.ring->channel.end,hc->mode?ticks_ms(1):ticks_us(20));
+    int rc=hc->state==X_PROBING?IO_PENDING:xdrain(hc,&c);
+    if(!rc&&io_park&&(!device||!device->retiring)){
+        IoRequest request={xirq_step,&c,NULL,INT64_MAX,IO_PENDING};
+        rc=io_park(&request);
+    }
     XCompletion **at=&hc->waits;
     while(*at!=&c)at=&(*at)->next;
     *at=c.next;
@@ -188,9 +200,10 @@ static int xcommand(XHost *hc,XSlot *device,unsigned flags,UINT64 input,unsigned
     if(!hc->command_fault&&(!device||!device->retiring)&&
        channel_begin(&hc->command.channel,channel_deadline(ticks(),ticks_ms(500)))){
         UINT64 p=xpush(&hc->command,input,0,flags);
-        dma_publish32((volatile UINT32 *)hc->db,0);
         unsigned expected=(flags>>10&63)==9?256:flags>>24;
-        code=xevent(xcompletion(hc,&hc->command,p,expected,0,id),NULL);
+        XCompletion c=xcompletion(hc,&hc->command,p,expected,0,id);
+        dma_publish32((volatile UINT32 *)hc->db,0);
+        code=xevent(c,NULL);
         if(!code){
             hc->command_fault=1;
             if(device)retire_branch(hc,device->port,device->route);
@@ -232,9 +245,6 @@ static int xstop_endpoint(XSlot *s,XRing *r){
 }
 static int xstart(XHost *hc){
     Device *d=hc->dev;
-#ifdef NATIVE_MSI_REQUIRED
-    if(!d->msi&&!d->msix)return 0;
-#endif
     volatile UINT8 *p=mapped(d,0,0x500);
     if(!p||p[0]<32||(p[0]&3)||(mm32(p,0)>>24)!=1)return 0;
     hc->cap=p;hc->op=p+p[0];
@@ -246,7 +256,7 @@ static int xstart(XHost *hc){
     if(!hc->ports||!hc->slots||!db||!rt||db+4ULL*(hc->slots+1)>n||
        rt+64ULL>n||p[0]+0x400+16*hc->ports>n)return 0;
     hc->db=p+db;hc->intr=p+rt+32;
-    hc->state=2;
+    hc->state=X_HANDOFF;
     for(unsigned k=0;off&&k<128;k++){
         if(off+4ULL>n)return 0;
         UINT32 c=mm32(p,off);
@@ -260,13 +270,19 @@ static int xstart(XHost *hc){
         off+=4*next;
     }
     if(off)return 0;
-    hc->state=3;
+    hc->state=X_RESET;
     if(!xwait(hc->op,4,2048,0))return 0;
     xwr(hc->op,0,0);
     if(!xwait(hc->op,4,1,1))return 0;
     xwr(hc->op,0,2);io_delay(ticks_ms(1));
     if(!xwait(hc->op,0,2,0)||!xwait(hc->op,4,2048,0)||!(mm32(hc->op,8)&1))return 0;
-    hc->state=4;
+    // Keep RUN and the interrupter off until a route is armed. A missing
+    // route costs no DMA pages and cannot enter the transfer path.
+    pci_write16(d->key,4,(pci_read(d->key,4)|0x402)&~4u);
+    if((pci_read(d->key,4)&0x406)!=0x402)return 0;
+    hc->state=X_NO_IRQ;
+    if(!usb_irq_start(d,&hc->mode,&hc->pin,(volatile UINT32 *)hc->intr)||!hc->mode)return 0;
+    hc->state=X_CONFIGURE;
     // The DCBAA, event ring segment table and scratchpad pointer array
     // have the same lifetime. Rings and scratch buffers stay page-aligned.
     LinePage tables={xpage(hc,1),0};
@@ -286,22 +302,20 @@ static int xstart(XHost *hc){
         for(unsigned i=0;i<scratch;i++)list[i]=(UINTN)(pool+4096*i);
         hc->dcbaa[0]=(UINTN)list;
     }
-    erst[0]=(UINTN)hc->events;erst[1]=256;
-    pci_write16(d->key,4,pci_read(d->key,4)|0x406);
+    // Domain attachment fences bus mastering. Enable it only after every
+    // ring is mapped, before publishing the ERST for the first DMA read.
+    if(pci_read(d->key,0)!=d->id)return 0;
+    pci_write16(d->key,4,pci_read(d->key,4)|4);
     if((pci_read(d->key,4)&6)!=6)return 0;
+    erst[0]=(UINTN)hc->events;erst[1]=256;
     xwr(hc->op,0x38,hc->slots);xaddr(hc->op,0x30,(UINTN)hc->dcbaa);
     xaddr(hc->op,0x18,(UINTN)hc->command.p|1);
     xwr(hc->intr,8,1);xaddr(hc->intr,24,(UINTN)hc->events);
     fence();xaddr(hc->intr,16,(UINTN)erst);
-    volatile UINT32 *iman=(volatile UINT32 *)hc->intr;
-    if(usb_irq_start(d,&hc->mode,&hc->pin,iman)){
-        xwr(hc->intr,4,0); // one event can wake the idle CPU immediately
-        xwr(hc->intr,0,3);
-    }else if(hc->mode){hc->state=X_HALT_FAILED;return 0;}
-#ifdef NATIVE_MSI_REQUIRED
-    if(!hc->mode)return 0;
-#endif
-    hc->state=5;xwr(hc->op,0,hc->mode?5:1);
-    if(!xwait(hc->op,4,1,0)||!xcmd(hc,23,0,0,NULL))return 0;
-    hc->state=6;return 1;
+    xwr(hc->intr,4,0); // No interrupt moderation.
+    xwr(hc->intr,0,3);
+    xwr(hc->op,0,5);
+    if(!xwait(hc->op,4,1,0))return 0;
+    hc->state=X_PROBING;
+    return xcmd(hc,23,0,0,NULL);
 }

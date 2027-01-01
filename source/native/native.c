@@ -122,6 +122,7 @@ void native_release(void *p){pages_put((UINTN)p);}
 #include "ui/adapters/settings.h"
 #include "services/board.h"
 static int module_shutdown(void);
+static void module_irq_dispatch(void);
 static const char *drivers_stop(void);
 #include "drivers/input/route.h"
 #include "core/dispatch.h"

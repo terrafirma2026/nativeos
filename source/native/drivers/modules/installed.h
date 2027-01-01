@@ -83,8 +83,9 @@ static const char *driver_install(const uint8_t *file,unsigned n,unsigned entry)
             boot_image_sha256((uint8_t *)&r->key,total-32,r->digest);
             if(!ws_driver_write(i+1,(const uint8_t *)r,total))why="Driver save failed. Installation cancelled.";
         }
-        if(why)module_retire(m);
-        else{
+        if(why){
+            if(!module_retire(m))why="Interrupt release pending. Retry unload.";
+        }else{
             m->install=i+1;
             installed_drivers.present[i]=1;installed_drivers.key[i]=key;
         }
@@ -101,7 +102,11 @@ static const char *driver_uninstall(unsigned id){
         installed_drivers.present[id-1]=0;installed_drivers.key[id-1]=0;
         for(unsigned i=0;i<MAX_DEVICES;i++){
             Module *m=modules.slot[i];
-            if(m&&m->install==id){module_retire(m);break;}
+            if(m&&m->install==id){
+                m->install=0;
+                if(!module_retire(m)){modules.locked=0;return "Removed from disk. Retry driver unload.";}
+                break;
+            }
         }
     }
     modules.locked=0;

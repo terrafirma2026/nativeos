@@ -48,7 +48,7 @@ int main(void){
         device_count=1;
         devices[0]=(Device){.id=k.id,.class_rev=k.class_rev};
         hd.dev=NULL;
-        audio_probe();
+        pci_index();audio_probe();
         assert((hd.dev!=NULL)==(i<3&&!c));
         assert(!hd.started&&!hd.dma&&!hd.regs);
     }
@@ -66,7 +66,7 @@ int main(void){
     devices[0]=(Device){.key=0x80000800,.id=ids[4],.class_rev=classes[0]};
     devices[1]=(Device){.key=0x80001000,.id=ids[0],.class_rev=classes[0]};
     devices[2]=(Device){.key=0x80001800,.id=ids[1],.class_rev=classes[0]};
-    audio_probe();
+    pci_index();audio_probe();
     assert(hd.dev==devices+1&&!hd.regs&&!hd.dma&&!hd.started&&!hd.codec&&!hd.verbs);
     assert(!sound.playing&&!sound.listening);
     unsigned generation=hw_pci(1).generation;

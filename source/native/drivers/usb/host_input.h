@@ -73,7 +73,7 @@ static void xled(XSlot *s){
     out[!!id]=lock_leds;s->led_sent=lock_leds;
     s->led_pending=xcontrol_post(s,0x921,0x200|id,s->iface,out,1+!!id);
     UINT64 due=s->ep0.channel.end;
-    if(s->led_pending&&(!s->host->due||tick_before(due,s->host->due)))s->host->due=due;
+    if(s->led_pending&&(!s->host->due||tick_before(due,s->host->due)))xdeadline(s->host,due);
 }
 static void ui_locks(unsigned locks){
     lock_leds=locks;
@@ -87,7 +87,7 @@ static void hid_event(XSlot *s,UINT64 ptr,unsigned ep,unsigned result,unsigned l
         if(!s->led_pending||(ptr!=s->led_pending&&!xcontrol_fault(&s->ep0,ptr,result)))return;
         if(result!=1)xcancel(&s->ep0);
         s->led_pending=0;
-        if(s->class_due)s->host->due=1;
+        if(s->class_due)xdeadline(s->host,1);
         if(channel_retire(&s->ep0.channel,channel_ticket(&s->ep0.channel)))xled(s);
         return;
     }

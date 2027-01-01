@@ -20,9 +20,12 @@ static UINT64 wired_step(WiredService *s){
         if(tick_before(now,limit)&&!link_mbps()){
             ui_network(NET_LINK,0);return limit;
         }
-        nic_enable(s->command);
-        ether_events();
         s->starting=0;
+        if(!nic_enable(s->command)){
+            nic_key=0;
+            ui_network(NET_ABSENT,0);
+            return 0;
+        }
     }
     if(wired.phase==NET_ONLINE){
         online_service();

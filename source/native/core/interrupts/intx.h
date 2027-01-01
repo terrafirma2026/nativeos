@@ -27,14 +27,16 @@ static int intx_release(IntxSource *s){
 }
 static __attribute__((cold)) int intx_claim(const Device *d,IntxSource *s,unsigned core,
     volatile UINT64 *events,volatile UINT32 *status,volatile UINT32 *mask){
-    if(!d||!s||!events||!status||!mask||s->io||!mp_table||dma_guard.allows||
+    if(!d||!s||(!events&&(!s->pending||!s->bit||core))||!status||!mask||
+       s->io||!mp_table||dma_guard.allows||
        hardware.pci_incomplete||pci_read(d->key,0)!=d->id)return 0;
     UINT32 cmd=pci_read(d->key,4);
-    if((cmd&0x406)!=0x406)return 0;
+    if((cmd&0x402)!=0x402)return 0;
     if(cmd&(1u<<20)){
         PciCaps caps=pci_caps(d->key);
-        if(!caps.complete||caps.msi||caps.msix)return 0;
-    }
+        if(!caps.complete||caps.msi!=d->msi||caps.msix!=d->msix)return 0;
+        if((caps.msi||caps.msix)&&!device_irq_available(d,NULL))return 0;
+    }else if(d->msi||d->msix)return 0;
     unsigned id=irq_target(core);
     if(id>=255)return 0;
     IntxSource **owner=core?(IntxSource **)(speed_pages[core-1]+AP_INTX_HEAD/4):&intx_bsp;

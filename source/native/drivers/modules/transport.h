@@ -7,6 +7,9 @@ typedef struct {
     Device *device; // NULL for an exact USB VID/PID registration
     UsbClass usb;
     unsigned index,command,install;
+#ifndef NATIVE_USB_MODULES
+    unsigned irq,channel,draining;
+#endif
 } Module;
 _Static_assert(sizeof(Module)<=4096,"driver control page");
 _Static_assert(MAX_DEVICES<=UINT8_MAX,"PCI owner index");

@@ -10,12 +10,15 @@
 typedef uint8_t UINT8;
 typedef uint16_t UINT16;
 enum { MAX_DEVICES=128, DEVICE_FAILED, DEVICE_DRAINING, DEVICE_RUNNING, DEVICE_READY };
-typedef struct {uint32_t key,id,class_rev,assigned,bar[6],length[6],msi,msix;} Device;
+typedef uint32_t UINT32;
+typedef uint64_t UINT64;
+#include "platform/pci_device.h"
 typedef struct {unsigned irq,generation,status; const char *driver,*reason;} PciInfo;
 static Device devices[MAX_DEVICES];
 static Device *reserved;
 static int module_reserved(const Device *d){return d==reserved;}
 static unsigned device_count,power_pending,controls,spaces,detached,lines;
+#include "platform/pci_index.h"
 static struct {int dirty;} desk;
 static char *append_text(char *dst,const char *s){strcpy(dst,s);return dst+strlen(s);}
 static char *number(char *dst,unsigned n){return dst+sprintf(dst,"%u",n);}
@@ -54,8 +57,36 @@ static volatile UINT8 *mapped(Device *d,unsigned bar,unsigned size){
 }
 static uint32_t mm32(volatile UINT8 *p,unsigned off){return *(volatile uint32_t *)((unsigned char *)p+off);}
 
+typedef UINT64 UINTN;
+#include "core/interrupts/vectors.h"
+#include "core/interrupts/intx_source.h"
+#include "core/interrupts/pci_modes.h"
+static volatile UINT32 module_pending;
+static int dma_ready=1;
+static int device_dma_ready(void){return dma_ready;}
+static int clock_ready=1,stop_busy,ready_error,detach_error,event_error;
+static NativeIrq request;
+static unsigned irqs,mode_seen;
+static int device_irq_available(Device *d,void *caps){return d&& !caps;}
+static unsigned device_messages(Device *d,unsigned v,unsigned slots,int msi){
+    assert(v>=VECTOR_MODULE&&v<VECTOR_CLOCK);
+    return slots&&d->msix?IRQ_MSIX:msi&&d->msi?IRQ_MSI:IRQ_NONE;
+}
+static int device_interrupts(Device *d,unsigned mode,unsigned n,int enable){
+    return enable||!stop_busy;
+}
+static int intx_claim(Device *d,IntxSource *p,unsigned core,volatile UINT64 *events,
+                      volatile UINT32 *status,volatile UINT32 *mask){
+    assert(!core&&!events&&p->pending&&p->bit);
+    p->status=status;p->mask=mask;p->owner=&intx_bsp;
+    return IRQ_INTX;
+}
+static int intx_enable(IntxSource *p){p->active=1;return 1;}
+static int intx_release(IntxSource *p){p->active=0;return 1;}
+#include "core/interrupts/routes.h"
+
 // A two-byte fixture represents a driver's profile and behaviour.
-enum { GOOD, REJECT, BAD_OP, WRONG_PROFILE, CRASH, RENAMED, SPECIFIC };
+enum { GOOD, REJECT, BAD_OP, WRONG_PROFILE, CRASH, RENAMED, SPECIFIC, WANT_IRQ };
 #define NATIVE_MODULE_HOST_TEST 1
 typedef struct {uint8_t *code,*data,*scratch;} NxSpace;
 static int nx_allocate(NxSpace *s,const uint8_t *code,unsigned bytes,unsigned entry,int scratch){
@@ -87,11 +118,20 @@ static int nx_call(NxSpace *s,unsigned entry){
         assert(pci->match.last==255&&!pci->info.command&&!pci->info.flags);
         if(r->profile==ND_USB)r->value=exact;
         if(r->profile==ND_PCI){pci->match=requested;r->value=exact;}
+        if(mode==WANT_IRQ){
+            r->op=ND_IRQ_REQUEST;
+            *(NativeIrq *)(pci+1)=request;
+        }
         if(mode==SPECIFIC)r->value=0xa1318086;
         return 0;
     }
     assert(r->generation&&r->id);
-    if(r->event==ND_DETACH){assert(!pci->info.flags&&!pci->info.subsystem);detached++;return 0;}
+    if(r->event==ND_DETACH){assert(!pci->info.flags&&!pci->info.subsystem);detached++;return detach_error;}
+    if(mode==WANT_IRQ){
+        if(r->event==ND_ATTACH)assert(pci->info.bar_len);
+        if(r->event==ND_IRQ_READY){mode_seen=r->input;return ready_error;}
+        if(r->event==ND_IRQ){assert(r->input==mode_seen);irqs++;r->state[0]++;return event_error;}
+        return 0;}
     if(r->profile==ND_USB){
         NativeUsb *io=(void *)(pci+1);
         assert(r->id==exact&&io->in==129&&io->out==2&&!io->address);
@@ -130,6 +170,7 @@ static void usb_class_scan(unsigned id){assert(id);}
 #include "drivers/modules/runtime.h"
 
 static const char *load(unsigned slot,unsigned profile,unsigned mode){
+    pci_index();
     uint8_t code[]={profile,mode};
     return module_load(slot,code,sizeof code,0);
 }
@@ -162,6 +203,18 @@ static void policy(void){
     f.first=0;f.last=256;assert(!module_filter(ND_PCI,0,f));
     f.last=255;f.cls++;assert(!module_filter(ND_PCI,0,f));
     f.mask=UINT32_MAX;assert(!module_filter(ND_PCI,0,f));
+}
+static void inventory(void){
+    device_count=MAX_DEVICES;
+    for(unsigned i=0;i<device_count;i++)
+        devices[i]=(Device){.class_rev=i==0||i==MAX_DEVICES-1?0x0c033001:0xff000000};
+    pci_index();
+    Device *first=pci_first(PCI_SERIAL_BUS),*last=devices+MAX_DEVICES-1;
+    assert(first==devices&&pci_class(0x0c0330)==first&&pci_next(first)==last&&!pci_next(last));
+    assert(!pci_first(PCI_STORAGE)&&pci_first(255)==devices+1);
+    device_count=1;
+    pci_index();
+    assert(!pci_next(first)&&!pci_first(255));
 }
 static void generic(void){
     device_count=4;
@@ -258,6 +311,66 @@ static void sensors(void){
     module_list();assert(lines>=2);
     module_unload(2);module_unload(1);clean();
 }
+static void interrupts(void){
+    device_count=MODULE_VECTORS+1;
+    exact=0x11e81234;
+    for(unsigned i=0;i<device_count;i++)
+        devices[i]=(Device){.key=i,.id=exact,.class_rev=0xff0010,.assigned=1,
+            .bar={0x800000},.length={4096},.msi=64,.msix=80};
+    memset(config,0,sizeof config);
+    request=(NativeIrq){ND_IRQ_MSIX,0};
+    assert(!strcmp(load(0,ND_PCI,WANT_IRQ),"Invalid PCI interrupt request."));clean();
+    request.slots=2;
+    dma_ready=0;
+    assert(!strcmp(load(0,ND_PCI,WANT_IRQ),"Device reading unavailable."));clean();
+    assert(!config[0]&&!module_pending);
+    dma_ready=1;
+    ready_error=1;
+    assert(!strcmp(load(0,ND_PCI,WANT_IRQ),"Driver declined the event."));clean();
+    ready_error=0;
+    assert(!config[0]&&!module_pending);
+    for(unsigned i=0;i<MODULE_VECTORS;i++){
+        load(0,ND_PCI,WANT_IRQ);
+        assert(module_get(i+1)&&module_get(i+1)->channel==i&&mode_seen==ND_IRQ_MSIX);
+    }
+    assert(!strcmp(load(0,ND_PCI,WANT_IRQ),"No free driver interrupt vector."));
+    assert(modules.count==MODULE_VECTORS);
+    module_pending=3;
+    modules.locked=1;module_irq_dispatch();assert(!irqs&&module_pending==3);
+    modules.locked=0;module_irq_dispatch();assert(irqs==1&&module_pending==2);
+    module_pending|=1;
+    module_irq_dispatch();assert(irqs==2&&module_pending==1);
+    assert(module_mail(&module_get(2)->image)->state[0]==1);
+    assert(strstr(load(1,ND_PCI,GOOD),"Unload"));
+    detach_error=1;assert(!module_shutdown()&&modules.count==MODULE_VECTORS);
+    detach_error=0;stop_busy=1;assert(!module_shutdown()&&modules.count==MODULE_VECTORS);
+    assert(module_get(1)->draining&&strstr(module_run(1),"pending"));
+    unsigned calls=detached;
+    stop_busy=0;assert(module_shutdown()&&calls==detached&&!module_pending);clean();
+    devices[0].msix=0;
+    assert(!strcmp(load(0,ND_PCI,WANT_IRQ),"No compatible PCI interrupt route."));clean();
+    request.modes|=ND_IRQ_MSI;
+    load(0,ND_PCI,WANT_IRQ);
+    assert(mode_seen==ND_IRQ_MSI&&module_get(1)->irq==IRQ_MSI&&(config[0]&4));
+    assert(module_mail(&module_get(1)->image)->state[0]==0);
+    event_error=1;
+    module_pending=1;
+    module_irq_dispatch();
+    assert(irqs==3&&!module_pending);clean();
+    event_error=0;
+    request=(NativeIrq){ND_IRQ_INTX,0,8,4096};
+    assert(!strcmp(load(0,ND_PCI,WANT_IRQ),"Invalid interrupt register."));clean();
+    request.mask=12;
+    load(0,ND_PCI,WANT_IRQ);
+    assert(mode_seen==ND_IRQ_INTX&&module_get(1)->irq==IRQ_INTX);
+    config[2]=config[3]=1;
+    assert(intx_dispatch(&module_channels[0].pin)&&module_pending==1&&!config[3]);
+    module_irq_dispatch();
+    assert(irqs==4&&!module_pending);
+    module_unload(1);clean();
+    assert(!intx_dispatch(&module_channels[0].pin));
+    exact=0;
+}
 static void shutdown_all(void){
     device_count=1;
     devices[0]=(Device){.key=0,.id=0x11e81234,.class_rev=0x00ff0010,.assigned=1,
@@ -342,7 +455,8 @@ static void usb_module(void){
     exact=0;
 }
 int main(void){
-    policy();sensors();generic();direct_edu();shutdown_all();usb_module();usb_install();
-    puts("PASS NRD1 policy, PCI snapshots, direct EDU, USB install, deferred completion, replacement and shutdown");
+    inventory();
+    policy();sensors();generic();direct_edu();shutdown_all();interrupts();usb_module();usb_install();
+    puts("PASS NRD1 policy, IRQ routing and teardown, PCI snapshots, direct EDU, USB install, deferred completion, replacement and shutdown");
     return 0;
 }

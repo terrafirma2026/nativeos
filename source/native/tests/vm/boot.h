@@ -642,7 +642,11 @@ static void vm_elapsed_remove(void){
 // Observe startup when the engine actually submits the host tasks.
 static void vm_usb_start(void){
     UINT8 us[1024]={0};
-    if(xhost_count!=10||usb_starting!=10||usb_disk[0]||usb_disk[1])stop("VM USB startup blocked");
+    unsigned expected=10;
+#ifdef VM_IOMMU
+    expected++;
+#endif
+    if(xhost_count!=expected||usb_starting!=expected||usb_disk[0]||usb_disk[1])stop("VM USB startup blocked");
     UINT64 root_end=ticks()+3*hz;
     unsigned passes=0;
     for(;;){
@@ -655,6 +659,12 @@ static void vm_usb_start(void){
         unsigned pending=0;
         for(unsigned h=0;h<xhost_count;h++){
             XHost *c=xhosts+h;
+#ifdef VM_IOMMU
+            if(c->dev->key==0x8000a000){
+                if(c->state!=X_NO_IRQ||c->mode||c->events||c->dcbaa)stop("VM IRQ isolation");
+                continue;
+            }
+#endif
             if(c->state!=X_RUNNING)stop("VM controller start");
             for(unsigned j=1;j<=c->ports;j++)pending+=c->root[j].due!=0;
             for(unsigned j=0;j<c->used;j++){
@@ -875,7 +885,8 @@ static void vm_check(void){
        usb_disk[0]->port!=usb_disk[1]->port)stop("VM shared USB port IDs");
     for(unsigned h=0;h<xhost_count;h++){
         XHost *c=xhosts+h;
-        if(c->state!=10||!c->mode||!c->cap||!cache_mmio((UINTN)c->cap,4096))
+        if(c->state==X_NO_IRQ)continue;
+        if(c->state!=X_RUNNING||!c->mode||!c->cap||!cache_mmio((UINTN)c->cap,4096))
             stop("VM xHCI policy");
         if(!c->used||!c->slots_used[0]||c->slots_used[0]->host!=c)stop("VM host binding");
         for(unsigned j=0;j<h;j++)

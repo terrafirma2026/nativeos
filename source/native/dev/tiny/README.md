@@ -47,8 +47,10 @@ Call `driver_bind(profile, name)` at the start of each turn, keep the identity s
 
 | Event from `driver_event()` | Action |
 | --- | --- |
-| `ND_IDENTIFY` | Declare the profile and name. Use `driver_match(vendor, device)` for an exact ID. USB requires this match. |
+| `ND_IDENTIFY` | Declare the profile and name. USB and interrupt-driven `ND_PCI` drivers need an exact `driver_match(vendor, device)`. Use `driver_pci_irq` to request a route. |
 | `ND_ATTACH`, `ND_REQUEST` | Process the first or next sample and return. |
+| `ND_IRQ_READY` | Enable device causes for the [selected PCI interrupt mode](../../drivers/modules/README.md#request-pci-interrupts). |
+| `ND_IRQ` | Service pending causes on the foreground CPU. Notifications can coalesce. |
 | `ND_USB_DONE` | Read the [USB result](../../drivers/modules/README.md#match-a-usb-device) and optionally request another transfer. |
 | `ND_DETACH` | Stop using the device and return. |
 

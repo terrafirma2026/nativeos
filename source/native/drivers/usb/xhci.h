@@ -20,7 +20,15 @@ typedef struct {
     UINT64 active;
     UsbQueue queue;
 } XRing;
-enum { X_RUNNING=10,X_HALTING,X_HALT_FAILED };
+enum {
+    X_STOPPED,X_DISCOVERED,X_HANDOFF,X_RESET,X_CONFIGURE,X_PROBING,X_NO_IRQ,
+    X_RUNNING=10,X_HALTING,X_HALT_FAILED
+};
+static inline const char *xirq_error(unsigned state){
+    if(state==X_NO_IRQ)return "No interrupt route";
+    if(state==X_PROBING)return "Interrupt startup incomplete";
+    return NULL;
+}
 enum { X_MOUNTS=8 }; // Filesystem volume names are independent of controller slots.
 typedef struct XHost XHost;
 typedef struct XCompletion XCompletion;
@@ -62,8 +70,8 @@ struct XHost {
     IntxSource pin;
     volatile UINT8 *cap,*op,*db,*intr;
     unsigned controller,ports,slots,stride,head,cycle,state,used,code;
-    unsigned mode,changes,attached,removed,quarantined,last_port,last_connected;
-    UINT64 seen,due;
+    unsigned mode,changes,attached,removed,quarantined,last_port,last_connected,backlog;
+    UINT64 due;
     RootPort *root;
     XRing command;
     XTrb *events;
@@ -79,11 +87,33 @@ static UsbDispatch host_returns;
 static XHost *xhosts;
 static unsigned xhost_count;
 static XHost *xhost_for(const Device *d){
+    if(!d||d->class_rev>>8!=0x0c0330)return NULL;
     for(unsigned i=0;i<xhost_count;i++)if(xhosts[i].dev==d)return xhosts+i;
     return NULL;
 }
 static void retire_branch(XHost *,unsigned,unsigned);
-static unsigned usb_more,usb_polling,usb_closing,usb_pins,usb_starting;
+static unsigned usb_more,usb_closing,usb_pins,usb_starting;
+// Core 0 owns all deadline changes. An ISR only advances usb_irqs.
+// Rebuild once after a deadline or task transition, never on an idle turn.
+static UINT64 usb_seen,usb_next;
+static unsigned usb_dirty;
+static inline void xdeadline(XHost *hc,UINT64 due){
+    hc->due=due;
+    usb_dirty=1;
+}
+static __attribute__((noinline)) UINT64 usb_retime(void){
+    UINT64 next=0;
+    for(unsigned i=0;i<xhost_count;i++){
+        XHost *hc=xhosts+i;
+        if(hc->state==X_RUNNING&&!hc->task.run&&hc->due&&(!next||tick_before(hc->due,next)))
+            next=hc->due;
+    }
+    usb_dirty=0;
+    return usb_next=next;
+}
+static inline UINT64 usb_deadline(void){
+    return usb_dirty?usb_retime():usb_next;
+}
 // A sleeping caller or lock waiter still has a live reference. Retirement
 // blocks new users immediately. The last release wakes the topology task.
 static int xpin(XSlot *s){
@@ -93,13 +123,13 @@ static int xpin(XSlot *s){
 }
 static void xunpin(XSlot *s){
     usb_pins--;
-    if(!--s->users&&s->retiring)s->host->due=1;
+    if(!--s->users&&s->retiring)xdeadline(s->host,1);
 }
 static void xled(XSlot *s);
 static void xunlock(XSlot *s){
     io_unlock(&s->serial);
     if(s->protocol&HID_KEYS)xled(s);
-    if(s->class_due)s->host->due=1;
+    if(s->class_due)xdeadline(s->host,1);
     xunpin(s);
 }
 static int xlock(XSlot *s){
@@ -176,7 +206,7 @@ static void retire_branch(XHost *hc,unsigned root,unsigned route){
             if(hc->waits)io_again=1;
         }
     }
-    hc->due=1;
+    xdeadline(hc,1);
 }
 // PORTSC has mixed access types. Preserve power, indicators and wake enables,
 // never echo PED (write one to disable) or strobe a link change.
@@ -197,7 +227,7 @@ static void xchange(XHost *hc,unsigned port){
     if(!(st&(1u<<17))){
         // A Port Reset Change normally arrives well before the watchdog.
         if(p->phase==ROOT_RESET&&(st&(1u<<21))&&!(st&16)){
-            p->phase=ROOT_RECOVER;p->due=ticks()+ticks_ms(20);hc->due=1;
+            p->phase=ROOT_RECOVER;p->due=ticks()+ticks_ms(20);xdeadline(hc,1);
         }
         return;
     }
@@ -206,7 +236,6 @@ static void xchange(XHost *hc,unsigned port){
     // A quick replug can produce just one latched change with CCS already set.
     retire_branch(hc,port,0);
     *p=(RootPort){.due=(st&1)?ticks()+ticks_ms(100):0};
-    hc->due=1;
 }
 #include "class_host.h"
 #include "host_input.h"
@@ -407,7 +436,7 @@ static unsigned xpick(XHost *hc,UINT64 now){
         XSlot *s=hc->slots_used[i];
         if(s&&s->users&&s->retiring==1)held[s->port>>6]|=1ULL<<(s->port&63);
     }
-    hc->due=1;
+    xdeadline(hc,1);
     for(unsigned i=0;i<hc->used;i++){
         XSlot *s=hc->slots_used[i];
         if(!s||s->retiring!=1||xheld(held,s->port))continue;
@@ -435,7 +464,7 @@ static unsigned xpick(XHost *hc,UINT64 now){
         if(due<=now)return item;
         if(!next||due<next)next=due;
     }
-    hc->due=next;
+    xdeadline(hc,next);
     return 0;
 }
 static __attribute__((cold)) void xtopology(XHost *hc){
@@ -465,67 +494,58 @@ static __attribute__((cold)) void xtopology(XHost *hc){
         }
         xpick(hc,ticks());
     }
-    if(xpending(hc))hc->due=1;
 }
 static void xtopology_run(void){
     xtopology(executing->work.owner);
+    usb_dirty=1; // Its next deadline is eligible again when the task returns.
 }
-// Keep the polling conversion and topology task off the idle IRQ path.
-static __attribute__((noinline)) UINT64 xdelay(XHost *hc,UINT64 now,UINT64 delay){
-    if(!hc->mode&&delay>ticks_ms(1))delay=ticks_ms(1);
-    return hc->task.run||usb_closing?delay:remaining(now,delay,hc->due);
-}
-static int usb_events(XHost *hc,unsigned backlog){
-    if(hc->state!=X_RUNNING)return 0;
-    UINT64 irq=usb_irqs;
-    if(hc->mode&&hc->seen==irq&&!backlog&&
-       (hc->task.run||usb_closing||!hc->due||ticks()<hc->due))return 0;
-    hc->seen=irq;
-    xdrain(hc,NULL);
-    return !hc->task.run&&!usb_closing&&hc->due&&ticks()>=hc->due;
-}
-// A shared wake vector only increments usb_irqs. Each host observes that
-// sequence independently and consumes only its own event ring on core 0.
+// Deferred callbacks are runnable without a second ring scan.
 static inline UINT64 usb_window(UINT64 now,UINT64 delay,int reserve){
-    if(usb_more||host_returns.first)return 0;
+    if(usb_more||host_returns.first||(!reserve&&usb_seen!=usb_irqs))return 0;
     delay=remaining(now,delay,repeat_due);
-    for(unsigned i=0;i<xhost_count&&delay;i++){
-        XHost *hc=xhosts+i;
-        if(hc->state!=X_RUNNING)continue;
-        // Only an imminent timer may precede an undrained IRQ.
-        if(!reserve&&hc->seen!=usb_irqs)return 0;
-        if(hc->due||!hc->mode)delay=xdelay(hc,now,delay);
-    }
-    return delay;
+    return usb_closing?delay:remaining(now,delay,usb_deadline());
 }
 // Preserve exclusive foreground claims. Parked USB requests register
 // their TRBs instead, so any pass can also drain HID and isochronous data.
-static void usb_progress(void *owner){
+static void usb_progress(void *owner,unsigned notified){
     for(unsigned i=0;i<xhost_count;i++){
         XHost *hc=xhosts+i;
-        if(hc==owner||hc->state!=X_RUNNING)continue;
-        if(xpending(hc))xdrain(hc,NULL);
+        if(hc==owner||hc->state!=X_RUNNING||(!notified&&!hc->backlog))continue;
+        xdrain(hc,NULL);
     }
 }
 // Drain every notified ring before starting a topology action. A busy hub
 // cannot consume another host's turn or defer HID and audio completions.
-static XHost *usb_ready_host(unsigned backlog){
+static XHost *usb_ready_host(unsigned notified){
     static unsigned next;
     unsigned winner=xhost_count;
-    for(unsigned i=0;i<xhost_count;i++)
-        if(usb_events(xhosts+i,backlog)&&(winner==xhost_count||(winner<next&&i>=next)))winner=i;
+    for(unsigned i=0;i<xhost_count;i++){
+        XHost *hc=xhosts+i;
+        if(hc->state!=X_RUNNING)continue;
+        if(notified||hc->backlog)xdrain(hc,NULL);
+        if(hc->task.run||usb_closing||!hc->due||tick_before(ticks(),hc->due))continue;
+        if(winner==xhost_count||(winner<next&&i>=next))winner=i;
+    }
     if(winner==xhost_count)return NULL;
     next=winner+1;
     return xhosts+winner;
 }
 static void usb_service(void){
-    unsigned backlog=usb_more;
-    usb_more=0;
-    XHost *hc=usb_ready_host(backlog);
-    if(usb_dispatch(&host_returns))usb_more=1;
+    // Snapshot before draining. An interrupt on a host already visited
+    // remains visible at the next wait boundary, including during callbacks.
+    UINT64 irq=usb_irqs;
+    unsigned notified=irq!=usb_seen;
+    XHost *hc=NULL;
+    UINT64 due=usb_closing?0:usb_deadline();
+    if(notified||usb_more||(due&&ticks()>=due)){
+        usb_seen=irq;usb_more=0;
+        hc=usb_ready_host(notified);
+    }
+    if(host_returns.first)usb_dispatch(&host_returns);
     if(hc){
         if(!io_park)xtopology(hc);
-        else if(!task_start(&hc->task,hc,xtopology_run))hc->due=ticks()+ticks_ms(50);
+        else if(task_start(&hc->task,hc,xtopology_run))usb_dirty=1;
+        else xdeadline(hc,ticks()+ticks_ms(50));
     }
     if(repeat_due)usb_repeats(ticks());
 }
@@ -551,12 +571,19 @@ static __attribute__((cold)) void xonline(XHost *hc){
 #ifdef usb_log
         usb_log("xHCI online\n");
 #endif
-        usb_polling|=!hc->mode;
+        usb_dirty=1;
         usb_changed();
-    }else if(hc->state==5){
-        // Keep every page reserved even if a failed start cannot halt.
-        xhalt(hc);
-        if(xwait(hc->op,4,1,1))channel_quiesce(&hc->command.channel);
+    }else{
+        // Failed setup releases the route. Never recycle DMA while a
+        // controller might still own it.
+        if(hc->mode){
+            xhalt(hc);
+            if(!xwait(hc->op,4,1,1))hc->state=X_HALT_FAILED;
+            else channel_quiesce(&hc->command.channel);
+        }
+#ifdef usb_log
+        if(xirq_error(hc->state))usb_log("xHCI interrupt unavailable\n");
+#endif
     }
     usb_starting--;
 }
@@ -590,7 +617,7 @@ static int usb_halt_probe(void *ctx){
         else if(status&1){
             channel_quiesce(&hc->command.channel);
             for(unsigned j=0;j<hc->used;j++)if(hc->slots_used[j])xslot_stop(hc->slots_used[j],1);
-            hc->state=0;
+            hc->state=X_STOPPED;
         }
         else result=IO_PENDING;
     }
@@ -599,7 +626,8 @@ static int usb_halt_probe(void *ctx){
 }
 static void usb_quiesce(void){
     usb_closing=1;
-    usb_polling=usb_more=0;
+    usb_more=usb_dirty=0;
+    usb_next=0;
     repeat_due=0;
     // Failed starts already requested a halt in xonline. Stop every live
     // host before parking, so even several hung controllers cost one timeout.

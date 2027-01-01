@@ -106,9 +106,11 @@ static int nic_snooped(void){
     if(ctl&0x800)pci_write16(nic_key,off,ctl&~0x800u);
     return !(pci_read(nic_key,off)&0x800);
 }
-static __attribute__((cold)) void nic_enable(UINT16 cmd){
+static int ether_events(void);
+static __attribute__((cold)) int nic_enable(UINT16 cmd){
     ring_cancel();
     soft_reset();
+    if(!ether_events())return 0;
     queue_setup();
     dma_coherent=nic_snooped();
     ring_init();
@@ -117,4 +119,5 @@ static __attribute__((cold)) void nic_enable(UINT16 cmd){
     R8(0x37)=12;
     R16(0x3e)=0xffff;
     if((R8(0x37)&12)!=12)stop("Realtek TX / RX disabled");
+    return 1;
 }

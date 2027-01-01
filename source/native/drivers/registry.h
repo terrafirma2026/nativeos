@@ -37,14 +37,14 @@ static unsigned nd_choose(const NdAdapter *list,unsigned count,NdPciId id){
     }
     return best;
 }
-static void nd_enumerate(NdAdapter *list,unsigned count){
+static void nd_enumerate(NdAdapter *list,unsigned count,uint8_t group){
     for(unsigned j=0;j<count;j++)list[j].selected=NULL;
     if(nd_pci.generation==UINT32_MAX)return; // Retire before wrap.
     nd_pci.generation++;
-    for(unsigned i=0;i<device_count;i++){
-        Device *d=&devices[i];
+    __builtin_memset(nd_pci.candidate,0,sizeof nd_pci.candidate);
+    for(Device *d=pci_first(group);d;d=pci_next(d)){
         unsigned id=nd_choose(list,count,(NdPciId){d->id,d->class_rev});
-        nd_pci.candidate[i]=(uint8_t)id;
+        nd_pci.candidate[d-devices]=(uint8_t)id;
         if(id!=ND_NONE&&id!=ND_AMBIGUOUS&&!list[id-1].selected)list[id-1].selected=d;
     }
 }

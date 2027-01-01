@@ -1,6 +1,6 @@
 // The driver declares a PCI match. The host chooses the matching function
 // and validates mailbox replies. ND_PCI, ND_PCH and ND_SATA return read-only
-// observations; ND_EDU hands the device BAR to the ring-0 driver directly.
+// observations. ND_EDU and explicit IRQ owners also receive BAR0.
 #ifndef NATIVE_MODULE_PCI_H
 #define NATIVE_MODULE_PCI_H
 #include "../../core/dma.h"
@@ -19,6 +19,14 @@ static int module_edu(Device *d){
     return d&&d->id==0x11e81234u&&d->class_rev==0x00ff0010u&&d->assigned&&
            d->bar[0]>=0x100000&&!(d->bar[0]&0xfffff)&&d->length[0]==0x100000;
 }
+// Message interrupts are PCI writes. Admit one scratch page through the
+// existing DMA engine before the driver can enable its message source.
+static int module_dma(ModuleImage *image,Device *d,NativePciInfo *info){
+    uint64_t dma=(uintptr_t)image->space.scratch;
+    if(!device_dma_ready()||!dma_access(d->key,image->space.scratch,4096))return 0;
+    info->dma_lo=(uint32_t)dma;info->dma_hi=dma>>32;
+    return 1;
+}
 static int module_snapshot(ModuleImage *image,Module *m,uint32_t *value){
     Device *d=m->device;
     unsigned key=d->key;
@@ -27,6 +35,17 @@ static int module_snapshot(ModuleImage *image,Module *m,uint32_t *value){
     if(header>1||command==UINT32_MAX)return 0;
     NativePciInfo snapshot={.command=command&65535u,.status=command>>16,
         .flags=(d->msi?ND_PCI_MSI:0)|(d->msix?ND_PCI_MSIX:0)};
+    if(image->request.modes){
+        if(header||!pci_endpoint(d))return 0;
+        uint64_t base=pci_base(d,0);
+        snapshot.address=key;
+        snapshot.bar_lo=(uint32_t)base;snapshot.bar_hi=base>>32;
+        snapshot.bar_len=d->length[0];
+        if(image->request.modes&(ND_IRQ_MSI|ND_IRQ_MSIX)){
+            if(!module_dma(image,d,&snapshot))return 0;
+            snapshot.command=pci_read(key,4)&65535u;
+        }
+    }
     // Offset 0x2c has a different meaning on a bridge.
     if(!header){
         snapshot.subsystem=pci_read(key,0x2c);
@@ -58,14 +77,12 @@ static int module_edu_sample(ModuleImage *image,Module *m,uint32_t *value){
     if(!module_edu(d)||!pci_endpoint(d))return 0;
     unsigned key=d->key;
     uint64_t bar=pci_base(d,0);
+    NativePciInfo info={.address=key,.bar_lo=(uint32_t)bar,.bar_hi=bar>>32,
+                        .bar_len=(uint32_t)d->length[0]};
+    if(!module_dma(image,d,&info))return 0;
     uint32_t cmd=pci_read(key,4);
-    uint64_t dma=(uint64_t)(uintptr_t)image->space.scratch;
-    if(!dma_access(key,image->space.scratch,4096))return 0;
-    module_pci_mail(image)->info=(NativePciInfo){
-        .command=cmd&65535u,.status=cmd>>16,
-        .address=key,.bar_lo=(uint32_t)bar,.bar_hi=(uint32_t)(bar>>32),
-        .bar_len=(uint32_t)d->length[0],
-        .dma_lo=(uint32_t)dma,.dma_hi=(uint32_t)(dma>>32)};
+    info.command=cmd&65535u;info.status=cmd>>16;
+    module_pci_mail(image)->info=info;
     *value=0;
     return 1;
 }
@@ -92,21 +109,24 @@ static const char *module_sample(ModuleImage *image,Module *m,unsigned event,uin
         return "Device reading unavailable.";
     return module_call(image,event,m->device,*value);
 }
-// ND_EDU drivers own the BAR. The host only enables memory decode before
-// the driver attaches and restores the original command on detach.
-static int module_edu_enable(Module *m,Device *d){
-    if(!module_edu(d)||!pci_endpoint(d))return 0;
+// IRQ owners prepare BAR0 with PCI pin delivery disabled. A passive
+// reader never changes the command register.
+static int module_decode(Module *m,Device *d,int irq){
+    if(!pci_endpoint(d))return 0;
+    if(irq&&(!clock_ready||module_reserved(d)||!device_irq_available(d,NULL)||
+       d->length[0]<4||d->length[0]>UINT32_MAX||!pci_base(d,0)))return 0;
     unsigned key=d->key;
     uint32_t cmd=pci_read(key,4);
+    if(cmd==UINT32_MAX)return 0;
     m->command=cmd&65535u;
-    uint32_t want=(cmd|2u)&65535u;
-    if((cmd&2u)!=2u){
+    uint32_t bits=irq?0x402u:2u,want=m->command|bits;
+    if(m->command!=want){
         pci_write16(key,4,(uint16_t)want);
-        if((pci_read(key,4)&2u)!=2u){pci_write16(key,4,(uint16_t)(cmd&65535u));return 0;}
+        if((pci_read(key,4)&bits)!=bits){pci_write16(key,4,(uint16_t)(cmd&65535u));return 0;}
     }
     return 1;
 }
-static void module_edu_restore(Module *m,Device *d){
+static void module_restore_command(Module *m,Device *d){
     if(pci_endpoint(d))pci_write16(d->key,4,(uint16_t)m->command);
 }
 #endif

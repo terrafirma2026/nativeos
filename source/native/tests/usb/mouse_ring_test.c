@@ -18,22 +18,24 @@ static void host_deadlines(void){
     hosts[0].state=1;
     XHost *a=hosts+1,*b=hosts+MAX_DEVICES-1;
     a->state=b->state=10;a->mode=2;b->mode=1;
-    a->due=500;b->due=120;
+    xdeadline(a,500);xdeadline(b,120);
     assert(usb_window(100,500,0)==20);
-    b->due=0;assert(usb_window(100,500,0)==400);
-    b->seen=1;assert(!usb_window(100,500,0));
-    assert(usb_window(100,500,1)==400&&b->seen==1);
+    xdeadline(b,0);assert(usb_window(100,500,0)==400);
+    usb_irqs++;assert(!usb_window(100,500,0));
+    assert(usb_window(100,500,1)==400&&usb_seen!=usb_irqs);
     assert(usb_window(100,8,1)==8&&!usb_window(100,8,0));
-    b->due=104;assert(usb_window(100,8,1)==4);
+    xdeadline(b,104);assert(usb_window(100,8,1)==4);
     usb_more=1;assert(!usb_window(100,8,1));
-    usb_more=0;b->due=0;
-    b->seen=0;b->mode=0;a->due=0;
-    assert(usb_window(100,hz,0)==hz/1000);
-    b->due=103;assert(usb_window(100,hz,0)==3);
-    usb_closing=1;assert(usb_window(100,hz,0)==hz/1000);
+    usb_more=0;xdeadline(b,0);
+    usb_seen=usb_irqs;b->mode=0;b->state=X_NO_IRQ;
+    xdeadline(a,0);xdeadline(b,101);
+    assert(usb_window(100,hz,0)==hz);
+    xdeadline(a,103);assert(usb_window(100,hz,0)==3);
+    usb_closing=1;assert(usb_window(100,hz,0)==hz);
     usb_closing=0;
+    xdeadline(b,0);
     xhosts=NULL;xhost_count=0;
-    puts("PASS xHCI deadlines across full PCI inventory, failed hosts, shared IRQ and polling");
+    puts("PASS xHCI deadlines across full PCI inventory, offline hosts and shared IRQ");
 }
 int main(void){
     XHost xc={0};xhosts=&xc;xhost_count=1;

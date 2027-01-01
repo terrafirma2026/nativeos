@@ -284,8 +284,7 @@ static void gpu_start(void){
     gpu.confirm.fire=gpu_recheck;gpu.latch.fire=gpu_latched;
     gpu.pipe=-1;
     uint64_t distance=0;
-    for(unsigned i=0;i<device_count;i++){
-        Device *d=devices+i;
+    for(Device *d=pci_first(PCI_DISPLAY);d;d=pci_next(d)){
         if(intel_start(d)){gpu.device=d;intel_back(&distance);break;}
         if(gpu_count==1&&bochs_start(d,&distance)){gpu.device=d;gpu.kind=GPU_BOCHS;break;}
     }

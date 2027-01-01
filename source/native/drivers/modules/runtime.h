@@ -12,6 +12,9 @@ static const char *module_describe(Module *m){
     p=append_text(append_text(p,"   "),m->image.name);
     p=number(append_text(p,"   #"),m->image.generation);
     if(m->install)p=number(append_text(p,"   Install "),m->install);
+#ifndef NATIVE_USB_MODULES
+    if(m->draining){append_text(p,"   Draining");return module_message;}
+#endif
     if(m->image.profile==ND_USB&&!m->usb.bound)append_text(p,"   Waiting");
     else if(!m->install)append_text(p,"   Ready");
     return module_message;
@@ -27,6 +30,7 @@ static void module_list(void){
 }
 // The PCI backend alone manages function ownership and replacement.
 #ifndef NATIVE_USB_MODULES
+#include "irq.h"
 static Module *module_owner(const Device *d){
     return module_get(modules.owner[d-devices]);
 }
@@ -36,35 +40,49 @@ static int module_inventory(unsigned index,PciInfo *p){
     if(!m)return 0;
     p->driver=m->image.name;
     p->generation=m->image.generation;
-    p->irq=0;
-    p->status=DEVICE_READY;
+    p->irq=m->irq;
+    p->status=m->draining?DEVICE_DRAINING:DEVICE_READY;
     p->reason=m->image.status;
     return 1;
 }
 static Device *module_pick(const ModuleImage *image){
     Device *choice=NULL;
-    for(unsigned i=0;i<device_count;i++){
-        Device *d=devices+i;
-        if(modules.owner[i]||!module_matches(image,d))continue;
+    const NativePciMatch *f=&image->filter;
+    int grouped=(f->mask&0xff0000)==0xff0000;
+    Device *d=grouped?pci_first(f->cls>>16):devices;
+    for(;d&&d<devices+device_count;d=grouped?pci_next(d):d+1){
+        if(modules.owner[d-devices]||!module_matches(image,d))continue;
         if(!choice||d->key<choice->key)choice=d;
     }
     return choice;
 }
-static void module_pci_detach(Module *m,int replacing){
-    if(m->image.profile!=ND_EDU||pci_endpoint(m->device))
-        module_call(&m->image,ND_DETACH,m->device,0);
-    if(replacing)return;
-    if(m->image.profile==ND_EDU)module_edu_restore(m,m->device);
+static int module_pci_detach(Module *m,int replacing){
+    int irq=m->image.request.modes!=0;
+    int direct=irq||m->image.profile==ND_EDU;
+    if(m->draining!=MODULE_ROUTE_PENDING&&(!direct||pci_endpoint(m->device))){
+        const char *why=module_call(&m->image,ND_DETACH,m->device,0);
+        if(irq&&why){m->draining=MODULE_DETACH_PENDING;return 0;}
+    }
+    if(replacing)return 1;
+    if(irq&&!module_irq_stop(m)){m->draining=MODULE_ROUTE_PENDING;return 0;}
+    if(direct)module_restore_command(m,m->device);
     modules.owner[m->device-devices]=0;
+    return 1;
 }
 static const char *module_pci_attach(Module *m,ModuleImage *image,Device *d,int replacing){
-    int edu=!replacing&&image->profile==ND_EDU;
-    if(edu&&!module_edu_enable(m,d))return "EDU unavailable.";
+    int irq=image->request.modes!=0;
+    if(replacing&&(irq||m->image.request.modes))return "Unload the interrupt driver before replacement.";
+    int direct=!replacing&&(irq||image->profile==ND_EDU);
+    if(direct&&!module_decode(m,d,irq))return "PCI device unavailable.";
+    if(irq&&!mapped(d,0,4)){
+        module_restore_command(m,d);
+        return "PCI BAR0 unavailable.";
+    }
     uint32_t input=0;
     const char *error=module_sample(image,m,ND_ATTACH,&input);
     if(!error&&power_pending)error="Power action pending.";
     if(error){
-        if(edu)module_edu_restore(m,d);
+        if(direct)module_restore_command(m,d);
         return error;
     }
     if(replacing){
@@ -75,17 +93,38 @@ static const char *module_pci_attach(Module *m,ModuleImage *image,Device *d,int 
     return NULL;
 }
 #endif
-static void module_retire(Module *m){
+static int module_retire(Module *m){
     if(m->image.profile==ND_USB)usb_class_unregister(&m->usb);
 #ifndef NATIVE_USB_MODULES
-    else module_pci_detach(m,0);
+    else if(!module_pci_detach(m,0)){
+        desk.dirty=1;
+        return 0;
+    }
 #endif
     nx_release(&m->image.space);
     modules.slot[m->index]=NULL;
     modules.count--;
     pages_put((uintptr_t)m);
     desk.dirty=1;
+    return 1;
 }
+#ifndef NATIVE_USB_MODULES
+// One coalesced notification per foreground turn, rotating across peers.
+static void module_irq_dispatch(void){
+    static unsigned cursor;
+    unsigned ready=module_pending;
+    if(!ready||modules.locked||power_pending)return;
+    unsigned tail=ready&(~0u<<cursor);
+    unsigned i=__builtin_ctz(tail?tail:ready);
+    cursor=i+1;
+    module_clear(i);
+    Module *m=module_channels[i].owner;
+    if(!m||m->draining||!m->irq)return;
+    modules.locked=1;
+    if(module_call(&m->image,ND_IRQ,m->device,1u<<(m->irq-1)))module_retire(m);
+    modules.locked=0;
+}
+#endif
 static const char *module_attach(ModuleImage *candidate,unsigned slot,Device *target,Module **bound){
     *bound=NULL;
     Module *m=module_get(slot);
@@ -130,6 +169,12 @@ static const char *module_attach(ModuleImage *candidate,unsigned slot,Device *ta
     *candidate=(ModuleImage){0};
     if(!slot){modules.slot[m->index]=m;modules.count++;}
     desk.dirty=1;
+#ifndef NATIVE_USB_MODULES
+    if(m->image.request.modes){
+        why=module_irq_start(m);
+        if(why)return module_retire(m)?why:"Interrupt release pending. Retry unload.";
+    }
+#endif
     *bound=m;
     return NULL;
 }
@@ -165,6 +210,9 @@ static const char *module_run(unsigned slot){
     Module *m=module_get(slot);
     if(!m)return "Unknown driver slot.";
     if(power_pending||modules.locked)return "Driver is busy.";
+#ifndef NATIVE_USB_MODULES
+    if(m->draining)return "Interrupt release pending. Retry unload.";
+#endif
     modules.locked=1;
 #ifdef NATIVE_USB_MODULES
     const char *why=module_usb_call(m,ND_REQUEST);
@@ -184,16 +232,15 @@ static const char *module_unload(unsigned slot){
     if(!m)return "Unknown driver slot.";
     if(modules.locked)return "Driver service busy.";
     modules.locked=1;
-    module_retire(m);
+    int ok=module_retire(m);
     modules.locked=0;
-    return "Driver unloaded.";
+    return ok?"Driver unloaded.":"Interrupt release pending. Retry unload.";
 }
-// Called before power handoff. All callbacks are synchronous, so every
-// binding is detached before this returns.
+// Block power handoff while any device still owns a route.
 static int module_shutdown(void){
     if(modules.locked)return 0;
     modules.locked=1;
     for(unsigned i=0;i<MAX_DEVICES;i++)if(modules.slot[i])module_retire(modules.slot[i]);
     modules.locked=0;
-    return 1;
+    return !modules.count;
 }

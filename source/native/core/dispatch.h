@@ -33,6 +33,7 @@ static int engine_turn(int resume){
         if(saving&&power_pending)return 0;
     }
     if(power_pending){power_service();return 0;}
+    if(module_pending)module_irq_dispatch();
     if(app_ready()&&app_can_run(timers.head?ticks():0)){
         // Alternate when both hosts have work. Never run two app events
         // on a single foreground turn, even after a burst of key presses.
@@ -94,7 +95,7 @@ static UINT64 engine_delay(UINT64 now,UINT64 until,UINT64 lease_due){
     if(power_runnable()||remote_call.ready||trial.due||
        (!power_active&&pending_settings.due&&!desktop_job.run))return 0;
     if(!power_pending){
-        if(refresh_status||paint_charts||(app_ready()&&app_can_run(now)))return 0;
+        if(module_pending||refresh_status||paint_charts||(app_ready()&&app_can_run(now)))return 0;
         if(web_state==WEB_PENDING||catalogue_ready()||desktop_runnable())return 0;
     }
     Engine e={now,timer_delay(now,hz)};
@@ -155,9 +156,9 @@ int lab_service(int resume){
     return 1;
 }
 void lab_wait(uint64_t tcp_us){
-    tcp_us=tcp_retry(tcp_us);
-    if(!tcp_us)return;
-    UINT64 now=ticks(),tcp=now+ticks_us(tcp_us<1000000?tcp_us:1000000);
+    // A full TX ring requests a completion interrupt. Keep genuine TCP deadlines.
+    if(!tcp_us&&!tx_blocked)return;
+    UINT64 now=ticks(),tcp=tcp_us?now+ticks_us(tcp_us<1000000?tcp_us:1000000):0;
     tcp_due=tcp;
     UINT64 delay=engine_delay(now,tcp,lease_due);
     engine_idle(now,delay,1);

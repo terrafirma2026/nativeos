@@ -73,11 +73,11 @@ static __attribute__((cold)) int device_irq_available(const Device *d,IrqCaps *c
 }
 // Bind a driver's MSI-X slots to one service vector, or use one MSI.
 // Zero slots explicitly requests conventional MSI. Never take a live route.
-static __attribute__((cold)) int device_vectors(Device *d,UINT16 vector,unsigned slots){
+static __attribute__((cold)) int device_messages(Device *d,UINT16 vector,unsigned slots,int allow_msi){
     unsigned id=irq_target(0);
     IrqCaps caps;
     if(id>=255||vector<32||vector>=255||slots>2048||!device_irq_available(d,&caps)||
-       (pci_read(d->key,4)&6)!=6)return 0;
+       !(pci_read(d->key,4)&2))return 0;
     UINT32 key=d->key;
     unsigned x=d->msix,m=d->msi;
     volatile UINT32 *table=msix_span(d,caps.msix,0,slots);
@@ -95,7 +95,7 @@ static __attribute__((cold)) int device_vectors(Device *d,UINT16 vector,unsigned
         pci_write16(key,x+2,c);
         return 0;
     }
-    return m?msi_install(key,m,caps.msi>>16,id,vector):0;
+    return allow_msi&&m?msi_install(key,m,caps.msi>>16,id,vector):0;
 }
 static __attribute__((cold)) int device_interrupts(Device *d,unsigned mode,unsigned slots,int enable){
     if(!d)return 0;

@@ -31,7 +31,7 @@ static void vnet_open(Device *d){
     virt.common=c;
     virt.config=v.config;
     pci_write16(nic_key,4,cmd|0x406);
-    if(!device_irq_start(d,VECTOR_ETHER,1,&msi_live)||msi_live!=IRQ_MSIX)goto cancel;
+    if(!device_msix_start(d,VECTOR_ETHER,&msi_live))goto cancel;
     c->vector=0;
     if(c->vector||!virtio_queue(&v,&virt.rx,0,NR)||!virtio_queue(&v,&virt.tx,1,NT))goto cancel;
     dma_coherent=1;

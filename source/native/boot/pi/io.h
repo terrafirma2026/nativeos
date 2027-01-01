@@ -42,7 +42,7 @@ static int usb_irq_start(Device *d,unsigned *mode,IntxSource *pin,volatile UINT3
     iman=reg;
     if(!pi_intx(1)){iman=NULL;return 0;}
     pin->line=pi_host.irq;
-    *mode=1;
+    *mode=IRQ_INTX;
     pci_write16(d->key,4,pci_read(d->key,4)&~0x400u);
     return !(pci_read(d->key,4)&0x400);
 }
@@ -85,5 +85,5 @@ static void pi_io_start(void){
         end=ticks()+ticks_ms(100);
         if(!io_submit(&job,header_step,&end,&job))pi_header_done(1);
     }
-    if(pi_host.cfg)usb_online(&pi_host.endpoint,1,pi_host.index);
+    if(pi_host.cfg)usb_online(&pi_host.endpoint,&pi_host.endpoint,pi_host.index);
 }

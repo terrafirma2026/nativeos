@@ -138,7 +138,7 @@ static void check_drivers(void){
     command(load);assert(!driver_calls&&!loaded);
     nx_fixture(18);
     file[0]=0;command(load);file[0]='N';
-    assert(!strcmp(last_line(),"Invalid NX64 image."));
+    assert(!strcmp(last_line(),"Wrong architecture or invalid image."));
     changed=1;command(load);changed=0;
     assert(!driver_calls&&!loaded);
     command(load);
@@ -178,7 +178,7 @@ static void check_nx64(void){
     nx_fixture(NX64_CAP);
     assert(!nx64_image(file,NX64_CAP+1,&entry_offset)&&nx64_image(file,NX64_CAP,&entry_offset));
     command("app run /efi/a.nx64");command("app run /workspace/../a.nx64");
-    assert(!strcmp(last_line(),"Choose a .nx64 program under Home."));
+    assert(!strcmp(last_line(),"Choose a " DRIVER_EXT " file under Home."));
     size=NX64_CAP+1;command(run);
     nx_fixture(18);directory=1;command(run);directory=0;
     no_pages=1;command(run);no_pages=0;
@@ -186,7 +186,7 @@ static void check_nx64(void){
     for(unsigned i=0;i<4;i++){file[i]^=1;command(run);file[i]^=1;}
     file[7]=0;command(run);file[7]=128;
     file[8]=0;command(run);file[8]='N';
-    assert(!strcmp(last_line(),"Invalid NX64 image."));
+    assert(!strcmp(last_line(),"Wrong architecture or invalid image."));
     changed=1;command(run);changed=0;
     short_read=1;command(run);short_read=0;
     close_error=1;command(run);close_error=0;

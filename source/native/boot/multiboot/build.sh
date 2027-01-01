@@ -8,7 +8,7 @@ ld -m elf_x86_64 -T "$mb/link.ld" -o "$D/native-x86-64.elf" --gc-sections --wrap
     "$D/start64.o" "$D/native64.o" "${libs[@]}" "$(gcc -print-libgcc-file-name)"
 
 # Compile the same freestanding sources for i686. No x64 objects, SSE or EFI ABI.
-ia32=("${common[@]}" -m32 -march=i686 -mno-sse -mno-sse2 -DNATIVE_MSI_REQUIRED -DNATIVE_PORTABLE
+ia32=("${common[@]}" -m32 -march=i686 -mno-sse -mno-sse2 -DNATIVE_PORTABLE
       -U_FORTIFY_SOURCE -Os -I. -I"$D" -fshort-wchar -Werror=implicit-function-declaration)
 build_drivers i686 "$D/drivers32" "${ia32[@]}"
 objects=()

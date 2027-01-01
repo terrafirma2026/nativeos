@@ -71,8 +71,7 @@ static void wifi_probe(void){
         {QUZ_PCI,"Intel QuZ",quz_probe,quz_load,quz_join,quz_stop,quz_queue,quz_service},
     };
     if(radio_device)return;
-    for(unsigned i=0;i<device_count;i++){
-        Device *d=devices+i;
+    for(Device *d=pci_first(PCI_NETWORK);d;d=pci_next(d)){
         if((d->class_rev>>8)!=0x028000)continue;
         for(unsigned j=0;j<sizeof drivers/sizeof drivers[0];j++){
             if(radio_bind(drivers+j,d))return;

@@ -10,6 +10,8 @@
 typedef struct __attribute__((packed)){UINT16 limit;UINT64 base;} TablePtr;
 static UINT32 bsp_vectors[256][4] __attribute__((aligned(16)));
 extern void intx_vector(void);
+extern UINT8 module_vectors[][16];
+volatile UINT32 module_pending;
 static TablePtr native_table,firmware_table;
 volatile UINT32 device_pending,irq_waiting;
 volatile UINT64 irq_stamp;
@@ -117,6 +119,8 @@ static void clock_begin(void){
     if(!cs||!old.base||old.limit<511)return;
     cp((UINT8 *)bsp_vectors,(UINT8 *)(UINTN)old.base,512);
     for(unsigned i=32;i<256;i++)bsp_gate(i,cs,other_vector);
+    for(unsigned i=0;i<MODULE_VECTORS;i++)
+        set_gate(bsp_vectors[VECTOR_MODULE+i],cs,(UINTN)module_vectors[i]);
     bsp_gate(VECTOR_CLOCK,cs,clock_vector);
     bsp_gate(VECTOR_WORKER,cs,worker_vector);
     bsp_gate(VECTOR_WIFI,cs,wifi_vector);

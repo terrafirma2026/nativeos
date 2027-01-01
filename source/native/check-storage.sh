@@ -32,7 +32,9 @@ case ${NATIVE_VM_IOMMU:-} in
   *) echo "NATIVE_VM_IOMMU must be intel or amd" >&2; exit 2 ;;
 esac
 if [[ -n $signature ]]; then
-  iommu=(-device "$NATIVE_VM_IOMMU-iommu")
+  # Remapped systems reject legacy INTx. This extra controller must stay
+  # offline without holding up the ten interrupt-capable hosts.
+  iommu=(-device "$NATIVE_VM_IOMMU-iommu" -device nec-usb-xhci,addr=0x14,msi=off,msix=off)
   sed -i "1i#define VM_IOMMU \"$signature\"" "$d/native.c"
 fi
 # Keep all GPT and FAT validation, but pin the disposable VM build to a
@@ -203,6 +205,7 @@ print("PASS desktop and remote reads simultaneously outstanding on different cor
 print("PASS live-file power cancellation, asynchronous USB flush, host halt and NVMe shutdown acknowledgement")
 print("PASS 10 keyboard disconnect/reconnect cycles with actual IRQ wakes and DMA reclamation")
 print("PASS Device Manager hierarchy, hub child and 10 live tree removal / insertion cycles")
+if os.environ.get("NATIVE_VM_IOMMU"): print("PASS unavailable xHCI isolated before ring allocation")
 print("PASS ten independent xHCI controllers, overlapping ports, peer removal and disks on separate controllers")
 print("PASS five USB hub tiers, nineteen devices, branch removal, DMA release and re-enumeration")
 print("PASS USB mouse movement, visible cursor and About wheel")
@@ -213,6 +216,7 @@ print("PASS 10 ns request skips idle wait, cancellation and preserved deadline a
 if os.environ.get("NATIVE_VM_IOMMU"): print("PASS active DMA translation, inherited root, QuZ buffer map and release, device ownership and revocation",os.environ["NATIVE_VM_IOMMU"])
 print("PASS timers on",os.environ.get("NATIVE_VM_CPUS","4"),"CPUs, busy-core IRQ, timer preemption of Ethernet ISR and active wait race")
 print("PASS live OVMF boot order, nested IRQs inside a simulated variable read and interrupt flag restoration")
+print("PASS installed PCI drivers, independent EDU MSI delivery and unload")
 print("PASS shared INTx gates, simultaneous sources, stale vector and targeted worker IRQ with simulated registers")
 print("PASS single detached reset, independent timer progress and terminal timeout without a parked task")
 print("PASS worker reply interrupts, concurrent AP jobs, speed change, stops and timed completion")

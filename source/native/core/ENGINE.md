@@ -42,21 +42,35 @@ allocation goes straight back to the allocator.
 
 ## PCI interrupt routing
 
+The [PCI inventory](../platform/pci_index.h) indexes the enumerated functions
+by base class. Built-in and installed drivers use that inventory. A driver
+with a partial class mask searches all functions. The driver engine owns
+binding and startup. Device Manager reads the resulting bindings.
+
 The [PCI interrupt engine](interrupts/routes.h) owns routing and teardown.
 RTL8168H and Intel 8265 request MSI. HDA, AHCI and xHCI request one
-MSI-X slot with MSI fallback. NVMe prepares its admin route before
-creating queues and arms it afterwards. Additional queue slots use the
+MSI-X slot with MSI fallback. VirtIO network and display require MSI-X.
+NVMe prepares its admin route before
+creating queues and arms it before Identify. Additional queue slots use the
 same [CPU identity check](interrupts/target.h) as INTx. A worker's slot
 stays masked until its queue pair exists.
+
+[Installed PCI drivers](../drivers/modules/README.md#request-pci-interrupts)
+use the same route selection and release code on x86-64. The interrupt
+handler sets one bit per owner. Core 0 dispatches one pending owner per
+turn without scanning driver slots or calling installed code in the ISR.
 
 Drivers keep their sources quiet during setup and acknowledge device
 causes before releasing DMA buffers. After stopping a device, use
 `irq_stop` to retire its route. A failed release preserves ownership
-for retry. Switching to timer recovery does not release a route.
+for retry. A failed interrupt setup leaves the device offline.
 
 [QuZ](../drivers/wifi/quz/README.md) uses two MSI-X slots or a single MSI.
-QuZ and xHCI can also share a level-triggered INTx pin on core 0. The
-[INTx engine](interrupts/intx.h) accepts an explicit core for each line.
+On x64, QuZ and xHCI can share a level-triggered INTx pin on core 0.
+A stopped xHCI host may try that pin only after confirming that both
+message routes are inactive. i686 requires MSI-X or MSI. Pi 4 routes
+the PCIe line through the GIC.
+The [INTx engine](interrupts/intx.h) accepts an explicit core for each line.
 Devices sharing the line must agree on its destination. Other lines may
 target online workers with their own IDT gates and DMA queue wake counters.
 Each gate checks its core's active sources and masks only requesting
@@ -256,9 +270,19 @@ one interruptible wait and return to the top. An early interrupt leaves the
 same absolute limit in force. A new timer cannot extend the deferral. The
 executor honours earlier device, TCP and lease deadlines and never defers
 with a borrowed receive buffer. A newly signalled USB event can stay queued
-until the imminent timer. Each host retains its own IRQ count. A known USB
-backlog, earlier host timeout or earlier key repeat still takes precedence.
+until the imminent timer. Known USB work, earlier host timeouts and earlier
+key repeats still take precedence.
 During ordinary idle even a single new USB interrupt ends the wait.
+
+The USB dispatcher snapshots the shared IRQ count before draining the
+controllers. A notification arriving during dispatch triggers another turn.
+Only changes to topology deadlines or task ownership invalidate the cached
+earliest USB deadline. Pending callbacks can run without scanning rings.
+An interrupt-backed transfer waits for its notification or absolute timeout,
+with a final check at the boundary. Every xHCI host needs an armed interrupt
+route and a notified startup command. A failed host stays offline.
+The I/O dispatcher folds each owner's requested delay into one wake
+during its normal pass, so idle entry never walks the work list again.
 
 Only an executor that can perform this wait enables early display yields.
 It rechecks the next deadline before sampling status and before starting
@@ -364,9 +388,8 @@ contiguous workspace reads. One submission doorbell publishes the group.
 Match the queue, phase and command ID for each completion, including across
 wraparound. A command error still requires draining its siblings. A missing
 or invalid completion quarantines the group. Writes, boot reads and EFI
-partition access retain one command at a time. A 10 ms interrupt watchdog
-bounds each of the first three waits. Recovery checks the queue at 20 Âµs
-intervals within a two-second deadline. A completion at the boundary wins.
+partition access retain one command at a time. After the submission check, the owner
+waits for a vector or its two-second deadline. A completion at the boundary wins.
 
 ## DMA transactions
 
@@ -493,7 +516,7 @@ independent control tasks yield to their own task record.
 | USB | Drain up to 32 events per host per pass. Rotate one topology action across hosts, slots and ports | One action can include multiple serial control transfers. Only confirmed Disable Slot releases pages |
 | HD Audio | Check timers every 256 generated frames or 256 captured samples | The codec and stream teardown share one ownership lock |
 | Wi-Fi | Desktop scan verification yields every 256 bytes, DMA preparation every 4 KiB | One owner consumes radio replies |
-| Ethernet | Service the next TCP deadline and ready packets. Enable TX interrupts while waiting for a descriptor | A missing TX wake or NIC without MSI gets a 100 Âµs retry |
+| Ethernet | Service the next TCP deadline and ready packets. Enable TX interrupts while waiting for a descriptor | TX credit waits for the interrupt or an existing protocol deadline |
 | Desktop | Handle up to eight safe events in order and draw one frame from cached state | An action needing a device, file or command at the head of the queue defers later input |
 | Files | Limit SFTP transfers to 32 KiB per turn and FAT seeks to 128 clusters per step. Give other work a turn after eight listing steps | Metadata changes share a volume window and NTFS uses one allocator |
 | Read-only checks | Return to the SSH executor after a paired NVMe/USB read or a bounded exFAT audit step | The audit pins one mount and aborts on removal |
@@ -523,11 +546,9 @@ correct bit within the directory index bitmap byte.
 With Realtek MSI active, a clear interrupt status and an empty receive ring
 allow timer-only turns to skip link register reads. Each turn still checks
 both DMA cursors and the network interrupt count. A blocked transmitter, new
-packet, interrupt or expired deadline ends this shortcut. The deadline is
-bounded by the lease deadline and the next PHY check. A network event
-requires an interrupt status read, including the link change bit. With MSI
-the link speed register is sampled at most 100 ms apart even in continuous
-traffic. Unrelated timer interrupts cannot postpone this check.
+packet, interrupt or expired lease ends this shortcut. Link changes use
+the interrupt status bit. During traffic the driver also checks the PHY
+speed after 100 ms. An idle link schedules no periodic PHY wake.
 For a single ready RX descriptor with transmit credit and a valid PHY check,
 the driver acknowledges RX only and flushes the posted write with the link
 status read. Interrupt generation and both DMA cursors are checked again

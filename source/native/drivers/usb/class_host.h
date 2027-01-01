@@ -5,7 +5,7 @@ enum { USB_EXTERNAL=256 };
 static inline unsigned usb_class_id(const XSlot *s){return s->vid|(s->pid<<16);}
 static void usb_class_wake(void *owner){
     XSlot *s=owner;
-    if(!s->retiring)s->class_due=s->host->due=1;
+    if(!s->retiring){s->class_due=1;xdeadline(s->host,1);}
 }
 static void *usb_class_page(void *owner,unsigned pages){
     if(!pages)return xpage(NULL,1);

@@ -95,16 +95,15 @@ static void identify(void){
 }
 static void shared_controller(void){
     Device d={.length={[5]=4096}};
-    int irq=1;
     reg_set(AHCI_PI,1|(1u<<ahci.index));
     reg_set(0x100+PX_CMD,PX_FRE);
-    assert(!ahci_peers(&d,0,&irq)&&reg_get(0x100+PX_CMD)==PX_FRE);
+    assert(!ahci_peers(&d,0)&&reg_get(0x100+PX_CMD)==PX_FRE);
     reg_set(0x100+PX_CMD,0);reg_set(0x100+PX_CI,1);
-    assert(!ahci_peers(&d,0,&irq)&&reg_get(0x100+PX_CI)==1);
+    assert(!ahci_peers(&d,0)&&reg_get(0x100+PX_CI)==1);
     reg_set(0x100+PX_IE,1);
-    assert(ahci_peers(&d,1,&irq)&&!irq&&reg_get(0x100+PX_IE)==1);
-    d.length[5]=256;irq=1;
-    assert(!ahci_peers(&d,0,&irq)&&!irq);
+    assert(!ahci_peers(&d,1)&&reg_get(0x100+PX_IE)==1);
+    d.length[5]=256;
+    assert(!ahci_peers(&d,0));
 }
 int main(void){
     identify();

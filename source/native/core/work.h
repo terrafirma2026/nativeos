@@ -5,11 +5,11 @@ typedef struct IoWork {
     struct IoWork *next;
     IoStep step;
     void *ctx,*owner;
-    UINT64 due;
     int result;
 } IoWork;
 static IoWork *io_work;
 static IoWork *io_incoming;
+static UINT64 io_due;
 static void *io_granted;
 static int io_in_task,io_again;
 // Test before a doorbell or destructive probe. A running task may use
@@ -34,22 +34,23 @@ static int io_submit(IoWork *w,IoStep step,void *ctx,void *owner){
     IoWork **queue=io_granted?&io_incoming:&io_work;
     if(io_granted)for(IoWork *p=io_incoming;p;p=p->next)
         if(p==w||p->owner==owner)return 0;
-    *w=(IoWork){*queue,step,ctx,owner,0,IO_PENDING};
+    *w=(IoWork){*queue,step,ctx,owner,IO_PENDING};
+    io_due=0;
     *queue=w;
     return 1;
 }
-// A due value of zero means newly submitted. The owner has not supplied
-// a deadline yet. Never inherit a different device's short retry interval.
+// Collect the earliest wake during dispatch. A submission or a completed
+// dependency makes the list runnable until the next pass.
 static inline UINT64 io_window(UINT64 now,UINT64 delay){
     if(io_again)return 0;
-    for(IoWork *w=io_work;w&&delay;w=w->next)
-        delay=w->due?remaining(now,delay,w->due):0;
-    return delay;
+    if(!io_work)return delay;
+    return io_due?remaining(now,delay,io_due):0;
 }
 static void io_advance(Engine *e){
     io_again=0;
     IoWork **at=&io_work;
     int finished=0;
+    UINT64 next=INT64_MAX;
     while(*at){
         IoWork *w=*at;
         Engine turn={e->now,INT64_MAX};
@@ -62,8 +63,7 @@ static void io_advance(Engine *e){
             w->result=rc;
             finished=1;
         }else{
-            w->due=turn.now+turn.delay;
-            if(turn.delay<e->delay)e->delay=turn.delay;
+            if(turn.delay<next)next=turn.delay;
             at=&w->next;
         }
     }
@@ -76,8 +76,7 @@ static void io_advance(Engine *e){
         io_work=p;
         io_again=1;
     }
-    if(finished||io_again){
-        e->delay=0;
-        if(io_work)io_work->due=0;
-    }
+    if(finished||io_again)next=0;
+    io_due=next?e->now+next:0;
+    if(next<e->delay)e->delay=next;
 }

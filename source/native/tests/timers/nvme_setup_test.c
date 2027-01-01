@@ -68,6 +68,10 @@ static UINT64 pages_get(unsigned n,int low){
     assert(n==NV_PAIR_PAGES&&low&&allocated<=3);
     return allocated<capacity?(UINTN)pool[allocated++]:0;
 }
+static UINT64 pages_aligned(unsigned n,int low,unsigned align){
+    assert(align==1);
+    return pages_get(n,low);
+}
 static void pages_put(UINT64 dma){(void)dma;assert(0);}
 #include "core/memory/dma_pages.h"
 #include "drivers/nvme/nv_irq.h"
@@ -82,6 +86,8 @@ static int complete_admin(IoRequest *r){
     cq[2]=c->tail;
     cq[3]=(c->cid+(commands==bad_tag))|(c->phase<<16)|((commands==fail_at)<<17);
     Engine e={ticks(),hz};
+    assert(io_resume(r,&e)==IO_PENDING); // A different device woke the CPU.
+    nv_irqs++;
     return io_resume(r,&e);
 }
 static void fixture(void){
@@ -109,11 +115,12 @@ static void fixture(void){
 static void begin(void){
     nv_prepare_irq();
     assert(nv_prepared==2&&table[0][3]==1);
+    nv.stage=9;nvme_events();nv.stage=12;
     assert(nv_negotiate());
     assert(execute_nv(CREATE_CQ,0));
     nv.stage=13;
     assert(execute_nv(CREATE_SQ,0));
-    nvme_events();nv.stage=20;
+    nv.stage=20;
     assert(nv_irq_mode==2&&!table[0][3]);
 }
 static int mock_read(uint32_t rel,unsigned count,uint8_t *buf){
@@ -141,6 +148,9 @@ static void check_routes(void){
     fixture();config[16]=17;
     assert(!device_vectors(&device,VECTOR_WIFI,2));
     device.msi=80;config[20]=5;
+    device.length[2]=0;
+    assert(!device_msix_start(&device,VECTOR_GPU,&mode)&&!mode&&config[20]==5);
+    device.length[2]=sizeof table;
     assert(device_vectors(&device,VECTOR_WIFI,2)==IRQ_MSI&&!table[0][0]);
     assert(device_interrupts(&device,IRQ_MSI,0,0)&&config[20]==5);
     config[16]|=1u<<31;
@@ -187,7 +197,7 @@ int main(void){
     nv_irq_mode=0;
     assert(storage_irq_stop()&&!nv_prepared&&device_irq_available(&device,NULL));
     assert(!device_queue_vector(&device,1,1));
-    puts("PASS PCI IRQ owner validation, dropped teardown, retry and timer recovery shutdown");
+    puts("PASS PCI IRQ owner validation, dropped teardown, retry and masked route shutdown");
     worker_count=0;fixture();begin();assert(!nv_admin.requested&&!nv_setup_workers());
     worker_count=1;fixture();begin();assert(nv_admin.requested==1&&nv_setup_workers()==1);
     worker_count=3;

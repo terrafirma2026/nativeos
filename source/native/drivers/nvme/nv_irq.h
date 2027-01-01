@@ -1,8 +1,7 @@
 // The admin and first I/O queue use vector index 0 on the boot CPU.
 // An optional extra pair needs both its own doorbells and an MSI-X slot.
 static unsigned nv_prepared;
-// Timer recovery can clear nv_irq_mode while the NVMe route remains
-// installed. AHCI only uses nv_irq_mode. Release after shutdown completes.
+// Also release a masked route if startup failed before controller ready.
 static int storage_irq_stop(void){
     unsigned *mode=nv_prepared?&nv_prepared:&nv_irq_mode;
     if(!irq_stop(pci_device(nv.pci),mode,NULL))return 0;
@@ -24,7 +23,7 @@ static int nv_doorbell_fits(const Device *d,unsigned core){
 static void nv_prepare_irq(void){
     Device *d=pci_device(nv.pci);
     if(!d||d->id!=nv.id||pci_base(d,0)!=nv.mmio)return;
-    nv_prepared=device_vectors(d,VECTOR_NV,1);
+    nv_prepared=irq_prepare(d,VECTOR_NV,1,NULL,NULL,NULL,NULL);
     if(nv_prepared!=IRQ_MSIX)reg_set(0x0c,~0u);
     else if(clock_ready&&worker_count){
         for(unsigned core=1;core<=worker_count&&core<=NV_PAIR_WORKERS;core++){
@@ -34,7 +33,7 @@ static void nv_prepare_irq(void){
     }
 }
 static void nvme_events(void){
-    if(nv.stage!=13||!clock_ready||!nv_prepared)return;
+    if(nv.stage!=9||!clock_ready||!nv_prepared)return;
     Device *d=pci_device(nv.pci);
     if(!irq_arm(d,&nv_prepared,1,NULL))return;
     if(nv_prepared==IRQ_MSI)reg_set(0x10,1);

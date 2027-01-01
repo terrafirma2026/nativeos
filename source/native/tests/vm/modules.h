@@ -17,6 +17,47 @@ static void vm_driver_build(const char *example,const char *source){
     note_reset();
     desktop_key(HID_W,MOD_CTRL);vm_elapsed_pump();
 }
+// QEMU EDU raises a real MSI on a write to 0x60. The loaded driver,
+// rather than the test harness, reads and acknowledges the cause.
+static void vm_module_irq(void){
+    vm_driver_build("example edu",
+        "#include <driver.h>\nint main(void){"
+        "driver_bind(ND_PCI,\"EDU IRQ\");driver_match(0x1234,0x11e8);"
+        "driver_pci_irq(ND_IRQ_MSI,0,0,0);unsigned e=driver_event();"
+        "if(e==ND_IDENTIFY)return 0;"
+        "if(e==ND_ATTACH){driver_state[0]=driver_pci_info()->bar_lo;return !driver_state[0];}"
+        "volatile unsigned *bar=(volatile unsigned *)(unsigned long long)driver_state[0];"
+        "if(e==ND_IRQ_READY)return driver_input()!=ND_IRQ_MSI;"
+        "if(e==ND_REQUEST)bar[24]=1;"
+        "if(e==ND_IRQ||e==ND_DETACH){unsigned cause=bar[9];bar[25]=cause;"
+        "if(e==ND_IRQ&&cause==1)driver_state[1]++;}"
+        "return 0;}");
+    terminal_driver("load " VM_MODULE);
+    terminal_driver("load " VM_MODULE);
+    Module *a=module_get(1),*b=module_get(2);
+    if(!a||!b||a->irq!=IRQ_MSI||b->irq!=IRQ_MSI||a->channel==b->channel)
+        stop(term.lines[(term.written+95)%96]);
+#ifdef VM_IOMMU
+    DmaDomain *domain[2]={vm_domain(a),vm_domain(b)};
+    if(domain[0]==domain[1]||!vm_mapped(domain[0],a->image.space.scratch)||
+       !vm_mapped(domain[1],b->image.space.scratch))stop("VM IRQ DMA domain");
+#endif
+    for(unsigned i=0;i<2;i++){
+        Module *m=i?b:a;
+        terminal_driver(i?"run 2":"run 1");
+        UINT64 until=ticks()+ticks_ms(150);
+        while(module_get(i+1)==m&&!module_mail(&m->image)->state[1]&&tick_before(ticks(),until))
+            engine_dispatch();
+        if(module_get(i+1)!=m||module_mail(&m->image)->state[1]!=1||
+           (!i&&module_mail(&b->image)->state[1]))stop("VM PCI interrupt delivery");
+        terminal_driver(i?"unload 2":"unload 1");
+        if(module_get(i+1))stop("VM PCI interrupt unload");
+#ifdef VM_IOMMU
+        if(domain[i]->root||domain[i]->users||dma_guard.failed)stop("VM IRQ DMA release");
+#endif
+    }
+    if(modules.count||ws_change(13,VM_MODULE,NULL))stop("VM PCI interrupt cleanup");
+}
 static void vm_modules(void){
     vm_driver_build("example pci",NULL);
     terminal_driver("load " VM_MODULE);
@@ -110,6 +151,7 @@ static void vm_modules(void){
     terminal_driver("run 1");
     if(module_shutdown()!=1||module_get(1)||modules.count||
        available!=before||ws_change(13,VM_MODULE,NULL))stop("VM driver release");
+    vm_module_irq();
     vm_driver_build("example sata",NULL);
     terminal_driver("load " VM_MODULE);
     a=module_get(1);

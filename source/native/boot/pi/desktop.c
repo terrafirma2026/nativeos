@@ -46,9 +46,14 @@ static unsigned hw_pci_count(void){return pi_count;}
 static PciInfo hw_pci(unsigned i){
     if(i>=pi_count)return (PciInfo){0};
     PiDevice *p=pi_device+i;
-    const char *driver=pi_host.cfg&&i==pi_host.index&&xhost_count&&xhosts[0].state==X_RUNNING?"xHCI":p->driver;
-    return (PciInfo){.address=i,.id=p->id,.cls=p->cls,.driver=driver,.irq=p->irq,
-        .status=driver?DEVICE_DETECTED:DEVICE_UNBOUND};
+    PciInfo info={.address=i,.id=p->id,.cls=p->cls,.driver=p->driver,.irq=p->irq,
+                  .status=p->driver?DEVICE_DETECTED:DEVICE_UNBOUND};
+    if(pi_host.cfg&&i==pi_host.index&&xhost_count){
+        info.driver="xHCI";info.ports=xhosts[0].ports;
+        info.status=xhosts[0].state==X_RUNNING?DEVICE_RUNNING:DEVICE_STOPPED;
+        info.reason=xirq_error(xhosts[0].state);
+    }
+    return info;
 }
 static void sample_workers(uint64_t elapsed);
 #include "ui/adapters/foreground.h"

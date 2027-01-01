@@ -38,18 +38,17 @@ static int driver_bind_usb(XSlot *s,const UsbConfig *cfg,unsigned value){
     return ready;
 }
 
-static __attribute__((cold)) void usb_online(Device *devices,unsigned device_count,unsigned first){
+static __attribute__((cold)) void usb_online(Device *base,Device *head,unsigned first){
     if(xhosts||usb_closing)return;
     unsigned n=0;
-    for(unsigned i=0;i<device_count;i++)if((devices[i].class_rev>>8)==0x0c0330)n++;
+    for(Device *d=head;d;d=pci_next(d))if((d->class_rev>>8)==0x0c0330)n++;
     if(!n)return;
     xhosts=xpage(NULL,(n*sizeof(*xhosts)+4095)/4096);
     if(!xhosts)return;
-    for(unsigned i=0;i<device_count;i++){
-        Device *d=devices+i;
+    for(Device *d=head;d;d=pci_next(d)){
         if((d->class_rev>>8)!=0x0c0330)continue;
         XHost *hc=xhosts+xhost_count++;
-        hc->dev=d;hc->controller=first+i;hc->state=1;
+        hc->dev=d;hc->controller=first+(unsigned)(d-base);hc->state=X_DISCOVERED;
     }
     usb_starting=n;
     // io_submit prepends tasks. Queue in reverse PCI order for cold boot.
@@ -57,7 +56,7 @@ static __attribute__((cold)) void usb_online(Device *devices,unsigned device_cou
         XHost *hc=xhosts+--n;
         if(!io_park)xonline(hc);
         else if(!task_start(&hc->task,hc,xonline_run)){
-            hc->state=0;usb_starting--;
+            hc->state=X_STOPPED;usb_starting--;
         }
     }
 }

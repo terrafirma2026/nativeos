@@ -134,8 +134,7 @@ static void vg_present(void){
 static void virtio_display_start(void){
     if(!clock_ready||gpu.kind!=GPU_LINEAR||gpu_count!=1||outputs.count>1||screen.red_first)return;
     Device *d=NULL;
-    for(unsigned i=0;i<device_count;i++){
-        Device *p=devices+i;
+    for(Device *p=pci_first(PCI_DISPLAY);p;p=pci_next(p)){
         if(p->id==0x10501af4&&p->class_rev>>8==0x030000&&p->assigned&&p->msix&&
            pci_base(p,0)==(UINTN)screen.pixels){d=p;break;}
     }
@@ -151,7 +150,7 @@ static void virtio_display_start(void){
     volatile VCommon *c=vg.common=v.common;
     if(!virtio_agree(c,0))goto fail;
     pci_write16(d->key,4,vg.command|0x406);
-    if(!device_irq_start(d,VECTOR_GPU,1,&vg.irq)||vg.irq!=IRQ_MSIX||
+    if(!device_msix_start(d,VECTOR_GPU,&vg.irq)||
        !virtio_queue(&v,&vg.q,0,VG_DEPTH))goto fail;
     if(!virtio_ready(c)||!vg_setup(VG_INFO,NULL,0)||!m->reply.heads[0].enabled)goto fail;
     uint32_t create[]={1,2,screen.width,screen.height}; // B8G8R8X8_UNORM

@@ -3,6 +3,8 @@ static void usb_host_report(Report *r,Device *d){
     XHost *hc=xhost_for(d);
     SAY("xHCI ");bdf(r,d);
     if(!hc){SAY(" | inactive\r\n");return;}
+    const char *error=xirq_error(hc->state);
+    if(error){SAY(" | unavailable | ");SAY(error);ENDL();return;}
     if(hc->state!=X_RUNNING){SAY(" | stopped at stage ");DEC(hc->state);ENDL();return;}
     volatile UINT8 *p=hc->cap;
     unsigned n=hc->ports;
@@ -83,11 +85,12 @@ static void usb_host_report(Report *r,Device *d){
     }
 }
 static void usb_report(Report *r,int start){
-    if(start)usb_online(devices,device_count,0);
+    if(start)drivers_attach_usb();
     SAY("USB IRQs ");DEC(usb_irqs);ENDL();
     unsigned count=0;
-    for(unsigned i=0;i<device_count;i++)if((devices[i].class_rev>>8)==0x0c0330){
-        usb_host_report(r,devices+i);count++;
+    for(Device *d=pci_first(PCI_SERIAL_BUS);d;d=pci_next(d)){
+        if((d->class_rev>>8)!=0x0c0330)continue;
+        usb_host_report(r,d);count++;
     }
     if(!count)SAY("No xHCI controller\r\n");
 }
