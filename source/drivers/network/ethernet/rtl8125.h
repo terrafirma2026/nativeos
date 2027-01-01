@@ -1,5 +1,5 @@
 // RTL8125B, standard 16-byte descriptors, queue 0 and legacy INTA.
-// The firmware must have initialized the PHY. Never take over a running MAC.
+// Keep a negotiated link intact. Never take over a running MAC.
 #include "platform/types.h"
 #include "network/wire.h"
 #include "core/dma.h"
@@ -16,8 +16,10 @@ typedef struct {
     uintptr_t base;
     Area *area;
     unsigned irq,slot;
-    uint64_t reset;
+    uint64_t due;
     unsigned event;
+    uint16_t control,advertise,mbps;
+    uint8_t phase,writing,prepared;
 } RtlPort;
 static struct {
     RtlPort ports[2],*active;
@@ -34,6 +36,7 @@ static unsigned rtl_speed(const RtlPort *port){
     if(!(s&2)||s==65535)return 0;
     return s&1024?2500:s&16?1000:s&8?100:10;
 }
+#include "rtl8125_phy.h"
 static int rtl_irq(unsigned irq){
     for(unsigned i=0;i<net.count;i++){
         RtlPort *p=net.ports+i;
@@ -54,15 +57,16 @@ static int rtl_pending(void){
 }
 static uint64_t rtl_deadline(uint64_t due){
     for(unsigned i=0;i<net.count;i++){
-        uint64_t reset=net.ports[i].reset;
-        if(reset&&reset<due)due=reset;
+        uint64_t next=net.ports[i].due;
+        if(next&&next<due)due=next;
     }
     return due;
 }
 static void rtl_reset(RtlPort *p,uint64_t now){
     write32(p->base+0x38,0);
     *(volatile uint8_t *)(p->base+0x37)=16;
-    p->reset=now+hz/100;
+    p->phase=p->writing=p->mbps=0;
+    p->due=channel_deadline(now,(hz+99)/100);
 }
 static int rtl_attach(uintptr_t base,unsigned irq,unsigned slot){
     if(!base||base>UINT32_MAX-0x4fff||!irq||net.count==sizeof net.ports/sizeof *net.ports||
@@ -75,8 +79,8 @@ static int rtl_attach(uintptr_t base,unsigned irq,unsigned slot){
     rtl_reset(p,arm_ticks());
     return 1;
 }
-static int rtl_activate(RtlPort *p,unsigned speed,uint64_t now){
-    if(!p->area)p->area=net.allocate(0,sizeof(Area)/4096);
+static int rtl_activate(RtlPort *p,uint64_t now){
+    if(!p->area)p->area=net.allocate(p->slot,sizeof(Area)/4096);
     if(!dma_span32(p->area,sizeof(Area))||!arm_dma_window(p->area,sizeof(Area)))return 0;
     bar=p->base;
     for(unsigned j=0;j<6;j++)mac[j]=R8(j);
@@ -88,12 +92,17 @@ static int rtl_activate(RtlPort *p,unsigned speed,uint64_t now){
     R32(0x24)=0;R32(0x20)=(uintptr_t)ring->t;
     R32(0xe8)=0;R32(0xe4)=(uintptr_t)ring->r;
     R16(0xda)=RX_BYTES;
-    R32(0x40)=0x03000700;
-    R32(0x44)=0x4000070a; // unicast to this MAC and broadcast
     R8(0x50)=0;
-    net.active=p;net.mbps=speed;net.due=now;
+    dma_publish8(&R8(0x37),12);
+    if((R8(0x37)&0x1c)!=12){
+        R8(0x37)=16;
+        ring_cancel(); // keep this port's pages reserved
+        return 0;
+    }
+    R32(0x40)=0x03000780; // auto FIFO, unlimited burst
+    R32(0x44)=0x40000f0a; // 8-descriptor fetch, pause slot, unicast and broadcast
+    net.active=p;net.mbps=p->mbps;net.due=now;
     forget_lease();
-    R8(0x37)=12;
     R32(0x38)=RTL_EVENTS;
     return 1;
 }
@@ -101,7 +110,8 @@ static void rtl_disable(RtlPort *p){
     write32(p->base+0x38,0);
     gic_route(p->irq,0);
     arm_device[p->slot].driver=NULL;
-    p->irq=0;p->reset=0;
+    p->irq=0;p->due=0;p->mbps=0;
+    __atomic_store_n(&p->event,0,__ATOMIC_RELEASE);
 }
 static void rtl_step(void){
     if(!net.count||!net.allocate)return;
@@ -112,35 +122,34 @@ static void rtl_step(void){
         RtlPort *p=net.ports+i;
         if(!p->irq)continue;
         unsigned event=__atomic_exchange_n(&p->event,0,__ATOMIC_ACQUIRE);
-        if(p->reset){
-            if(now<p->reset)continue;
-            p->reset=0;
-            if(*(volatile uint8_t *)(p->base+0x37)&0x1c){rtl_disable(p);continue;}
+        if(p->due){
+            if(now<p->due)continue;
+            int ready=rtl_start_port(p);
+            if(ready<0){rtl_disable(p);continue;}
+            if(!ready)continue;
+            p->prepared=1;p->due=0;
             write32(p->base+0x3c,~0u);
             write32(p->base+0x38,RTL_LINK);
             arm_device[p->slot].driver="RTL8125B";
             event=RTL_LINK;
         }
-        if(p==net.active){
-            if(event&(RTL_LINK|RTL_FAULT)){
-                unsigned speed=rtl_speed(p);
-                if(!speed||(event&RTL_FAULT)){
-                    arm_link_down();
-                    ring_cancel();
-                    net.active=NULL;
-                    rtl_reset(p,now);
-                }else net.mbps=speed;
-            }
-            if(net.active)events=event;
+        if(event&RTL_LINK)p->mbps=rtl_speed(p);
+        if(p!=net.active)continue;
+        if(!p->mbps||(event&RTL_FAULT)){
+            arm_link_down();
+            ring_cancel();
+            net.active=NULL;
+            rtl_reset(p,now);
+        }else{
+            net.mbps=p->mbps;
+            events=event;
         }
     }
     if(!net.active){
         for(unsigned i=0;i<net.count;i++){
             RtlPort *p=net.ports+i;
-            if(!p->irq||p->reset)continue;
-            unsigned speed=rtl_speed(p);
-            if(!speed)continue;
-            if(rtl_activate(p,speed,now))break;
+            if(!p->mbps)continue;
+            if(rtl_activate(p,now))break;
             rtl_disable(p);
         }
         if(!net.active){

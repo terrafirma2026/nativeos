@@ -30,12 +30,12 @@ static int setup_filter(void){
 // Match the RTL8168H MAC initialization in r8168 and Linux r8169.
 // Only the XID 541 receive aggregation control and counters are touched.
 static UINT16 mac_read(UINT32 word){
-    R32(0xb0)=word<<15;
-    return (UINT16)R32(0xb0);
+    R32(RTL_MAC_OCP)=rtl_ocp(word,0,0);
+    return (UINT16)R32(RTL_MAC_OCP);
 }
 static void mac_write(UINT32 word,UINT16 value){
-    R32(0xb0)=0x80000000u|(word<<15)|value;
-    (void)R32(0xb0);
+    R32(RTL_MAC_OCP)=rtl_ocp(word,1,value);
+    (void)R32(RTL_MAC_OCP);
 }
 static void one_frame_mode(void){
     if(chip!=RTL_XID)stop("Unexpected RTL8168 revision");

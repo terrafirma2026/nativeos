@@ -1,8 +1,9 @@
 // OS-less RTL8168H link setup. Volatile registers only.
+#include "realtek_ocp.h"
 static int phyop(unsigned reg,int write,unsigned val){
     if(chip!=RTL_XID || reg>31)return -1;
-    R32(0xb8)=((0xa400u+2*reg)<<15)|(write?(0x80000000u|(val&65535)):0);
-    RegisterCheck r={&R32(0xb8),1u<<31,write?0:1u<<31,4,0};
+    R32(RTL_PHY_OCP)=rtl_ocp(RTL_MII+2*reg,write,val);
+    RegisterCheck r={&R32(RTL_PHY_OCP),RTL_OCP_FLAG,write?0:RTL_OCP_FLAG,4,0};
     if(!register_match(&r,NULL,ticks_ms(1),ticks_us(10)))return -1;
     return r.value&65535;
 }
