@@ -40,6 +40,13 @@ def frame():
     qmp("pmemsave",val=0x48000000,size=1024*768*4,filename=str(tmp/"frame"))
     return (tmp/"frame").read_bytes()
 
+def second_screen():
+    qmp("pmemsave",val=0x49000000,size=3264*600,filename=str(tmp/"secondary"))
+    data=(tmp/"secondary").read_bytes()
+    assert len(data)==3264*600 and any(data)
+    assert all(not any(data[j+3200:j+3264]) for j in range(0,len(data),3264))
+    return data
+
 def prop(node, name, kind, *values):
     subprocess.run(["fdtput","-t",kind,tree,node,name,*values],check=True)
 
@@ -47,6 +54,16 @@ with tempfile.TemporaryDirectory() as folder:
     tmp = Path(folder)
     log, tree = tmp/"serial", tmp/"virt.dtb"
     subprocess.run(base+["-M",machine+",dumpdtb="+str(tree)],check=True)
+    # Add the smaller head first. fdtput prepends siblings.
+    if not ohci:
+        extra="/chosen/framebuffer@49000000"
+        subprocess.run(["fdtput","-c",tree,extra],check=True)
+        prop(extra,"compatible","s","simple-framebuffer")
+        prop(extra,"reg","x","0","49000000","0","200000")
+        for key,value in (("width","800"),("height","600"),("stride","3264")):
+            prop(extra,key,"i",value)
+        prop(extra,"format","s","x8r8g8b8")
+        prop(extra,"status","s","disabled")
     fb = "/chosen/framebuffer@48000000"
     subprocess.run(["fdtput","-c",tree,fb],check=True)
     prop(fb,"compatible","s","simple-framebuffer")
@@ -86,6 +103,7 @@ with tempfile.TemporaryDirectory() as folder:
             devices+=["-device","qemu-xhci,addr=1,id=other"]
     else:
         add_host(tree,1)
+        prop(extra,"status","s","okay")
         add_host(tree,2)
         devices=["-device","qemu-xhci,addr=1,id=host","-device","usb-kbd,bus=host.0,id=kbd",
                  "-device","qemu-xhci,addr=2,id=other","-device","usb-mouse,bus=other.0,id=mouse"]
@@ -127,6 +145,14 @@ with tempfile.TemporaryDirectory() as folder:
             time.sleep(.4)
             assert frame()!=edit
             print("PASS keyboard opens Notepad and updates the shared framebuffer")
+            if not ohci:
+                other=second_screen()
+                for _ in range(7):
+                    qmp("input-send-event",events=[{"type":"rel","data":{"axis":"x","value":100}}])
+                    time.sleep(.08)
+                time.sleep(.4)
+                assert other!=second_screen()
+                print("PASS dual ARM scanouts, unequal sizes, pitch guards and pointer crossing")
             if fanout:
                 print("PASS OHCI 19 devices with keyboard transfers in extended DMA space")
                 sys.exit(0)

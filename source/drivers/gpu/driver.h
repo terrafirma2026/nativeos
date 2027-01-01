@@ -30,50 +30,20 @@ static void gpu_recheck(NativeTimer *t,uint64_t late){
     (void)t;(void)late;
     gpu.rescan=1;desk.dirty=1;
 }
-static void output_changed(void){
-    if(!desk.showing)return;
-    display_reflow();
-    Damage p=desktop_primary();
-    panel.mx=p.x+p.w/2;panel.my=p.y+p.h/2;
-    surface->valid=0;
-    if(shown(APP_SETTINGS))device_sync();
-}
+#include "arrange.h"
 static void gpu_scan(int immediate);
 #include "modes.h"
 static int ui_arrange(const UiMonitor *out,unsigned n){
     if(!out||desk.frame||gpu.pending||gpu.debouncing||trial.phase||n<2||!mode_routes_live())return 0;
-    // When a tile is dropped, keep the pointer on the same physical
-    // pixel of the monitor that was under it, even if the origin moved.
-    const GpuHead *at=panel.pointer?output_at(panel.mx,panel.my):NULL;
-    GpuHead saved=at?*at:(GpuHead){0};
-    int x=panel.mx-(int)saved.x,y=panel.my-(int)saved.y;
-    if(!apply_layout(&connected,out,n))return 0;
-    output_changed();
-    for(unsigned i=0;at&&i<outputs.count;i++){
-        const GpuHead *o=outputs.heads+i;
-        if(o->fb.pixels==saved.fb.pixels){
-            panel.mx=o->x+x;panel.my=o->y+y;
-            break;
-        }
-    }
-    return 1;
+    return output_arrange(out,n);
 }
 static void add_output(MonitorList *list,unsigned id,unsigned idx,const char *name){
-    if(list->count>=DISPLAY_MAX)return;
-    unsigned n=list->count++;
-    UiMonitor *m=list->monitors+n;
-    m->id=id;list->index[n]=idx;
-    copy_text(m->name,sizeof m->name,name);
-    if(idx>=gpu_count)return;
-    const GpuSurface *s=gpu_fb+idx;
-    m->width=s->mode.width;m->height=s->mode.height;
-    if(!gpu.generation){
-        m->hz=s->hz;
-        if(*s->name)copy_text(m->name,sizeof m->name,s->name);
+    unsigned hz=0;
+    if(idx<gpu_count&&!gpu.generation){
+        hz=gpu_fb[idx].hz;
+        if(*gpu_fb[idx].name)name=gpu_fb[idx].name;
     }
-    m->active=1;
-    for(unsigned j=0;j<n;j++)if(list->index[j]==idx)m->mirrored=1;
-    m->selectable=!m->mirrored;
+    output_attach(list,id,idx,name,hz);
 }
 static int extra_output(unsigned i){
     const Display *d=&gpu_fb[i].mode;
@@ -110,15 +80,7 @@ static void gpu_inventory(void){
             add_output(&list,1+i,i,name);
         }
     }
-    if(!recall_display(&list)&&!default_layout(&list)){
-        // No verified independent destination. Keep the boot framebuffer
-        // writable for recovery without inventing a connected monitor.
-        for(unsigned i=0;i<list.count;i++){
-            UiMonitor *m=list.monitors+i;
-            m->active=m->primary=m->mirrored=m->selectable=0;
-        }
-        connected=list;outputs.count=0;screen=gpu_fb[0].mode;monitor_revision++;
-    }
+    if(!recall_display(&list)&&!default_layout(&list))output_unrouted(&list);
     if(gpu.front&&outputs.count<=1)screen.pixels=gpu_fb[0].mode.pixels+gpu.distance/4;
     output_changed();
 }

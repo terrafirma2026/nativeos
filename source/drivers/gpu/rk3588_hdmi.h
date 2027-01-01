@@ -5,6 +5,8 @@ typedef struct {
     unsigned index,irq;
     volatile unsigned masked;
 } HdmiPort;
+ArmConnector arm_ports[BOARD_OUTPUTS];
+unsigned arm_port_revision;
 static HdmiPort hdmi[3]; // two TX sense lines and RX 5 V detect
 static volatile uint64_t hdmi_due;
 static char *hdmi_number(char *out,unsigned value){
@@ -68,7 +70,14 @@ static void hdmi_level(unsigned i){
     unsigned up=i==2?!(read32(base+0x70)&(1u<<22)):(read32(base+0x384)>>(16+i*8))&1;
     arm_device[hdmi[i].index].name=names[i][up];
     if(i==2)rx_plug(up);
-    else ddc_plug(i,up);
+    else{
+        ArmConnector *port=arm_ports+i;
+        port->sensed=1;
+        port->present=up;
+        port->model[0]=0;
+        arm_port_revision++;
+        ddc_plug(i,up);
+    }
 }
 static void hdmi_start(void){
     for(unsigned i=0;i<3;i++){
@@ -108,6 +117,10 @@ static int hdmi_irq(unsigned id){
         return 1;
     }
     return 0;
+}
+void board_detect(void){
+    for(unsigned i=0;i<2;i++)
+        if(arm_ports[i].sensed&&!hdmi[i].masked&&!ddc[i].due)hdmi_irq(hdmi[i].irq);
 }
 static void hdmi_dispatch(void){
     if(arm_ticks()<hdmi_due)return;

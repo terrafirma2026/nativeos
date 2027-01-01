@@ -9,6 +9,7 @@ static int cache_dma(const void *p,uint64_t bytes,int strict){
 #include "core/memory/dma_pages.h"
 
 static void vop_mode(unsigned output,unsigned vp,unsigned win,unsigned w,unsigned h,unsigned fmt){
+    memset(arm_ports,0,sizeof arm_ports);
     memset(display_regs,0,sizeof display_regs);
     video_writes=video_reads=0;
     display_regs[1]=0x40176786;
@@ -70,5 +71,49 @@ static void check_vop(const void *dt){
         board_video(&d,dma_pages);
         assert(video_writes==4&&pages_put((uintptr_t)d.pixels));
     }
+    // HDMI 1 can mirror VP0 without allocating or programming it twice.
+    vop_mode(0,0,0,1920,1080,0);
+    display_regs[0x28/4]|=32;
+    Display a={0};
+    board_video(&a,dma_pages);
+    assert(video_writes==4&&a.pixels&&arm_ports[1].mode.pixels==a.pixels);
+    assert(pages_put((uintptr_t)a.pixels));
+    // A second, independent VP1 has separate dimensions and pitch.
+    for(unsigned large=0;large<2;large++){
+        vop_mode(0,0,0,large?4096:1920,large?2160:1080,0);
+        display_regs[0x28/4]|=32|(1<<18);
+        display_regs[0x608/4]|=1<<26;
+        display_regs[0x604/4]|=3<<4;
+        display_regs[0xd4c/4]=1366;display_regs[0xd54/4]=768;
+        uint32_t *p=display_regs+0x1a00/4;
+        p[4]=1;p[8]=p[9]=(767u<<16)|1365;
+        a=(Display){0};
+        board_video(&a,dma_pages);
+        Display b=arm_ports[1].mode;
+        assert(a.pixels&&a.pixels==arm_ports[0].mode.pixels);
+        if(large)assert(!b.pixels&&video_writes==4&&available>=1024);
+        else{
+            assert(video_writes==8&&b.pixels&&b.pixels!=a.pixels&&b.pitch==1376&&b.height==768);
+            assert(p[5]==(uintptr_t)b.pixels&&pages_put((uintptr_t)b.pixels));
+        }
+        assert(pages_put((uintptr_t)a.pixels));
+    }
+    // Same resolution alone never identifies the scanout of a given port.
+    vop_mode(1,1,1,1920,1080,0);
+    a=(Display){(uint32_t *)0x9000000,1920,1080,1920,0};
+    uint32_t *p=display_regs+0x1a00/4;
+    p[7]=1920;
+    board_video(&a,dma_pages);
+    assert(!arm_ports[1].mode.pixels);
+    p[5]=0x9000000;p[7]=2048;
+    board_video(&a,dma_pages);
+    assert(!arm_ports[1].mode.pixels);
+    p[7]=1920;
+    board_video(&a,dma_pages);
+    assert(!arm_ports[1].mode.pixels); // red and blue swapped
+    p[4]=1;
+    board_video(&a,dma_pages);
+    assert(!video_writes&&arm_ports[1].mode.pixels==a.pixels);
+    puts("PASS two VOP2 planes, clone sharing, SimpleFB identity and bounded DMA pool");
     puts("PASS VOP2 HDMI scanout, shared DMA, stride, clipping, power and IOMMU guards");
 }

@@ -45,12 +45,20 @@ static uintptr_t vop_plane(unsigned vp,unsigned w,unsigned h){
     }
     return 0;
 }
+Display arm_extra;
+// Group HDMI routes by video port before touching a plane. Clones must
+// share one allocation and exactly one configuration update.
 void board_video(Display *out,void *(*allocate)(uint32_t,unsigned)){
-    if(out->pixels||!vop_ready())return;
-    unsigned routes=read32(vop.base+0x28);
-    for(unsigned i=0;i<2;i++){
-        if(!hdmi[i].regs||!(routes&(8u<<(2*i))))continue;
-        unsigned vp=(routes>>(16+2*i))&3,bit=1u<<vp;
+    if(!vop_ready())return;
+    unsigned routes=read32(vop.base+0x28),ports[4]={0};
+    for(unsigned i=0;i<2;i++)
+        if(hdmi[i].regs&&(routes&(8u<<(2*i))))ports[(routes>>(16+2*i))&3]|=1u<<i;
+    Display boot=*out;
+    // Keep at least 4 MiB of the board DMA pool for non-display devices.
+    unsigned budget=34u<<20;
+    for(unsigned vp=0;vp<4;vp++){
+        if(!ports[vp])continue;
+        unsigned bit=1u<<vp;
         uintptr_t timing=vop.base+0xc00+vp*0x100;
         if((read32(timing)&0x800000a0)||(read32(vop.base)&bit))continue;
         unsigned w=vop_extent(read32(timing+0x4c)),h=vop_extent(read32(timing+0x54));
@@ -58,19 +66,33 @@ void board_video(Display *out,void *(*allocate)(uint32_t,unsigned)){
         if(w>4096||h>2160||!display_geometry(w,h,pitch,4096ULL*2160*4))continue;
         uintptr_t plane=vop_plane(vp,w,h);
         if(!plane)continue;
-        unsigned bytes=pitch*h*4;
-        uint32_t *pixels=allocate(vop.index,(bytes+4095)>>12);
-        if(!pixels)return;
-        memset(pixels,0,bytes);
-        dma_release();
-        // Program XRGB8888, stride in words and address in one frame update.
-        write32(plane+0x10,read32(plane+0x10)&~0x1503eu);
-        write32(plane+0x1c,pitch);
-        write32(plane+0x14,(uint32_t)(uintptr_t)pixels);
-        dma_release();
-        write32(vop.base,0x8000|bit|(bit<<16));
-        *out=(Display){pixels,w,h,pitch,0};
-        arm_device[vop.index].driver="VOP2";
-        return;
+        unsigned ctrl=read32(plane+0x10);
+        Display mode=boot;
+        if(boot.pixels){
+            // Match SimpleFB only with evidence of the actual scanout.
+            // Geometry alone cannot distinguish two identical monitors.
+            uintptr_t address=read32(plane+0x14);
+            if((uintptr_t)boot.pixels!=address)mode=arm_extra;
+            if(!mode.pixels||(uintptr_t)mode.pixels!=address||w!=mode.width||h!=mode.height||
+               (read32(plane+0x1c)&65535)!=mode.pitch||(ctrl&0x1103e)||
+               !!(ctrl&0x4000)!=mode.red_first)continue;
+        }else{
+            unsigned bytes=pitch*h*4,pages=(bytes+4095)>>12;
+            if(pages>budget/4096)continue;
+            uint32_t *pixels=allocate(vop.index,pages);
+            if(!pixels)continue;
+            budget-=pages*4096;
+            memset(pixels,0,bytes);
+            dma_release();
+            write32(plane+0x10,ctrl&~0x1503eu);
+            write32(plane+0x1c,pitch);
+            write32(plane+0x14,(uint32_t)(uintptr_t)pixels);
+            dma_release();
+            write32(vop.base,0x8000|bit|(bit<<16));
+            mode=(Display){pixels,w,h,pitch,0};
+            if(!out->pixels)*out=mode;
+            arm_device[vop.index].driver="VOP2";
+        }
+        for(unsigned i=0;i<2;i++)if(ports[vp]&(1u<<i))arm_ports[i].mode=mode;
     }
 }

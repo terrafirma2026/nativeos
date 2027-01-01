@@ -2,11 +2,16 @@
 #define DISPLAY_SIMD 1
 #define NATIVE_USB_MODULES 1
 #include <string.h>
+#include "platform.h"
+#ifdef BOARD_OUTPUTS
+#include "drivers/gpu/output.h"
+#else
+#include "drivers/gpu/pointer.h"
+#endif
 #include "ui/adapters/live.h"
 #include "network/host.h"
 #include "drivers/network/wifi/networks.h"
 #include "filesystem/ram.h"
-#include "platform.h"
 NetworkHost net_host;
 static Panel panel;
 static _Alignas(64) Canvas canvas;
@@ -110,8 +115,7 @@ void arm_keys(const unsigned char report[8]){
 }
 void arm_pointer(int x,int y,int buttons,int wheel){
     panel.pointer=1;panel.buttons=buttons;
-    panel.mx=clamp_value(panel.mx+x,0,screen.width-1);
-    panel.my=clamp_value(panel.my+y,0,screen.height-1);
+    output_move(&panel.mx,&panel.my,x,y);
     desktop_mouse(panel.mx,panel.my,buttons,wheel);
 }
 void arm_key(unsigned key,unsigned mods){desktop_key(key,mods);}
@@ -178,6 +182,9 @@ void arm_desktop(const ArmBoard *board){
         device_turn();
         network_turn();
         if(keyboard.due)keyboard_tick(&keyboard,ticks(),hz);
+#ifdef BOARD_OUTPUTS
+        if(ready_ui&&!desktop_job.run&&!desk.frame&&arm_seen!=arm_port_revision)arm_rescan();
+#endif
         foreground_desktop(&last,&idle);
         idle+=arm_wait();
     }

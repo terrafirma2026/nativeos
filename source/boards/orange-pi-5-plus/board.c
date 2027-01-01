@@ -75,7 +75,7 @@ static void board_start(const void *dt){
 #endif
     char disk_id[16];
     unsigned workspace=tree_workspace(dt,disk_id);
-    hw.fb=simplefb(dt);
+    hw.fb=simplefb_pair(dt,&arm_extra);
     device("Interrupt controller",hw.gic,0x080000,0,"GICv3");
     device("Serial console",hw.uart,0x070000,hw.uart_irq,"UART");
     rk_resources(dt);

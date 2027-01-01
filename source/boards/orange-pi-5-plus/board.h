@@ -23,6 +23,8 @@ const char *board_media(void);
 #define BOARD_OHCI
 #include "drivers/usb/host/usb2.h"
 enum { USB_PORTS=3 };
+#define BOARD_OUTPUTS 2
+#include "drivers/gpu/arm_display.h"
 void board_video(Display *out,void *(*allocate)(uint32_t,unsigned));
 extern Device hosts[USB_PORTS];
 extern unsigned host_count,host_first;

@@ -108,7 +108,11 @@ static void ddc_publish(unsigned i,HdmiDdc *d){
     char *p=d->label+10;
     if(*name){
         *p++=' ';
-        for(unsigned j=0;name[j];j++)*p++=name[j];
+        unsigned j=0;
+        for(;j+1<sizeof arm_ports[i].model&&name[j];j++)
+            *p++=arm_ports[i].model[j]=name[j];
+        arm_ports[i].model[j]=0;
+        arm_port_revision++;
     }
     if(modes.count){
         memcpy(p," EDID ",6);

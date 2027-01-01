@@ -25,7 +25,6 @@ static int cache_dma(const void *p,uint64_t bytes,int strict){
 typedef struct {unsigned line;} IntxSource;
 volatile uint64_t usb_irqs;
 #include "filesystem/disk.h"
-#include "drivers/gpu/pointer.h"
 #include "io.h"
 static int probe_step_arm(void *ctx,Engine *turn){
     uint64_t end=*(uint64_t *)ctx;

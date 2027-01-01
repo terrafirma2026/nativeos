@@ -137,7 +137,7 @@ static void write32(uintptr_t addr,uint32_t value){
     }
     if(addr-0xa40300200ULL-domain*0x400000<0x24){*r=value;return;}
     if(addr-0xfdd90000<sizeof display_regs){
-        assert(addr<0xfdd92000&&video_writes<4);
+        assert(addr<0xfdd92000&&video_writes<8);
         *r=value;
         video_writes++;
         return;
@@ -452,7 +452,22 @@ int main(int argc,char **argv){
     assert(!fdt_setprop_u32(dt,fb,"memory-region",0x12346));
     screen_range[0]=cpu_to_fdt64(0xa000000);
     assert(!fdt_setprop(dt,fb,"reg",screen_range,sizeof screen_range)&&!simplefb(dt).pixels);
-    puts("PASS firmware framebuffer address, DMA exclusion and memory-region precedence");
+    assert(!fdt_setprop_u32(dt,fb,"memory-region",0x12345));
+    int peer=fdt_add_subnode(dt,fdt_path_offset(dt,"/chosen"),"framebuffer@a100000");
+    assert(peer>=0&&!fdt_setprop_string(dt,peer,"compatible","simple-framebuffer"));
+    assert(!fdt_setprop_string(dt,peer,"format","x8r8g8b8"));
+    assert(!fdt_setprop_u32(dt,peer,"width",1280)&&!fdt_setprop_u32(dt,peer,"height",720));
+    assert(!fdt_setprop_u32(dt,peer,"stride",5120));
+    Display extra;
+    for(unsigned i=0;i<3;i++){
+        screen_range[0]=cpu_to_fdt64(0x9000000+(i==2?0x500000:i*4096));
+        assert(!fdt_setprop(dt,peer,"reg",screen_range,sizeof screen_range));
+        Display one=simplefb_pair(dt,&extra);
+        assert(one.pixels&&!!extra.pixels==(i==2));
+    }
+    assert(!fdt_setprop_string(dt,peer,"format","x8b8g8r8"));
+    assert(simplefb_pair(dt,&extra).pixels&&!extra.pixels);
+    puts("PASS firmware framebuffer address, aliases, channel order, DMA exclusion and memory-region precedence");
     assert(!fdt_setprop_string(dt,0,"compatible","rockchip,rk3588"));
     assert(!rk_discover(dt,&b));
     puts("PASS RK3588 board, GIC, UART, PSCI, eight CPU affinities and board mismatch");

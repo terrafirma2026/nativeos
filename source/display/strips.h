@@ -98,7 +98,7 @@ static inline int compose_layers(Strips *work,const uint32_t *base,Layers paint,
                         }
                         pixels=paint(next,x,y,n,work->after,src);
                     }
-#ifdef NATIVE_OUTPUT
+#ifdef NATIVE_HEADS
                     if(outputs.count>1)output_span(x,y,pixels,old,n);
                     else
 #endif

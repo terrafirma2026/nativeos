@@ -27,6 +27,8 @@ PY
     trees+=("$out/iso.dtb")
 fi
 "$out/tree_test" "${trees[@]}"
+cc -I. -O2 -Wall -Werror -Wno-unused-function -no-pie tests/gpu/arm_layout_test.c -o "$out/arm_layout_test"
+"$out/arm_layout_test"
 for size in SMALL 4K; do
     cc -I. -O2 -Wall -Werror -Wno-unused-function -no-pie -D"RGA_TEST_$size" tests/gpu/rga2_test.c -lfdt -o "$out/rga2_test"
     "$out/rga2_test" "${trees[@]}"

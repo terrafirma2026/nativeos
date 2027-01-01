@@ -1,7 +1,8 @@
 // Use the scanout reserved and configured by the firmware.
-static Display simplefb(const void *dt){
-    int n=-1;
+static Display simplefb_next(const void *dt,int *cursor){
+    int n=*cursor;
     while((n=fdt_node_offset_by_compatible(dt,n,"simple-framebuffer"))>=0){
+        *cursor=n;
         if(!enabled_node(dt,n))continue;
         uint64_t size=0;
         int region=n,len;
@@ -22,4 +23,26 @@ static Display simplefb(const void *dt){
             return (Display){(uint32_t *)base,w,h,stride/4,rgb};
     }
     return (Display){0};
+}
+static inline Display simplefb(const void *dt){
+    int n=-1;
+    return simplefb_next(dt,&n);
+}
+// A repeated alias, partial overlap or a different channel order cannot
+// be the second independent surface of the same desktop.
+static Display simplefb_pair(const void *dt,Display *second){
+    int n=-1;
+    Display a=simplefb_next(dt,&n);
+    *second=(Display){0};
+    if(a.pixels)for(;;){
+        Display b=simplefb_next(dt,&n);
+        if(!b.pixels)break;
+        uintptr_t x=(uintptr_t)a.pixels,y=(uintptr_t)b.pixels;
+        if(a.red_first==b.red_first&&
+           (x+4ULL*a.pitch*a.height<=y||y+4ULL*b.pitch*b.height<=x)){
+            *second=b;
+            break;
+        }
+    }
+    return a;
 }
