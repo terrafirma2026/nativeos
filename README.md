@@ -2,7 +2,7 @@
 
 NativeOS is a bare-metal desktop for **32-bit and 64-bit x86 PCs** with experimental **Raspberry Pi 4** support. PCs boot through BIOS or UEFI. After the bootloader hands over control, NativeOS runs its own drivers, event loop and window system directly on the hardware.
 
-[Desktop tour](https://terrafirma2026.github.io/nativeos/#desktop) · [Installation guide](https://terrafirma2026.github.io/nativeos/install.html) · [Source map](source/native/README.md) · [Drivers](source/native/drivers/README.md) · [Experimental Pi 4 port](source/native/boot/pi/) · [Roadmap](source/native/sdk/README.md#stage-checklist)
+[Desktop tour](https://terrafirma2026.github.io/nativeos/#desktop) · [Installation guide](https://terrafirma2026.github.io/nativeos/install.html) · [Source map](source/README.md) · [Drivers](source/drivers/README.md) · [Experimental Pi 4 port](source/boot/pi/) · [Roadmap](source/sdk/README.md#stage-checklist)
 
 <p align="center">
   <a href="docs/assets/task-manager.webp"><img src="docs/assets/task-manager.webp" width="560" alt="NativeOS desktop with Task Manager showing open apps and CPU use"></a>
@@ -10,9 +10,9 @@ NativeOS is a bare-metal desktop for **32-bit and 64-bit x86 PCs** with experime
 
 ## What NativeOS does differently
 
-NativeOS runs **[one cooperative event loop per active core](source/native/core/ENGINE.md#one-foreground-turn)**. On x86-64, a file operation on core 0 can start a disk read and yield. The same loop can [handle mouse movement](source/native/ui/input/progress.h) while the drive works, then resume the file operation when the data arrives. Each handler must return or yield promptly so the next one can run.
+NativeOS runs **[one cooperative event loop per active core](source/core/ENGINE.md#one-foreground-turn)**. On x86-64, a file operation on core 0 can start a disk read and yield. The same loop can [handle mouse movement](source/ui/input/progress.h) while the drive works, then resume the file operation when the data arrives. Each handler must return or yield promptly so the next one can run.
 
-Each hardware queue belongs to one core. On x86-64, [a worker can finish an NVMe read](source/native/core/ENGINE.md#choosing-a-workspace-reader) while core 0 redraws a window.
+Each hardware queue belongs to one core. On x86-64, [a worker can finish an NVMe read](source/core/ENGINE.md#choosing-a-workspace-reader) while core 0 redraws a window.
 
 - **[Linux](https://man7.org/linux/man-pages/man7/sched.7.html)** runs app event loops on threads. The kernel chooses which thread runs next based on scheduling policy and priority.
 - **[Windows](https://learn.microsoft.com/en-us/windows/win32/procthread/scheduling-priorities)** schedules threads by priority. A higher-priority thread can interrupt the thread running an app's event loop.
@@ -40,6 +40,6 @@ Back up your files and recovery keys before changing partitions.
 
 Press the **Windows key** for Start, **F8** for Computer, **F7** for Notepad or **Ctrl+Shift+Esc** for Task Manager. Both PC builds support PS/2 and xHCI USB keyboards and mice.
 
-The **i686** desktop runs on one core. Both PC builds share USB storage, audio and network drivers. SSH, SFTP, TinyCC and loadable x64 drivers require x86-64. See the [hardware requirements](source/native/boot/multiboot/README.md#hardware-and-input) before installing.
+The **i686** desktop runs on one core. Both PC builds share USB storage, audio and network drivers. SSH, SFTP, TinyCC and loadable x64 drivers require x86-64. See the [hardware requirements](source/boot/multiboot/README.md#hardware-and-input) before installing.
 
-On **x86-64**, you can [write and run C in Notepad](source/native/dev/README.md#a-window-in-c) and [assign jobs to worker cores](source/native/core/ENGINE.md).
+On **x86-64**, you can [write and run C in Notepad](source/dev/README.md#a-window-in-c) and [assign jobs to worker cores](source/core/ENGINE.md).

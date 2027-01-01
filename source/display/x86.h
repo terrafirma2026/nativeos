@@ -1,7 +1,7 @@
 #pragma once
 #include <immintrin.h>
-#include "../native/core/cpu/simd.h"
-#include "../native/core/timers/ordered.h"
+#include "../core/cpu/simd.h"
+#include "../core/timers/ordered.h"
 #define ISA sse2
 #define LANES 4
 #define ATTR __attribute__((target("sse2")))

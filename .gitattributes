@@ -1,5 +1,5 @@
 *.sh text eol=lf
-source/native/media/debug/init text eol=lf
-source/native/media/debug/wifi text eol=lf
+source/media/debug/init text eol=lf
+source/media/debug/wifi text eol=lf
 *.cmd -text
 *.cat -text

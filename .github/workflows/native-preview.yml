@@ -20,7 +20,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang lld llvm make ca-certificates gnu-efi gcc-multilib libc6-dev-i386 bison flex swig libssl-dev python3-dev python3-setuptools libc6-dev-arm64-cross libfdt-dev device-tree-compiler python3-pil binutils file python3-cryptography xorriso dosfstools mtools gdisk fdisk e2fsprogs ntfs-3g qemu-system-x86 ovmf curl cpio kmod rsync zstd
       - name: Check the desktop, app ABI, Store and production media
-        working-directory: source/native
+        working-directory: source
         run: |
           set -euo pipefail
           export LIMINE_DIR="$RUNNER_TEMP/limine"
@@ -50,7 +50,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: checked-media
-          path: source/native/release/
+          path: source/release/
           if-no-files-found: error
           retention-days: 7
 
