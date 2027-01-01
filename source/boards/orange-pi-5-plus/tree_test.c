@@ -23,7 +23,8 @@ static uint32_t ts[256],pwm[4],pmuclk[1024],mux3,pull3,gpio3[6],gpio4[6],pads[0x
 static unsigned sensor_reads,sensor_writes,pwm_writes,no_alarm;
 static uint32_t dbi[16],pcie[256],smmu[32],atu[0x224/4],config[1024];
 static unsigned changed,domain,emmc_writes;
-static uint32_t emmc[0x814/4],scmi[64];
+static uint32_t emmc[0x814/4],scmi[64],random_regs[128];
+static unsigned random_reads,random_writes,random_data,random_route,random_stuck;
 static uint32_t i2c6[0x220/4],ioc0[0x801c/4],gpio0[6];
 static uint64_t now,hz=1000;
 static uint64_t arm_ms(void){return now;}
@@ -102,6 +103,14 @@ static uint32_t *mock_reg(uintptr_t addr){
     return gpio+(addr-0xfec20000)/4;
 }
 static void write32(uintptr_t addr,uint32_t value){
+    if(addr-0xfe378000<sizeof random_regs){
+        unsigned r=(addr-0xfe378000)/4;
+        assert(random_route&&(r==0||r==2||r==4||r==5||r==24));
+        random_writes++;
+        if(r==5){if(!random_stuck)random_regs[r]&=~value;}
+        else random_regs[r]=value;
+        return;
+    }
     if(addr==0xfb080000||addr==0xfb090000){
         assert(value==1&&mc[0x700/4]==2&&mc[0x704/4]==1&&mc_route==7);
         mc_bells++;return;
@@ -210,7 +219,7 @@ static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,con
 }
 volatile uint64_t usb_irqs;
 static int route_fail;
-static int gic_route(unsigned id,int on){if(route_fail)return 0;if(id>=124&&id<=126){
+static int gic_route(unsigned id,int on){if(route_fail)return 0;if(id==432){random_route=on;return 1;}if(id>=124&&id<=126){
     if(mc_fail==id)return 0;
     if(on)mc_route|=1u<<(126-id);
     else gic_mask(id);
@@ -219,6 +228,15 @@ static int gic_route(unsigned id,int on){if(route_fail)return 0;if(id>=124&&id<=
 static uint32_t usb_grf[2][49],usb_regs[3][0x300/4];
 static unsigned usb_reads[2];
 static unsigned read32(uintptr_t addr){
+    if(addr-0xfe378000<sizeof random_regs){
+        unsigned r=(addr-0xfe378000)/4;
+        random_reads++;
+        if(r>=8&&r<16){
+            assert(!random_regs[4]&&random_regs[5]==1);
+            random_data++;
+        }
+        return random_regs[r];
+    }
     if(addr-0xfb000000<sizeof mc){
         assert((pmu[0x290/4]&2)&&!(cru[0x908/4]&0x7fda)&&!(cru[0xb08/4]&0x5f30));
         mc_reads++;
@@ -363,8 +381,9 @@ static void arm_log(const char *line){(void)line;}
 #include "rtc_test.h"
 static unsigned scmi_calls,scmi_fault;
 static int arm_smccc(unsigned fn,uint64_t a,uint64_t b,uint32_t *word){
+    if(fn==0x84000050)return -1;
     assert(fn==0x82000010&&!a&&!b&&!word&&!(scmi[1]|scmi[4]));
-    assert(scmi[5]==8&&(scmi[6]&0x3ffff)==0x5003&&(scmi[7]==23||scmi[7]==9));
+    assert(scmi[5]==8&&(scmi[6]&0x3ffff)==0x5003&&(scmi[7]==23||scmi[7]==9||scmi[7]==12));
     scmi_calls++;
     scmi[1]=scmi_fault==1?3:1;
     scmi[5]=scmi_fault==2?8:28;
@@ -375,6 +394,9 @@ static int arm_smccc(unsigned fn,uint64_t a,uint64_t b,uint32_t *word){
 }
 #include "drivers/storage/sd/arm.h"
 #include "drivers/storage/sd/rk3588.h"
+#include "drivers/board/entropy_smccc.h"
+#include "drivers/board/entropy_rk3588.h"
+#include "rng_test.h"
 static void check_sd(const void *dt){
     unsigned count=arm_count;
     hw.psci=1;
@@ -559,6 +581,7 @@ int main(int argc,char **argv){
     check_pcie(dt);
     check_emmc(dt);
     check_sd(dt);
+    check_rng(dt);
     check_thermal(dt);
     check_rtc(dt);
     assert(!simplefb(dt).pixels);
@@ -630,6 +653,7 @@ int main(int argc,char **argv){
         check_hosts(dt);
         check_mali(dt);
         check_rtc(dt);
+        check_rng(dt);
         hdmi_discover(dt);hdmi_start();rx_attach(dt);
         assert(rx.base==0xfdee0000&&rx.phase==RX_OFF);
         check_power(dt);

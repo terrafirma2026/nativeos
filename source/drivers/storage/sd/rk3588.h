@@ -37,7 +37,7 @@ static void rk_sd(const void *dt,unsigned selected){
         unsigned irq=spi(dt,n);
         if(selected!=CARD_SDHC||irq!=235||prop(dt,n,"bus-width")!=4||
            prop(dt,n,"fifo-depth")!=256||fdt_getprop(dt,n,"iommus",NULL)||
-           !rk_ready(dt,n,RK_SDMMC)||!rk_scmi_clocks(dt,n)){
+           !rk_ready(dt,n,RK_SDMMC)||!rk_scmi_clocks(dt,n,23,9)){
             device("microSD",base,0x080500,irq,NULL);
             return;
         }

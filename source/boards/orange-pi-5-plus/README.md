@@ -43,9 +43,11 @@ NativeOS reads the onboard [HYM8563](../../drivers/board/rtc_hym8563.h) once at 
 
 Both onboard 2.5 GbE ports use the [shared PCIe checks](../../drivers/pci/rk3588.h). The [RTL8125B driver](../../drivers/network/ethernet/rtl8125.h) needs firmware to bring up the PCIe link and PHY, enable memory decoding and bus mastering, and leave the MAC stopped with a mapped BAR2 and an available INTA route. Cold PHY startup is still missing.
 
-One port carries traffic at a time. The second listens for link changes. If the active cable is removed, NativeOS closes the old sessions and requests a fresh address on the remaining link. Each port gets its own [DMA rings](../../drivers/network/ethernet/dma.h) on first use. DHCP, ARP and ping share the Raspberry Pi 4 network path. TCP and UDP also need fresh entropy from the Arm firmware TRNG. The ISO ships with SSH off.
+One port carries traffic at a time. The second listens for link changes. If the active cable is removed, NativeOS closes the old sessions and requests a fresh address on the remaining link. Each port gets its own [DMA rings](../../drivers/network/ethernet/dma.h) on first use. DHCP, ARP and ping share the Raspberry Pi 4 network path. The ISO ships with SSH off.
 
-Register simulation covers both PCIe roots, DHCP, ring wrap, malformed frames, failover and a stalled reset. QEMU does not emulate these onboard NICs. Physical link negotiation, interrupt delivery and throughput remain unverified.
+TCP and UDP require a complete 256-bit seed. The [ARM entropy driver](../../drivers/board/entropy.h) first asks the firmware. If that service is missing or returns too few words, the [RK3588 driver](../../drivers/board/entropy_rk3588.h) can request a fresh block from the non-secure TRNGv1. It requires an enabled device tree node, an active SCMI clock, an idle seeded generator and a working interrupt route. A request wakes the foreground through the ready interrupt or expires after 10 ms. Losing the link cancels the request and clears partial data. If neither source succeeds, DHCP, ARP and ping remain available.
+
+Register simulation covers both PCIe roots, DHCP, ring wrap, malformed frames, failover, a stalled reset and [generator faults](rng_test.h). It cannot establish the quality of hardware randomness. QEMU does not emulate these onboard NICs. Physical link negotiation, interrupt delivery and throughput remain unverified.
 
 ## HDMI and graphics
 

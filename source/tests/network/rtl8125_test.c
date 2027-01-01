@@ -21,12 +21,12 @@ static void write32(uintptr_t base,uint32_t v){
 }
 static int gic_route(unsigned id,int on){return id==277||id==282;}
 static int arm_dma_window(const void *p,uint64_t n){return p&&!((uintptr_t)p&4095)&&(uintptr_t)p+n<=UINT32_MAX;}
-static int entropy;
+static int entropy,limit;
 static int arm_smccc(unsigned fn,uint64_t a,uint64_t b,uint32_t *word){
     if(fn==0x84000050)return 0x10000;
     if(fn==0x84000051)return a==0x84000053?0:-1;
     assert(fn==0x84000053&&a==32);
-    if(!entropy)return -3;
+    if(!entropy||entropy==limit)return -3;
     *word=entropy++;
     return 0;
 }
@@ -36,6 +36,7 @@ NetworkHost net_host;
 static unsigned opened,closed;
 void transport_open(uint32_t addr,const uint8_t *seed,const uint8_t *keys){
     assert(!keys&&addr==ip&&seed[0]&&seed[28]);
+    for(unsigned i=0;i<8;i++)assert(seed[i*4]==33+i);
     opened++;
     static NativeNetwork api;
     net_host.api=&api;
@@ -77,6 +78,41 @@ static void dhcp(unsigned type){
     memcpy(p+282,opts,sizeof opts);
     packet(342);
 }
+static unsigned batch_calls,cancels;
+static void cancel_batch(void){cancels++;entropy_batch.event=0;}
+static uint64_t batch(uint32_t *out,uint64_t time){
+    batch_calls++;
+    if(!entropy_batch.event)return time+10;
+    entropy_batch.event=0;
+    for(unsigned i=0;i<8;i++)out[i]=33+i;
+    return 0;
+}
+static void deferred_seed(void){
+    entropy_batch.request=batch;
+    entropy_batch.cancel=cancel_batch;
+    // A complete firmware response needs no controller request.
+    entropy=1;
+    assert(!entropy_collect(now,hz)&&!batch_calls);
+    for(unsigned i=0;i<8;i++)assert(entropy_seed.words[i]==i+1);
+    entropy_clear();
+    // Three firmware words, then a pending TRNG interrupt and lease loss.
+    entropy=1;limit=4;
+    arm_link_lost();
+    arm_transport(0,0);
+    assert(!opened&&entropy==4&&batch_calls==1&&arm_net_deadline(UINT64_MAX)==now+10);
+    arm_transport(0,0);assert(batch_calls==1);
+    entropy_batch.event=1;
+    arm_link_lost();
+    assert(cancels==1&&!entropy_batch.event);
+    for(unsigned i=0;i<8;i++)assert(!entropy_seed.words[i]);
+    // No firmware service. A new lease must wait for its own completion.
+    hw.rng=0;
+    arm_transport(0,0);assert(!opened&&batch_calls==2);
+    entropy_batch.event=1;
+    assert(!arm_net_deadline(UINT64_MAX));
+    arm_transport(0,0);assert(opened==1&&batch_calls==3&&!entropy_batch.event);
+    for(unsigned i=0;i<8;i++)assert(!entropy_seed.words[i]);
+}
 int main(void){
     for(unsigned i=0;i<2;i++){
         uintptr_t base=(uintptr_t)regs[i];
@@ -99,8 +135,8 @@ int main(void){
     dhcp(5);assert(wired.phase==NET_ONLINE&&ip==0xc0000202);
     arm_transport(0,0);
     assert(!web_online&&!opened&&arm_net_deadline(UINT64_MAX)==now+100);
-    now+=100;entropy=1;
-    arm_transport(0,0);
+    now+=100;assert(entropy_seed.retries==1);
+    deferred_seed();
     assert(opened==1);
     for(unsigned i=0;i<NR+1;i++){
         uint8_t *p=ring->in[rd];
@@ -133,5 +169,5 @@ int main(void){
     signal_port(0,RTL_LINK);
     finish(0);
     assert(!speed&&!ip&&!rtl_pending()&&rtl_deadline(UINT64_MAX)==UINT64_MAX);
-    puts("PASS RTL8125B DHCP, entropy gating, ARP, ring wrap, bounded RX, failover and reset timeout");
+    puts("PASS RTL8125B DHCP, deferred seed, cancellation, ARP, ring wrap, bounded RX, failover and reset timeout");
 }

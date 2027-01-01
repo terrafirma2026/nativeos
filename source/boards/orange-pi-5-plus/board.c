@@ -9,6 +9,7 @@ static RkBoard hw;
 #include "drivers/board/psci.h"
 #include "drivers/board/entropy_smccc.h"
 #include "drivers/board/rk3588.h"
+#include "drivers/board/entropy_rk3588.h"
 #include "drivers/board/rtc_hym8563.h"
 #include "drivers/gpu/rk3588_hdmi.h"
 #include "drivers/board/rk3588_thermal.h"
@@ -63,7 +64,7 @@ static inline void virt_irq_trace(unsigned id){
 }
 #endif
 static inline void board_irq(unsigned id){
-    if(card_irq(id)||arm_nvme_irq(id)||hdmi_irq(id)||thermal_irq(id)||mali_irq(id))return;
+    if(card_irq(id)||arm_nvme_irq(id)||hdmi_irq(id)||thermal_irq(id)||mali_irq(id)||rk_rng_irq(id))return;
     if(!rk_i2c_irq(&rtc_bus,id)&&!rtl_irq(id)&&!rga_irq(id)&&!ehci_irq(id)&&!ohci_irq(id))usb_host_irq(id);
 }
 #include "../../boot/arm64/events.h"
@@ -103,6 +104,7 @@ static void board_start(const void *dt){
 #else
     virt_cards(workspace);
 #endif
+    rk_rng_attach(dt);
     mali_probe();
     thermal_start(dt);
     hdmi_start();
