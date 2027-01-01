@@ -8,6 +8,8 @@ import tempfile
 import time
 from virt_usb import add_host
 
+mixed = "--mixed" in sys.argv
+ohci = mixed or "--ohci" in sys.argv
 image = Path(sys.argv[1]).resolve()
 base = ["qemu-system-aarch64", "-cpu", "cortex-a76", "-m", "256", "-smp", "8",
         "-display", "none", "-nic", "none"]
@@ -63,17 +65,27 @@ with tempfile.TemporaryDirectory() as folder:
             vm.terminate()
             vm.wait(timeout=6)
     prop(fb,"status","s","okay")
-    add_host(tree,1)
-    add_host(tree,2)
+    if ohci:
+        devices=["-device","pci-ohci,addr=3,id=host","-device","usb-kbd,bus=host.0,id=kbd",
+                 "-device","usb-mouse,bus=host.0,id=mouse"]
+        if mixed:
+            add_host(tree,1)
+            devices+=["-device","qemu-xhci,addr=1,id=other"]
+    else:
+        add_host(tree,1)
+        add_host(tree,2)
+        devices=["-device","qemu-xhci,addr=1,id=host","-device","usb-kbd,bus=host.0,id=kbd",
+                 "-device","qemu-xhci,addr=2,id=other","-device","usb-mouse,bus=other.0,id=mouse"]
     with log.open("wb") as out, socket.socket(socket.AF_UNIX) as control:
         control.settimeout(8)
         vm = subprocess.Popen(base+["-M",machine,"-kernel",image,"-dtb",tree,"-serial","stdio",
-            "-device","qemu-xhci,addr=1,id=host","-device","usb-kbd,bus=host.0,id=kbd",
-            "-device","qemu-xhci,addr=2,id=other","-device","usb-mouse,bus=other.0,id=mouse","-qmp",f"unix:{tmp}/qmp,server=on,wait=off"],
+            *devices,"-qmp",f"unix:{tmp}/qmp,server=on,wait=off"],
             stdin=subprocess.PIPE,stdout=out)
         try:
             wait_for("Desktop ready")
-            wait_for("USB keyboard ready")
+            ready="OHCI keyboard ready" if ohci else "USB keyboard ready"
+            wait_for(ready)
+            if ohci:wait_for("OHCI mouse ready")
             assert "Offscreen" not in log.read_text() and "RAM workspace ready" in log.read_text()
             control.connect(str(tmp/"qmp"))
             reader = control.makefile("rb")
@@ -85,7 +97,9 @@ with tempfile.TemporaryDirectory() as folder:
             time.sleep(1.2)
             vm.stdin.write(b"\x14")
             vm.stdin.flush()
-            wait_for("CPU 01234567 timer 1 usb 3")
+            # IRQ bitmap covers slots 1 and 2 (xHCI) and 3 (OHCI).
+            mask=5 if mixed else 4 if ohci else 3
+            wait_for(f"CPU 01234567 timer 1 usb {mask}")
             print("PASS eight cores, PSCI, worker SGIs, one-shot timer and UART/USB IRQs")
             desktop = frame()
             assert len(set(desktop))>16
@@ -96,17 +110,36 @@ with tempfile.TemporaryDirectory() as folder:
             qmp("send-key",keys=[{"type":"qcode","data":"a"}])
             time.sleep(.4)
             assert frame()!=edit
-            print("PASS xHCI keyboard opens Notepad and updates the shared framebuffer")
+            print("PASS keyboard opens Notepad and updates the shared framebuffer")
+            if ohci:
+                before=frame()
+                qmp("input-send-event",events=[{"type":"rel","data":{"axis":"x","value":80}}])
+                time.sleep(.4)
+                assert frame()!=before
+                qmp("input-send-event",events=[{"type":"key","data":{"down":True,"key":{"type":"qcode","data":"c"}}}])
+                time.sleep(.25)
+                held=frame()
+                time.sleep(.45)
+                assert frame()!=held
             qmp("device_del",id="kbd")
             time.sleep(.6)
-            qmp("device_add",driver="usb-kbd",bus="other.0",id="replacement")
+            if ohci:
+                wait_for("OHCI detached")
+                before=frame()
+                time.sleep(.45)
+                assert sum(a!=b for a,b in zip(before[:-1024*48*4],frame()))<200
+            dest="host.0" if ohci and not mixed else "other.0"
+            qmp("device_add",driver="usb-kbd",bus=dest,id="replacement")
             time.sleep(1.0)
-            assert log.read_text().count("USB keyboard ready")>=2,log.read_text()
+            if mixed:wait_for("USB keyboard ready")
+            else:assert log.read_text().count(ready)>=2,log.read_text()
             before = frame()
             qmp("send-key",keys=[{"type":"qcode","data":"b"}])
             time.sleep(.4)
             assert frame()!=before
-            print("PASS USB keyboard moved between independent xHCI hosts with both IRQs active")
+            if mixed:print("PASS OHCI and xHCI interrupts, unplug from OHCI and resume on xHCI")
+            elif ohci:print("PASS OHCI mouse, keyboard detach and reattach")
+            else:print("PASS USB keyboard moved between independent xHCI hosts with both IRQs active")
         finally:
             vm.terminate()
             vm.wait(timeout=6)

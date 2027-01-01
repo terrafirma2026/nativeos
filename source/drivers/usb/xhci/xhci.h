@@ -161,20 +161,6 @@ static UINT64 repeat_due;
 static inline void repeat_hint(UINT64 due){
     if(due&&(!repeat_due||tick_before(due,repeat_due)))repeat_due=due;
 }
-static void usb_repeats(UINT64 now){
-    if(!repeat_due||tick_before(now,repeat_due))return;
-    repeat_due=0;
-    for(unsigned i=0;i<xhost_count;i++){
-        XHost *hc=xhosts+i;
-        if(hc->state!=X_RUNNING)continue;
-        for(unsigned j=0;j<hc->used;j++){
-            XSlot *s=hc->slots_used[j];
-            if(!s||s->retiring||!s->keyboard.due)continue;
-            keyboard_tick(&s->keyboard,now,hz);
-            repeat_hint(s->keyboard.due);
-        }
-    }
-}
 #include "controller.h"
 #include "endpoints.h"
 #include "../host/host.h"
@@ -515,13 +501,6 @@ static void xtopology_run(void){
     xtopology(executing->work.owner);
     usb_dirty=1; // Its next deadline is eligible again when the task returns.
 }
-// A checkpoint may borrow every ring except its caller's. Remember the
-// skipped ring for the foreground without making the parked caller spin.
-static inline UINT64 usb_window(UINT64 now,UINT64 delay,int reserve){
-    if(usb_more||host_returns.first||(!reserve&&(usb_deferred||usb_seen!=usb_irqs)))return 0;
-    delay=remaining(now,delay,repeat_due);
-    return usb_closing?delay:remaining(now,delay,usb_deadline());
-}
 static void usb_drain(void *owner,UINT64 irq){
     int notified=usb_seen!=irq;
     usb_seen=irq;
@@ -546,23 +525,6 @@ static XHost *usb_ready_host(UINT64 now){
         if(hc->state==X_RUNNING&&!hc->task.run&&hc->due&&!tick_before(now,hc->due))return hc;
     }
     return NULL;
-}
-static void usb_service(void){
-    unsigned backlog=usb_more|usb_deferred;
-    if(backlog)usb_more=usb_deferred=0;
-    usb_progress(NULL,backlog);
-    if(host_returns.first)usb_dispatch(&host_returns);
-    UINT64 due=usb_closing?0:usb_deadline();
-    if(due){
-        UINT64 now=ticks();
-        XHost *hc=tick_before(now,due)?NULL:usb_ready_host(now);
-        if(hc){
-            if(!io_park)xtopology(hc);
-            else if(task_start(&hc->task,hc,xtopology_run))usb_dirty=1;
-            else xdeadline(hc,now+ticks_ms(50));
-        }
-    }
-    if(repeat_due)usb_repeats(ticks());
 }
 static void xhalt(XHost *hc){
     xwr(hc->op,0,0);
@@ -639,8 +601,7 @@ static int usb_halt_probe(void *ctx){
     if(usb_dispatch(&host_returns))result=IO_PENDING;
     return result;
 }
-static void usb_quiesce(void){
-    usb_closing=1;
+static void xquiesce(void){
     usb_more=usb_deferred=usb_dirty=0;
     usb_next=0;
     repeat_due=0;
@@ -669,3 +630,4 @@ static void usb_quiesce(void){
     for(unsigned i=0;i<xhost_count;i++)
         if(xhosts[i].state==X_HALTING)xhosts[i].state=X_HALT_FAILED;
 }
+#include "../host/engine.h"

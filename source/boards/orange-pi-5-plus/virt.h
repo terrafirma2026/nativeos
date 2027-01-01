@@ -18,6 +18,14 @@ static int host_ready(const void *dt,int n,uintptr_t base,unsigned irq){
     return irq>=36&&irq<=37&&(virt_hosts&(1u<<(irq-36)))&&
            base==0x10000000+(irq-36)*0x1000000&&match(dt,n,"dr_mode","host");
 }
+// PCI slot 3 routes to SPI 6. Its class selects OHCI or SDHCI.
+static void ohci_discover(const void *dt){
+    (void)dt;
+    if(virt_pci(3,0x0c0310,0x12000000)){
+        ohci_bus[ohci_count++]=(OhciBus){0x12000000,arm_count,38};
+        device("USB OHCI",0x12000000,0x0c0310,38,NULL);
+    }
+}
 // The virtual board has SDHCI for both slots. RK3588 uses DesignWare
 // for the socket. Both expose the same installer and volume binding.
 static void virt_cards(unsigned workspace){

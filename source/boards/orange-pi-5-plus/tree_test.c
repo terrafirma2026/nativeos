@@ -22,7 +22,16 @@ static uint64_t now,hz=1000;
 static uint64_t arm_ms(void){return now;}
 static uint64_t arm_ticks(void){return now;}
 static void arm_display_changed(void){changed++;}
+static uint32_t usb2_grf[2][4],ehci_cap[2][64],ohci_regs[2][64];
+static unsigned usb2_access,companion_writes;
 static uint32_t *mock_reg(uintptr_t addr){
+    for(unsigned i=0;i<2;i++){
+        uintptr_t offset=addr-(0xfc800000+i*0x80000);
+        if(offset<256){usb2_access|=1u<<i;return &ehci_cap[i][offset/4];}
+        if(offset-0x40000<256){usb2_access|=1u<<i;return &ohci_regs[i][(offset-0x40000)/4];}
+        offset=addr-(0xfd5d8000+i*0x4000);
+        if(offset<16)return &usb2_grf[i][offset/4];
+    }
     assert(!(addr&3));
     if(addr-0xfec80000<sizeof i2c6){
         assert(!(cru[0x828/4]&8192)&&!(cru[0x82c/4]&32));
@@ -66,6 +75,12 @@ static uint32_t *mock_reg(uintptr_t addr){
 }
 static void write32(uintptr_t addr,uint32_t value){
     uint32_t *r=mock_reg(addr),mask=value>>16;
+    if(addr==0xfc800060||addr==0xfc880060){
+        assert(!value);
+        companion_writes++;
+        *r=value;
+        return;
+    }
     if(addr-0xfec80000<sizeof i2c6){
         assert(addr<=0xfec8001c&&addr!=0xfec80010); // no outgoing payload
         if(addr==0xfec8001c)*r&=~value;
@@ -138,6 +153,9 @@ static unsigned read32(uintptr_t addr){
 }
 #include "drivers/board/rk3588.h"
 #include "drivers/usb/xhci/dwc3.h"
+OhciBus ohci_bus[OHCI_BUSES];
+unsigned ohci_count;
+#include "drivers/usb/ohci/rk3588.h"
 #include "usb_test.h"
 #include "drivers/gpu/rk3588_hdmi.h"
 #include "drivers/board/rk3588_thermal.h"

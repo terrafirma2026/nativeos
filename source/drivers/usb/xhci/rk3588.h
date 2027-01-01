@@ -1,3 +1,4 @@
+#include "../rk3588.h"
 // Firmware owns PHY setup, VBUS and USB-C role negotiation. Prove the
 // controller bus is live before reading even the DesignWare ID register.
 static int rk_usb_phy(const void *dt,int n,unsigned port){
@@ -25,11 +26,7 @@ static int rk_usb_phy(const void *dt,int n,unsigned port){
     int usb2=fdt_parent_offset(dt,otg);
     if(!enabled_node(dt,usb2)||fdt_node_check_compatible(dt,usb2,"rockchip,rk3588-usb2phy"))return 0;
     uintptr_t grf=rk_window(dt,fdt_parent_offset(dt,usb2),0,0xfd5d0000+port*0x4000,0xc4);
-    const fdt32_t *pd=rk_cells(dt,n,"power-domains",2);
-    if(!pd||fdt32_to_cpu(pd[1])!=31||!grf)return 0;
-    int power=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(pd[0]));
-    if(!rk.pmu||!enabled_node(dt,power)||!rk_window(dt,fdt_parent_offset(dt,power),0,rk.pmu,0x294)||
-       !rk_powered(1u<<25,1u<<20)||!rk_clocks(74,1)||!rk_clocks(1,2)||
+    if(!grf||!rk_usb_power(dt,n)||!rk_clocks(74,1)||!rk_clocks(1,2)||
        !rk_clocks(42,5|(0x70u<<(3*port)))||(read32(rk.cru+0xaa8)&(4|(16u<<(3*port))))||
        (read32(rk.cru+0xb20)&(256u<<port)))return 0;
     // UTMI A-valid is required when adopting the connector on USB-C.

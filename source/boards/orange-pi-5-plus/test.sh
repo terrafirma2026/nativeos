@@ -33,6 +33,8 @@ for size in SMALL 4K; do
 done
 bash boot/arm64/build.sh "$here" cortex-a55 "$out/opi5plus" native.img -DARM_VIRT_TEST
 python3 -B "$here/check.py" "$out/opi5plus/native.img"
+python3 -B "$here/check.py" "$out/opi5plus/native.img" --ohci
+python3 -B "$here/check.py" "$out/opi5plus/native.img" --mixed
 if (($#)); then
     python3 -B "$here/install_test.py" "$1" "$out/opi5plus/native.img"
     python3 -B "$here/install_test.py" "$1" "$out/opi5plus/native.img" --emmc

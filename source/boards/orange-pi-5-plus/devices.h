@@ -5,8 +5,7 @@ static void inventory(const void *dt){
     if(enabled_node(dt,gpu))device("Mali-G610",reg_address(dt,gpu,0),0x030200,named_spi(dt,gpu,"gpu"),NULL);
     static const struct {const char *compatible,*name;unsigned cls;} parts[]={
         {"rockchip,rk3588-pcie","PCIe",0x060400},
-        {"rockchip,rk3588-ehci","USB EHCI",0x0c0320},
-        {"rockchip,rk3588-ohci","USB OHCI",0x0c0310}
+        {"rockchip,rk3588-ehci","USB EHCI",0x0c0320}
     };
     for(unsigned i=0;i<sizeof parts/sizeof *parts;i++){
         int n=-1;

@@ -28,16 +28,11 @@ static void mouse_start(XSlot *s,UsbInterface ep){
     }
     if(m->depth)xkick(s,s->rx.ep);
 }
-static void mouse_rates(UINT64 now){
-    for(unsigned j=0;j<xhost_count;j++)for(unsigned i=0;i<xhosts[j].used;i++){
-        XSlot *s=xhosts[j].slots_used[i];
-        if(!s)continue;
-        MouseInput *m=s->mouse;
-        if(!m||s->retiring||now-m->sample<hz)continue;
-        UINT64 elapsed=now-m->sample;
-        m->rate=((UINT64)(m->reports-m->previous)*hz+elapsed/2)/elapsed;
-        m->previous=m->reports;m->sample=now;
-    }
+static void mouse_sample(MouseInput *m,UINT64 now){
+    if(!m||now-m->sample<hz)return;
+    UINT64 elapsed=now-m->sample;
+    m->rate=((UINT64)(m->reports-m->previous)*hz+elapsed/2)/elapsed;
+    m->previous=m->reports;m->sample=now;
 }
 static void xinput_post(XSlot *s){
     XRing *ring=s->mouse?&s->tx:&s->rx;
@@ -60,13 +55,6 @@ static void xled(XSlot *s){
     s->led_sent=lock_leds;
     UINT64 due=s->ep0.channel.end;
     if(!s->host->due||tick_before(due,s->host->due))xdeadline(s->host,due);
-}
-static void ui_locks(unsigned locks){
-    lock_leds=locks;
-    for(unsigned j=0;j<xhost_count;j++){
-        XHost *hc=xhosts+j;
-        for(unsigned i=0;i<hc->used;i++)if(hc->slots_used[i])xled(hc->slots_used[i]);
-    }
 }
 static void hid_event(XSlot *s,UINT64 ptr,unsigned ep,unsigned result,unsigned left){
     if(ep==1){

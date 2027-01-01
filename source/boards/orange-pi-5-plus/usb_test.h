@@ -1,3 +1,43 @@
+static void check_companions(const void *dt){
+    unsigned count=arm_count;
+    memset(ehci_cap,0,sizeof ehci_cap);
+    for(unsigned i=0;i<2;i++){
+        ehci_cap[i][0]=0x01000020;
+        ehci_cap[i][1]=1;
+        ohci_regs[i][0]=16;
+    }
+    pmu[0x290/4]=1u<<25;
+    pmu[0x120/4]=0;
+    unsigned bad[]={0xc00,0x3000,8,2};
+    for(unsigned i=0;i<4;i++){
+        cru[0x8a8/4]=bad[i];
+        ohci_count=usb2_access=0;
+        ohci_discover(dt);
+        assert(ohci_count==(i<2)&&usb2_access==(i==0?2:i==1?1:0));
+        arm_count=count;
+    }
+    cru[0x8a8/4]=0;
+    cru[0xaac/4]=2;usb2_grf[1][2]=4;
+    usb2_access=ohci_count=0;
+    ohci_discover(dt);
+    assert(!usb2_access&&!ohci_count);
+    arm_count=count;
+    cru[0xaac/4]=usb2_grf[1][2]=0;
+    ehci_cap[0][24]=ehci_cap[1][24]=1;
+    ehci_cap[0][8]=1;
+    ehci_cap[1][9]=4096;
+    companion_writes=0;
+    ohci_discover(dt);
+    assert(ohci_count==1&&ohci_bus[0].irq==251&&arm_count==count+2&&companion_writes==1);
+    assert(ehci_cap[0][24]&&!ehci_cap[1][24]);
+    arm_count=count;ohci_count=0;
+    ehci_cap[0][25]=0x2000;
+    ohci_discover(dt);
+    assert(ohci_count==2&&ohci_bus[0].irq==248&&ohci_bus[1].irq==251&&companion_writes==1);
+    arm_count=count;ohci_count=0;
+    ehci_cap[0][8]=ehci_cap[0][25]=0;
+    puts("PASS both OHCI buses, gated clocks, PHY suspend, EHCI ownership and halted handoff");
+}
 static void scan_usb(const void *dt,unsigned expected,unsigned accessed){
     unsigned first=arm_count;
     host_count=usb_reads[0]=usb_reads[1]=0;
@@ -94,6 +134,7 @@ static void check_hosts(const void *dt){
     usb_hosts(alt);
     assert(arm_count==count+3&&host_count==3&&!hosts[2].next_class);
     arm_count=count;host_count=0;
+    check_companions(dt);
     pmu[0x290/4]=saved;pmu[0x120/4]=idle;
     puts("PASS DWC3 clocks, resets, USB-C host handoff, isolation and independent IRQs");
 }

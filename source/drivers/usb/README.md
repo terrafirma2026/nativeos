@@ -2,7 +2,7 @@
 
 The [USB 2.0 specification](https://www.usb.org/document-library/usb-20-specification) defines transfers, descriptors and bus behaviour. The [xHCI specification](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf) defines host rings, endpoint contexts and the controller's scheduling contract. Queue depth and callback budgets are NativeOS policy. This implementation is under development. It has no USB-IF compliance result.
 
-The [host API](host/host.h) and [device API](device/device.h) share [transfer types](transfer.h) and [pipes](pipe.h). Controller-specific code lives in [xhci](xhci) and [device/dwc2.h](device/dwc2.h). Built-in classes cover [HID](classes/hid), [audio](classes/audio) and [storage](classes/storage).
+The [host API](host/host.h) and [device API](device/device.h) share [transfer types](transfer.h) and [pipes](pipe.h). The [host engine](host/engine.h) handles wakeups, keyboard repeat, lock LEDs, pointer rates and shutdown for [xHCI](xhci) and [OHCI](ohci/ohci.h). Both controllers use the [same HID parser and protocol selection](classes/hid/bind_hid.h). [DWC2](device/dwc2.h) handles device mode. Built-in classes cover [HID](classes/hid), [audio](classes/audio) and [storage](classes/storage).
 
 The [RK3588 handoff](xhci/rk3588.h) checks each controller before the [DWC3 driver](xhci/dwc3.h) passes it to xHCI. A dual-role connector can join the same host engine when firmware supplies a powered host. See [Orange Pi USB ports](../../boards/orange-pi-5-plus/README.md#usb-hosts) for requirements. The [installation test](../../boards/orange-pi-5-plus/install_test.py) moves a drive between hosts and checks that NativeOS finds its workspace after restart.
 
@@ -10,10 +10,12 @@ The [RK3588 handoff](xhci/rk3588.h) checks each controller before the [DWC3 driv
 
 | Role | Controller | Where data goes |
 | --- | --- | --- |
-| Host | xHCI, including root and external hubs | IN receives from a peripheral. OUT sends to it. |
+| Host | xHCI, including root and external hubs. [OHCI](ohci/ohci.h) for direct keyboards and mice on RK3588 | IN receives from a peripheral. OUT sends to it. |
 | Device | DWC2 on Pi 4 USB-C | IN sends to the attached computer. OUT receives from it. |
 
 Use [device controller discovery](DEVICE.md#discover-a-controller) to find ready peripheral ports on any target. An endpoint address belongs to one device on one bus. A hub routes traffic to the addressed child. It has its own control endpoint and interrupt IN status endpoint. EP0 stays with the owner of each bus. Host discovery does not connect the device port or select a device profile. Moving data between roles requires an explicit application and separate DMA ownership.
+
+OHCI uses a hardware periodic list and reports completions through interrupts. It shares the [configuration parser](host/config.h), [HID selection](classes/hid/bind_hid.h) and [input handling](classes/hid/input.h) with xHCI. Each admitted bus uses two DMA pages for the schedule, descriptors and control data. The general host pipe API below currently applies to xHCI.
 
 ## Transfers
 
