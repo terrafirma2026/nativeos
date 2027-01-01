@@ -54,6 +54,21 @@ with tempfile.TemporaryDirectory() as folder:
     prop(usb,"dr_mode","s","host")
     prop(usb,"reg","x","0","10000000","0","10000")
     prop(usb,"interrupts","x","0","4","4")
+    # Boot once without any display or PCI host. The RAM desktop must still start.
+    prop(fb,"status","s","disabled")
+    prop(usb,"status","s","disabled")
+    with log.open("wb") as out:
+        vm = subprocess.Popen(base+["-M",machine,"-kernel",image,"-dtb",tree,"-serial","stdio"],
+                              stdin=subprocess.PIPE,stdout=out)
+        try:
+            wait_for("Offscreen desktop")
+            wait_for("Desktop ready")
+            print("PASS headless desktop without USB or firmware display")
+        finally:
+            vm.terminate()
+            vm.wait(timeout=6)
+    prop(fb,"status","s","okay")
+    prop(usb,"status","s","okay")
     with log.open("wb") as out, socket.socket(socket.AF_UNIX) as control:
         control.settimeout(8)
         vm = subprocess.Popen(base+["-M",machine,"-kernel",image,"-dtb",tree,"-serial","stdio",

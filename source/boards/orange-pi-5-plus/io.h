@@ -17,5 +17,12 @@ static int usb_irq_stop(Device *d,unsigned *mode,IntxSource *pin){
 void arm_xirq(void){usb_irqs++;}
 #include "../../boot/arm64/usb.h"
 static void board_io_start(void){
+    if(!screen.pixels)board_video(&screen,dma_pages);
+    if(!screen.pixels){
+        uint32_t *ram=(uint32_t *)(uintptr_t)pages_get(1024*768/1024,0);
+        if(!ram)stop("No display memory");
+        screen=(Display){ram,1024,768,1024,0};
+        arm_log("Offscreen desktop\n");
+    }
     if(host_count)usb_online(hosts,hosts,host_first);
 }

@@ -7,19 +7,29 @@
 static RkBoard hw;
 static unsigned arm_count,ip,role;
 static struct {unsigned irq;const char *name,*driver;} arm_device[ARM_DEVICES];
-static uint32_t grf[1024],gpio[64];
+static uint32_t grf[1024],gpio[64],display_regs[0x8000/4],pmu[256],cru[1024];
+static unsigned video_writes,video_reads;
 static unsigned changed;
 static uint64_t now,hz=1000;
 static uint64_t arm_ticks(void){return now;}
 static void arm_display_changed(void){changed++;}
 static uint32_t *mock_reg(uintptr_t addr){
     assert(!(addr&3));
+    if(addr-0xfd8d8000<sizeof pmu)return pmu+(addr-0xfd8d8000)/4;
+    if(addr-0xfd7c0000<sizeof cru)return cru+(addr-0xfd7c0000)/4;
+    if(addr-0xfdd90000<sizeof display_regs)return display_regs+(addr-0xfdd90000)/4;
     if(addr-0xfd58c000<sizeof grf)return grf+(addr-0xfd58c000)/4;
     assert(addr-0xfec20000<sizeof gpio);
     return gpio+(addr-0xfec20000)/4;
 }
 static void write32(uintptr_t addr,uint32_t value){
     uint32_t *r=mock_reg(addr),mask=value>>16;
+    if(addr-0xfdd90000<sizeof display_regs){
+        assert(addr<0xfdd92000&&video_writes<4);
+        *r=value;
+        video_writes++;
+        return;
+    }
     assert(mask&&!(value&~mask&0xffff));
     *r=(*r&~mask)|(value&mask);
 }
@@ -31,6 +41,7 @@ static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,con
 }
 static int gic_route(unsigned id,int on){return id==253||id==310||id==392||id==393;}
 static unsigned read32(uintptr_t addr){
+    if(addr-0xfdd90000<sizeof display_regs)video_reads++;
     if(addr>=0xfd000000)return *mock_reg(addr);
     assert(addr==0xfc40c120||addr==0xfc40c110);
     return addr==0xfc40c120?ip:role;
@@ -98,6 +109,10 @@ static void check_hdmi(void *dt){
     puts("PASS named IRQs, both HDMI output levels, input 5V and GPIO bank ownership");
 }
 
+#include "drivers/board/rk3588.h"
+#include "drivers/gpu/rk3588_vop.h"
+#include "vop_test.h"
+
 int main(int argc,char **argv){
     static unsigned char dt[512*1024] __attribute__((aligned(8)));
     assert(argc==2);
@@ -120,14 +135,15 @@ int main(int argc,char **argv){
     assert(b.uart==0xfeb50000&&b.irq==365&&b.psci==1&&b.cpus==254);
     check_hosts(dt);
     check_hdmi(dt);
+    check_vop(dt);
     assert(!simplefb(dt).pixels);
     int chosen=fdt_path_offset(dt,"/chosen");
-    int fb=fdt_add_subnode(dt,chosen,"framebuffer@8000000");
+    int fb=fdt_add_subnode(dt,chosen,"framebuffer@a000000");
     assert(fb>=0&&!fdt_setprop_string(dt,fb,"compatible","simple-framebuffer"));
     assert(!fdt_setprop_string(dt,fb,"format","x8r8g8b8"));
     assert(!fdt_setprop_u32(dt,fb,"width",1280)&&!fdt_setprop_u32(dt,fb,"height",720));
     assert(!fdt_setprop_u32(dt,fb,"stride",5120));
-    fdt64_t screen_range[]={cpu_to_fdt64(0x08000000),cpu_to_fdt64(5120*720)};
+    fdt64_t screen_range[]={cpu_to_fdt64(0x0a000000),cpu_to_fdt64(5120*720)};
     assert(!fdt_setprop(dt,fb,"reg",screen_range,sizeof screen_range));
     assert(simplefb(dt).width==1280&&simplefb(dt).pitch==1280);
     screen_range[0]=cpu_to_fdt64(ARM_DMA_BASE);
@@ -138,11 +154,11 @@ int main(int argc,char **argv){
     assert(buffer>=0&&!fdt_setprop_u32(dt,buffer,"phandle",0x12345));
     screen_range[0]=cpu_to_fdt64(0x9000000);
     assert(!fdt_setprop(dt,buffer,"reg",screen_range,sizeof screen_range));
-    fb=fdt_path_offset(dt,"/chosen/framebuffer@8000000");
+    fb=fdt_path_offset(dt,"/chosen/framebuffer@a000000");
     assert(!fdt_setprop_u32(dt,fb,"memory-region",0x12345));
     assert((uintptr_t)simplefb(dt).pixels==0x9000000);
     assert(!fdt_setprop_u32(dt,fb,"memory-region",0x12346));
-    screen_range[0]=cpu_to_fdt64(0x8000000);
+    screen_range[0]=cpu_to_fdt64(0xa000000);
     assert(!fdt_setprop(dt,fb,"reg",screen_range,sizeof screen_range)&&!simplefb(dt).pixels);
     puts("PASS firmware framebuffer address, DMA exclusion and memory-region precedence");
     assert(!fdt_setprop_string(dt,0,"compatible","rockchip,rk3588"));

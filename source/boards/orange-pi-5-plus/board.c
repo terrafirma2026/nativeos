@@ -8,6 +8,8 @@ static RkBoard hw;
 #include "drivers/board/gicv3.h"
 #include "drivers/board/psci.h"
 #include "drivers/gpu/rk3588_hdmi.h"
+#include "drivers/board/rk3588.h"
+#include "drivers/gpu/rk3588_vop.h"
 #include "../../boot/arm64/workers.h"
 #ifdef ARM_VIRT_TEST
 static unsigned timer_seen,usb_seen_irq;
@@ -54,7 +56,9 @@ static void board_start(const void *dt){
     hw.fb=simplefb(dt);
     device("Interrupt controller",hw.gic,0x080000,0,"GICv3");
     device("Serial console",hw.uart,0x070000,hw.irq,"UART");
+    rk_resources(dt);
     hdmi_discover(dt);
+    vop_discover(dt);
     inventory(dt);
     usb_hosts(dt);
     memory();
@@ -63,11 +67,6 @@ static void board_start(const void *dt){
     hdmi_start();
     unsigned mask=start_cores();
     if(hw.fb.pixels)device("Framebuffer",(uintptr_t)hw.fb.pixels,0x030000,0,"SimpleFB");
-    else{
-        static uint32_t offscreen[1024*768];
-        hw.fb=(Display){offscreen,1024,768,1024,0};
-        arm_log("Offscreen desktop\n");
-    }
     __asm__ volatile("dsb sy; msr daifclr,#2; isb":::"memory");
     ArmBoard board={hw.fb,hw.ram,mask,{1}};
     arm_desktop(&board);
