@@ -31,9 +31,14 @@ static unsigned rk_usb_phy(const void *dt,int n,unsigned port){
     if((read32(grf)&1)||(read32(grf+12)&2048))return 0;
     // UTMI levels describe VBUS. Only GCTL selects the data role.
     if(port)return D3_HOST;
-    d3_port.vbus=grf+0xc0;
-    unsigned v=read32(d3_port.vbus);
-    return (v&128?D3_HOST:0)|(v&64?D3_DEVICE:0);
+    unsigned v=read32(grf+0xc0),roles=v&128?D3_HOST:0;
+    // An idle peripheral can wait for a cable only with an independent
+    // BVALID route. Do not infer a role from the absence of VBUS.
+    vbus.grf=grf;
+    vbus.available=spi(dt,usb2)==VBUS_IRQ&&!fdt_node_check_compatible(dt,fdt_parent_offset(dt,usb2),
+        "rockchip,rk3588-usb2phy-grf")&&!(read32(grf+0x10)&8)&&!read32(grf+0x80);
+    if((v&64)||(vbus.available&&!(v&128)))roles|=D3_DEVICE;
+    return roles;
 }
 static unsigned rk_usb_roles(const void *dt,int n,uintptr_t base,unsigned irq){
     unsigned port=base==0xfc000000?0:base==0xfc400000?1:base==0xfcd00000?2:3;

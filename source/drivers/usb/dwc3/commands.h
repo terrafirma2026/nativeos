@@ -84,7 +84,6 @@ static void d3_transfer(unsigned n,unsigned kind,void *data,unsigned bytes){
     d3_command(n,D3_START,(uintptr_t)trb>>32,(uintptr_t)trb);
 }
 static void d3_prepare(void){
-    if(d3_read(D3_CTL)&D3_RESET){d3_stop(1);return;}
     d3.phase=D3_BOOT;d3.due=0;
     memset(d3.page,0,sizeof *d3.page);
     d3_write(0xc200,d3_read(0xc200)&~(1u<<6)); // keep USB2 PHY awake for commands

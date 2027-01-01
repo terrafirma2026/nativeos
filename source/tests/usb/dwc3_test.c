@@ -25,26 +25,55 @@ static uint64_t now,hz=1000000;
 static uint64_t arm_ticks(void){return now;}
 static _Alignas(4096) uint8_t pool[65536];
 static int deny,route,cable=1;
-static int d3_session(void){return cable;}
+static unsigned phy_route,phy_mask,phy_status,phy_reads,drop_mask;
+enum { PHY_BASE=0x30000 };
 static int page_count;
 static void *arm_dma_pages(unsigned slot,unsigned pages){
     assert(slot==1&&pages==1&&page_count<2);
     if(deny)return NULL;
     return page_count++?pool+61440:pool;
 }
-static void arm_dma_free(void *p){assert(p==pool+61440&&page_count==2);page_count--;}
+static void arm_dma_free(void *p){
+    assert((p==pool+61440&&page_count==2)||(p==pool&&page_count==1));page_count--;
+}
 static int arm_dma_window(const void *p,uint64_t bytes){
     uintptr_t off=(uintptr_t)p-(uintptr_t)pool;
     return off<sizeof pool&&bytes<=sizeof pool-off;
 }
-static int gic_route(unsigned id,int on){assert(id==252);if(deny)return 0;route=on;return 1;}
+static int gic_route(unsigned id,int on){
+    if(deny)return 0;
+    if(id==425)phy_route=on;
+    else{assert(id==252);route=on;}
+    return 1;
+}
 static unsigned regs[0xca00/4],producer,command,waiting;
 static unsigned starts[32],updates[32],frames[32],cursor[32],epopts[32],cfg[32];
 #define REG(x) regs[(x)/4]
-static unsigned read32(uintptr_t a){assert(a>=d3_port.base&&a-d3_port.base<sizeof regs);return REG(a-d3_port.base);}
+static unsigned read32(uintptr_t a){
+    if(a>=PHY_BASE){
+        phy_reads++;
+        switch(a-PHY_BASE){
+        case 0x10:return 0;
+        case 0x80:return phy_mask;
+        case 0x84:return phy_status;
+        case 0xc0:return cable?64:0;
+        default:assert(0);
+        }
+    }
+    assert(a>=d3_port.base&&a-d3_port.base<sizeof regs);return REG(a-d3_port.base);
+}
 static void write32(uintptr_t,unsigned);
+#include "drivers/usb/dwc3/rk3588_vbus.h"
 #include "drivers/usb/dwc3/peripheral.h"
 static void write32(uintptr_t a,unsigned v){
+    if(a==PHY_BASE+0x80){
+        assert(phy_route&&(v>>16)==6);
+        if(!drop_mask)phy_mask=v&65535;
+        return;
+    }
+    if(a==PHY_BASE+0x88){
+        assert(phy_route&&!(v&~6));phy_status&=~v;return;
+    }
     unsigned off=a-d3_port.base;
     assert(off<sizeof regs);
     if(off==D3_COUNT){assert(REG(off)>=v);REG(off)-=v;return;}
@@ -118,8 +147,8 @@ static int control(void *ctx,const UsbSetup *s,uint8_t *p,unsigned cap){
     if(s->type==0xc0&&cap>64){memset(p,42,64);return 64;}
     return -1;
 }
-static void start(UsbDevicePort *port){
-    assert(port->connect(1)&&route&&!port->connected);
+static void enumerate(UsbDevicePort *port){
+    assert(d3.phase==D3_RESETTING&&route&&!port->connected);
     now=d3.due;d3_service();
     assert(port->connected&&REG(D3_CTL)==D3_RUN&&REG(D3_ENABLE)==3);
     assert(REG(D3_SIZE)==1024&&REG(D3_EVENT)==(uint32_t)(uintptr_t)pool);
@@ -132,6 +161,69 @@ static void start(UsbDevicePort *port){
     assert(port->address==7&&REG(D3_CFG)==56);
     setup(0,9,1,0,0);status(1);
     assert(port->configured==1&&REG(D3_ENABLE)==15);
+}
+static void start(UsbDevicePort *port){
+    assert(port->connect(1));
+    enumerate(port);
+}
+static unsigned plugs,detaches,lost;
+static void plug_event(void *ctx,enum UsbDeviceEvent event,unsigned key,unsigned value){
+    if(event==USB_DEV_DETACH)detaches++;
+    if(event==USB_DEV_CONFIG)plugs++;
+    assert(event!=USB_DEV_ERROR);
+}
+static void lost_done(UsbTransfer *r,enum UsbDeviceEvent event,unsigned bytes){
+    assert(!r->queued&&event==USB_DEV_CANCELLED&&!bytes&&!route);
+    lost++;
+}
+static void edge(unsigned bits,int powered){
+    cable=powered;phy_status|=bits;
+    assert(phy_route&&phy_mask==6&&d3_irq(425)&&d3_pending());
+    assert(phy_status==16); // unrelated PHY indication remains untouched
+    d3_service();
+}
+static void check_replug(UsbDevicePort *p,UsbDeviceProfile profile){
+    profile.reconnect=1;profile.event=plug_event;
+    p->caps.reconnect=0;assert(!p->configure(&profile));p->caps.reconnect=1;
+    assert(p->configure(&profile));
+    cable=0;assert(p->connect(1)&&!d3.due&&!route);
+    assert(p->connect(0));
+    edge(2,1);assert(!route&&!d3.due);
+    assert(p->connect(1));
+    edge(4,0);assert(d3.phase==D3_RESETTING);
+    now=d3.due;d3_service();assert(d3.phase==D3_STOPPING);
+    edge(2,1);assert(!route);
+    now=d3.due;d3_service();
+    enumerate(p);
+    UsbPipe old=usb_device_pipe(p,1);
+    UsbTransfer chain[19]={0};
+    for(unsigned i=0;i<19;i++){
+        chain[i]=(UsbTransfer){pool+8192+i*512,512,lost_done};
+        assert(p->enqueue(1,chain+i));
+    }
+    pump();
+    edge(6,1);
+    assert(!route&&d3.phase==D3_STOPPING&&!lost);
+    now=d3.due;d3_service();
+    assert(!route&&lost==8&&d3_pending());
+    d3_service();assert(!route&&lost==16);
+    d3_service();assert(route&&lost==19);
+    enumerate(p);
+    assert(!usb_device_live(&old)&&old.generation!=p->generation);
+    uint32_t generation=p->generation;
+    event(0x101);pump();assert(p->generation&&p->generation!=generation);
+    for(unsigned i=0;i<256;i++){
+        edge(4,0);assert(d3.phase==D3_STOPPING);
+        now=d3.due;d3_service();
+        assert(!d3_pending()&&!d3.due&&!p->connected&&!route&&!p->configured);
+        edge(2,1);enumerate(p);
+    }
+    assert(plugs==258&&detaches==258);
+    event(1);edge(4,0);edge(2,1);assert(p->connect(0));
+    now=d3.due;d3_service();
+    assert(d3.phase==D3_IDLE&&!route&&!session.armed&&!REG(D3_COUNT));
+    assert(!p->connected&&!d3_pending());
+    puts("PASS USB-C 256 reattachments, loss during reset, rapid replug, 19 DMA returns and explicit stop");
 }
 static unsigned returned,failed,aborted,total;
 static void periodic_done(UsbTransfer *r,enum UsbDeviceEvent result,unsigned bytes){
@@ -354,8 +446,20 @@ int main(void){
     deny=1;d3_attach();assert(!usb_device_port());deny=0;
     REG(D3_STATUS)=D3_HALTED;REG(0xc110)=0x2000;
     d3_port.vid=0x1234;d3_port.pid=0x5678;
+    vbus.grf=PHY_BASE;vbus.available=1;cable=0;
+    phy_mask=8;d3_attach();
+    assert(!phy_route&&phy_mask==8&&!usb_device_port()&&!page_count);
+    phy_mask=0;drop_mask=1;d3_attach();drop_mask=0;
+    assert(!phy_route&&!usb_device_port()&&!page_count);
     d3_attach();
     UsbDevicePort *p=usb_device_port();assert(p&&p->caps.in==14&&p->caps.out==14);
+    assert(phy_route&&phy_mask==6&&p->caps.reconnect&&!route&&!d3.due&&!p->connected);
+    unsigned reads=phy_reads;
+    for(unsigned i=0;i<10000;i++)assert(!d3_pending());
+    assert(reads==phy_reads&&!d3_irq(426)&&!p->configure(&profile));
+    cable=1;phy_status=18;
+    assert(d3_irq(425)&&phy_status==16&&d3_pending()&&!route);
+    d3_service();
     assert(route&&d3.due&&!p->connected);
     now=d3.due;d3_service();assert(p->connected);
     event(0x101);pump();event(0x201);pump();
@@ -369,6 +473,7 @@ int main(void){
     assert(p->configured==1&&REG(D3_ENABLE)==3&&!p->endpoint(129)&&page_count==1);
     assert(p->connect(0));now=d3.due;d3_service();assert(!route);
     puts("PASS shared control-only profile, identity descriptors and no data endpoints");
+    check_replug(p,profile);
     profile.arena=pool;assert(!p->configure(&profile));profile.arena=pool+4096;
     profile.bytes--;assert(!p->configure(&profile));profile.bytes++;
     hs[44]=0;assert(!p->configure(&profile));hs[44]=3;
@@ -441,7 +546,7 @@ int main(void){
     assert(waiting);now=d3.due;d3_service();
     assert(a.queued&&d3.phase==D3_STOPPING);
     now=d3.due;d3_service();
-    assert(!a.queued&&cancelled==3&&!usb_device_port()&&!route);
+    assert(!a.queued&&cancelled==3&&!usb_device_port()&&!route&&!phy_route&&!phy_mask);
     puts("PASS DWC3 active reset, full speed, disconnect, reconnect and command timeout");
     // A failed stop cannot return caller buffers. Recreate a fresh controller.
     d3=(struct D3Controller){0};d3f=(UsbFunction){0};waiting=0;

@@ -18,6 +18,7 @@ typedef struct {
     int (*control)(void *,const UsbSetup *,uint8_t *data,unsigned capacity);
     void (*event)(void *,enum UsbDeviceEvent,unsigned key,unsigned value);
     const UsbDescriptor *super; // optional SuperSpeed trees, matching full/high by index
+    uint8_t reconnect; // keep this profile armed across cable changes until connect(0)
 } UsbDeviceProfile;
 typedef struct {
     uint16_t in,out,fifo_words,max_control;
@@ -26,6 +27,7 @@ typedef struct {
     uint8_t types; // bit per supported USB_PIPE_* data type
     uint8_t super_speed;
     uint8_t iso_transactions,iso_interval; // zero inherits transactions and USB 2 limit
+    uint8_t reconnect; // independent VBUS interrupts available
 } UsbDeviceCaps;
 typedef struct {
     uint8_t *data;
@@ -56,6 +58,7 @@ struct UsbDevicePort {
 
 // Drivers own the port storage. Discovery only returns ready controllers.
 int usb_device_register(UsbDevicePort *port);
+void usb_device_renew(UsbDevicePort *port);
 int usb_device_unregister(UsbDevicePort *port);
 UsbDevicePort *usb_device_port(void);
 static inline UsbDevicePort *usb_device_next(const UsbDevicePort *port){

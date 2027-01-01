@@ -1,7 +1,7 @@
 // IRQ only masks the producer. Consume a bounded batch before doorbells
 // so old transfer events cannot retire a replacement request.
 static inline int d3_irq(unsigned id){
-    if(!d3.routed||id!=d3_port.irq)return 0;
+    if(!d3.routed||id!=d3_port.irq)return d3_vbus_irq(id);
     if(d3.phase!=D3_LIVE)return 1;
     d3_write(D3_SIZE,D3_RING|(1u<<31));
     d3.irq=1;
@@ -160,18 +160,37 @@ static int d3_next(void){
     }else return 0;
     return 1;
 }
-static inline int d3_pending(void){return d3.irq||d3.kick||d3f.returns.first;}
+static inline int d3_pending(void){return d3.irq||d3.kick||d3f.returns.first||d3_vbus_pending();}
 static void d3_service(void){
     d3.kick=0;
+    if(d3_vbus_pending()){
+        unsigned edges=d3_vbus_take();
+        int powered=d3_session();
+        if(!powered||(edges&VBUS_FALL))d3_unplug();
+        session.rise=powered&&session.armed&&
+            (d3.phase==D3_IDLE||d3.phase==D3_STOPPING||session.cancel);
+    }
     if(d3.irq)d3_drain();
     if(d3.due&&arm_ticks()>=d3.due){
         if(d3.phase==D3_STOPPING)d3_detach();
-        else if(d3.phase==D3_RESETTING)d3_prepare();
+        else if(d3.phase==D3_RESETTING){
+            if(d3_read(D3_CTL)&D3_RESET)d3_stop(1);
+            else if(session.cancel||!d3_session())d3_stop(0);
+            else d3_prepare();
+            session.cancel=0;
+        }
         else if(d3.phase==D3_BOOT)d3_command_done(0);
         else if(!d3.irq)d3_stop(1);
     }
     unsigned budget=12;
     while(budget&&!d3.cmd&&!d3.irq&&(d3.phase==D3_LIVE||d3.phase==D3_BOOT)&&d3_next())budget--;
     if(!budget&&!d3.cmd)d3.kick=1;
-    usb_dispatch(&d3f.returns);
+    // A fast replug waits for hardware halt and all old DMA callbacks.
+    if(!usb_dispatch(&d3f.returns)&&session.rise&&d3.phase==D3_IDLE){
+        session.rise=0;
+        if(d3_session()&&!d3_begin()){
+            session.armed=0;
+            usb_notify(&d3f,USB_DEV_ERROR,0,0);
+        }
+    }
 }

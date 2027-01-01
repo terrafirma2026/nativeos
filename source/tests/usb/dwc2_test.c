@@ -304,7 +304,9 @@ static void queued_bulk(UsbDevicePort *d){
         assert(returned-before<=USB_CALLBACK_BUDGET);
     }
     assert(returned==COUNT&&!udc.returns.last&&completed==6&&actual==1024&&cancelled==3);
+    unsigned generation=d->generation;
     assert(!a.queued&&!b.queued&&d->connect(0));
+    assert(d->generation&&d->generation!=generation&&d->generation!=pipe.generation);
     deny_irq=1;
     assert(!d->connect(1)&&!udc.port.connected&&(usb_read(DWC_CTL)&DWC_DISCONNECT));
     deny_irq=0;

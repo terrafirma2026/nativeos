@@ -93,7 +93,7 @@ static void check_hosts(const void *dt){
     pmu[0x290/4]=1u<<25;pmu[0x120/4]=1u<<20;
     scan_usb(dt,0,0);
     pmu[0x120/4]=0;
-    scan_usb(dt,1,2); // no A-valid on the dual-role port
+    scan_usb(dt,1,3); // inspect GCTL, but never start a host without A-valid
     assert(hosts[0].bar[0]==0xfc400000);
     uint32_t iman=0;
     route_fail=1;
@@ -138,6 +138,16 @@ static void check_hosts(const void *dt){
     p[0x70c/4]=1u<<22;
     scan_usb(dt,1,3);
     assert(!d3_port.base);
+    usb_grf[0][0xc0/4]=0;
+    scan_usb(dt,1,3);
+    assert(vbus.available&&d3_port.base==0xfc000000&&!d3_session());
+    usb_grf[0][0x10/4]=8;scan_usb(dt,1,2);
+    assert(!vbus.available&&!d3_port.base);
+    usb_grf[0][0x10/4]=0;
+    usb_grf[0][0x80/4]=16;scan_usb(dt,1,2);
+    assert(!vbus.available&&!d3_port.base);
+    usb_grf[0][0x80/4]=0;
+    puts("PASS USB-C cold peripheral, shared PHY IRQ guard and forced VBUS exclusion");
     usb_grf[0][0xc0/4]=64;
     unsigned reg[]={0x704,0x70c,0x408,0x40c,0x720,0x14c,0x140};
     unsigned bad[]={1u<<31,0,256,4,1,4|(8<<12)|(8<<18),1};
@@ -164,6 +174,13 @@ static void check_hosts(const void *dt){
     // Try alternate firmware descriptions without editing the caller's tree.
     static _Alignas(8) char alt[600*1024];
     assert(!fdt_open_into(dt,alt,sizeof alt));
+    int phy=fdt_path_offset(alt,"/syscon@fd5d0000/usb2phy@0");
+    assert(phy>=0&&!fdt_delprop(alt,phy,"interrupts"));
+    usb_grf[0][0xc0/4]=0;p[0x110/4]=0x2000;
+    scan_usb(alt,1,2);assert(!vbus.available&&!d3_port.base);
+    usb_grf[0][0xc0/4]=64;
+    scan_usb(alt,1,3);assert(!vbus.available&&d3_port.base&&d3_session());
+    usb_grf[0][0xc0/4]=128;p[0x110/4]=0x1000;
     int n=fdt_path_offset(alt,"/usb@fc000000");
     assert(n>=0&&!fdt_setprop_u32(alt,n,"iommus",1));
     scan_usb(alt,1,2);

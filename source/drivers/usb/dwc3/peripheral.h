@@ -43,6 +43,9 @@ static struct D3Controller {
     unsigned direct[32];
     uint8_t index[32],routed,failed,kick;
 } d3;
+// Session lifetime exceeds a controller reset. Only explicitly persistent
+// profiles can keep their arena and callback context between connections.
+static struct {uint8_t armed,rise,cancel;} session;
 static unsigned d3_read(unsigned r){return read32(d3_port.base+r);}
 static void d3_write(unsigned r,unsigned v){write32(d3_port.base+r,v);}
 static unsigned d3_phys(unsigned i){return usb_dci(usb_address(i));}
@@ -63,7 +66,7 @@ static int d3_buffer(const void *p,unsigned bytes){
 }
 static int d3_configure(const UsbDeviceProfile *p){
     uint16_t need[32]={0};
-    if(d3.phase!=D3_IDLE||d3f.returns.first)return 0;
+    if(d3.phase!=D3_IDLE||session.armed||d3f.returns.first)return 0;
     unsigned types=usb_requirements(&d3f.port.caps,p,need);
     if(!types)return 0;
     for(unsigned i=0;i<p->count;i++)
@@ -136,18 +139,32 @@ static void d3_stop(int fault){
     d3_write(D3_CTL,d3_read(D3_CTL)&~D3_RUN);
     d3.due=arm_ticks()+hz/100;
 }
-static int d3_connect(int on){
-    if(!on){
-        if(d3.phase!=D3_LIVE)return 0;
-        d3_stop(0);return 1;
-    }
-    if(d3.phase!=D3_IDLE||!d3f.profile.device||d3f.returns.first||!d3_session()||
-       (d3_read(0xc110)&0x3800)!=0x2000||!(d3_read(D3_STATUS)&D3_HALTED)||
+static void d3_unplug(void){
+    if(d3.phase==D3_RESETTING)session.cancel=1;
+    else if(d3.phase==D3_BOOT||d3.phase==D3_LIVE)d3_stop(0);
+}
+static int d3_begin(void){
+    if((d3_read(0xc110)&0x3800)!=0x2000||!(d3_read(D3_STATUS)&D3_HALTED)||
        (d3_read(D3_CTL)&(D3_RUN|D3_RESET))||(d3_read(D3_SIZE)&65535)||
        d3_read(D3_COUNT)||d3_read(D3_ENABLE)||!gic_route(d3_port.irq,1))return 0;
     d3.routed=1;d3.phase=D3_RESETTING;
     d3_write(D3_CTL,D3_RESET);
     d3.due=arm_ticks()+hz/50;
+    return 1;
+}
+static int d3_connect(int on){
+    if(!on){
+        if(!session.armed&&d3.phase!=D3_LIVE)return 0;
+        session.armed=session.rise=0;
+        d3_unplug();
+        return 1;
+    }
+    if(d3.phase!=D3_IDLE||session.armed||!d3f.profile.device||d3f.returns.first)return 0;
+    if(d3_vbus_pending())d3_vbus_take();
+    if(d3_session()){
+        if(!d3_begin())return 0;
+    }else if(!d3f.profile.reconnect)return 0;
+    session.armed=d3f.profile.reconnect;
     return 1;
 }
 static void d3_detach(void){
@@ -156,6 +173,8 @@ static void d3_detach(void){
     int halted=(d3_read(D3_STATUS)&D3_HALTED)&&!(d3_read(D3_CTL)&D3_RESET);
     if(d3.failed||!halted){
         d3.phase=D3_FAULT;
+        session.armed=session.rise=0;
+        d3_unwatch();
         usb_device_unregister(&d3f.port);
         arm_device[d3_port.slot].driver=NULL;
         usb_notify(&d3f,USB_DEV_ERROR,0,0);
@@ -189,16 +208,23 @@ static void d3_attach(void){
     d3.page=arm_dma_pages(d3_port.slot,1);
     if(!d3.page)return;
     d3.phase=D3_IDLE;
+    int watch=d3_watch();
+    if(!watch&&!d3_session())goto release;
     d3f.port=(UsbDevicePort){
         .caps={.in=(1u<<d3_port.in)-2,.out=(1u<<d3_port.out)-2,.tx_fifos=d3_port.in-1,
-               .high_speed=1,.super_speed=d3_port.super,.remote_wake=1,.transactions=1,.max_control=sizeof d3.page->control,
+               .high_speed=1,.super_speed=d3_port.super,.reconnect=watch,.remote_wake=1,.transactions=1,.max_control=sizeof d3.page->control,
                .iso_transactions=3,.iso_interval=14,.max_bytes=0xffffff,.max_packets=0x1fffff,
                .types=(1<<USB_PIPE_BULK)|(1<<USB_PIPE_INTERRUPT)|(1<<USB_PIPE_ISO)},
         .configure=d3_configure,.connect=d3_connect,.endpoint=d3_endpoint,
         .submit=d3_submit,.enqueue=d3_enqueue,.cancel=d3_cancel,.halt=d3_halt,.frame=d3_frame,.wake=d3_wake};
-    if(!usb_device_register(&d3f.port)){arm_dma_free(d3.page);d3.page=NULL;return;}
+    if(!usb_device_register(&d3f.port))goto release;
     arm_device[d3_port.slot].driver="DWC3 device";
     usb_identity_start(&d3f,d3_port.vid,d3_port.pid);
+    return;
+release:
+    d3_unwatch();
+    arm_dma_free(d3.page);
+    d3.page=NULL;
 }
 #include "commands.h"
 #include "iso.h"

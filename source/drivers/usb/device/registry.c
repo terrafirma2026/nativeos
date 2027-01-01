@@ -7,6 +7,12 @@ static uint32_t serial;
 
 UsbDevicePort *usb_device_port(void){return first;}
 
+// Invalidate borrowed pipes without changing the controller order.
+void usb_device_renew(UsbDevicePort *p){
+    if(!++serial)++serial;
+    p->generation=serial;
+}
+
 int usb_device_register(UsbDevicePort *p){
     if(!p||p->generation||p->next||!p->configure||!p->connect||!p->endpoint||
        !p->submit||!p->enqueue||!p->cancel||!p->halt||!p->frame||
@@ -16,8 +22,7 @@ int usb_device_register(UsbDevicePort *p){
         if(*tail==p)return 0;
         tail=&(*tail)->next;
     }
-    if(!++serial)++serial;
-    p->generation=serial;
+    usb_device_renew(p);
     *tail=p;
     return 1;
 }

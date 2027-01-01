@@ -4,7 +4,7 @@ The [USB 2.0 specification](https://www.usb.org/document-library/usb-20-specific
 
 The [host API](host/host.h) and [device API](device/device.h) share [transfer types](transfer.h) and [pipes](pipe.h). The [host engine](host/engine.h) handles wakeups, keyboard repeat, lock LEDs, pointer rates and shutdown for [xHCI](xhci) and [OHCI](ohci/ohci.h). Both controllers use the [same HID parser and protocol selection](classes/hid/bind_hid.h). [DWC2](device/dwc2.h) and [DWC3](dwc3/peripheral.h) share the [device engine](device/device_control.h). Built-in classes cover [HID](classes/hid), [audio](classes/audio) and [storage](classes/storage).
 
-The [RK3588 handoff](dwc3/rk3588.h) checks power, clocks and PHY state. [DWC3 discovery](dwc3/discover.h) routes a powered host to xHCI and an idle peripheral to the device registry. Firmware selects the USB-C role before boot. See [Orange Pi USB ports](../../boards/orange-pi-5-plus/README.md#usb-hosts) for requirements. The [installation test](../../boards/orange-pi-5-plus/install_test.py) moves a drive between hosts and checks that NativeOS finds its workspace after restart.
+The [RK3588 handoff](dwc3/rk3588.h) checks power, clocks and PHY state. [DWC3 discovery](dwc3/discover.h) routes a powered host to xHCI and an idle peripheral to the device registry. Firmware selects the USB-C role before boot. In device mode, the [PHY interrupt](dwc3/rk3588_vbus.h) supports [cable changes](DEVICE.md#cable-changes) without polling. See [Orange Pi USB ports](../../boards/orange-pi-5-plus/README.md#usb-hosts) for requirements. The [installation test](../../boards/orange-pi-5-plus/install_test.py) moves a drive between hosts and checks that NativeOS finds its workspace after restart.
 
 ## Two independent roles
 

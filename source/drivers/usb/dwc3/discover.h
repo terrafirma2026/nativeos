@@ -1,9 +1,10 @@
 // Match the live role before handing each controller to a single engine.
 enum { D3_HOST=1,D3_DEVICE=2 };
-static struct {uintptr_t base,vbus;unsigned irq,slot,in,out;uint16_t vid,pid;uint8_t super;} d3_port;
+static struct {uintptr_t base;unsigned irq,slot,in,out;uint16_t vid,pid;uint8_t super;} d3_port;
 Device hosts[USB_PORTS];
 unsigned host_count,host_first;
 #include "../xhci/arm_irq.h"
+#include "rk3588_vbus.h"
 int board_usb_irq(unsigned i,volatile uint32_t *iman){
     return i<host_count&&usb_route_irq(i,arm_device[host_first+i].irq,iman);
 }
@@ -37,14 +38,11 @@ static unsigned dwc3_role(const void *dt,int n,uintptr_t base,unsigned irq,uint6
     return host_ready(dt,n,base,irq)?D3_HOST:0;
 }
 #endif
-static inline int d3_session(void){
-    return d3_port.vbus&&(read32(d3_port.vbus)&64);
-}
 static void dwc3_discover(const void *dt){
     // Keep the active controllers contiguous for the shared host engine.
     struct Port {uintptr_t base;unsigned irq;} idle[USB_PORTS];
     unsigned skipped=0;
-    d3_port.base=d3_port.vbus=0;
+    d3_port.base=0;vbus.grf=0;vbus.available=0;
     d3_port.slot=ARM_DEVICES;
     host_first=arm_count;
     int n=-1;

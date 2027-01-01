@@ -28,12 +28,14 @@ static inline void usb_identity_start(UsbFunction *f,unsigned vid,unsigned pid){
     static const UsbDescriptor tree={cfg,sizeof cfg};
     uint8_t id[]={18,1,0,2,0,0,0,64,vid,vid>>8,pid,pid>>8,0,1,0,0,0,1};
     memcpy(f->identity,id,sizeof id);
-    UsbDeviceProfile profile={.device=f->identity,.full=&tree,.high=&tree,.super=&tree,.count=1};
+    UsbDeviceProfile profile={.device=f->identity,.full=&tree,.high=&tree,.super=&tree,.count=1,
+                              .reconnect=f->port.caps.reconnect};
     if(f->port.configure(&profile))f->port.connect(1);
 }
 static inline unsigned usb_slot(unsigned a){return (a&15)+(a&128?0:16);}
 static inline unsigned usb_address(unsigned i){return (i&15)|(i<16?128:0);}
 static inline void usb_notify(UsbFunction *f,enum UsbDeviceEvent e,unsigned k,unsigned v){
+    if((e==USB_DEV_RESET||e==USB_DEV_DETACH)&&f->port.generation)usb_device_renew(&f->port);
     if(f->profile.event)f->profile.event(f->profile.context,e,k,v);
 }
 // USB 2.0 remote resume requires host permission and five ms of idle.
@@ -99,7 +101,7 @@ static int usb_tree(const UsbDeviceCaps *c,UsbDescriptor tree,unsigned speed,uin
 // Return the union of active transfer types across speeds and alternates.
 // EP0 keeps a valid control-only profile distinct from an invalid profile.
 static unsigned usb_requirements(const UsbDeviceCaps *c,const UsbDeviceProfile *p,uint16_t *need){
-    if(!p||!p->device||!p->full||!p->count||p->count>255||
+    if(!p||(p->reconnect&&!c->reconnect)||!p->device||!p->full||!p->count||p->count>255||
        (c->high_speed&&!p->high)||p->device[0]!=18||p->device[1]!=1||
        p->device[7]!=64||!usb_word(p->device+8)||p->device[17]!=p->count)return 0;
     UsbInterfaces values={0};

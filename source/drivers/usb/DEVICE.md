@@ -83,7 +83,13 @@ DWC2 currently supports EP0 at 64 bytes, up to 896 bytes of callback data, 16 in
 
 The [register tests](../../tests/usb/dwc2_test.c) simulate both device mode and boot-keyboard host mode. They cover interrupted control transfers, concurrent stops and timer deadlines. Physical enumeration, throughput and isochronous timing still need a Pi and an external host.
 
-[Orange Pi 5 Plus DWC3](dwc3/discover.h) requires a firmware-selected device role with VBUS present at discovery and connection. It supports control, bulk, interrupt and isochronous transfers. EP0 uses 64 bytes at full and high speed and 512 bytes at SuperSpeed. Control payloads and configuration trees can each reach 2,048 bytes. It reserves one DMA page for events, transfer descriptors and control data.
+[Orange Pi 5 Plus DWC3](dwc3/discover.h) requires a firmware-selected device role. When the PHY interrupt is unavailable, VBUS must be present at discovery and connection. It supports control, bulk, interrupt and isochronous transfers. EP0 uses 64 bytes at full and high speed and 512 bytes at SuperSpeed. Control payloads and configuration trees can each reach 2,048 bytes. It reserves one DMA page for events, transfer descriptors and control data.
+
+### Cable changes
+
+When `port->caps.reconnect` is set, a function can set `profile.reconnect = 1` before configuration. Then `connect(1)` can arm an unplugged port. Keep the profile, callbacks and DMA arena alive across cable changes. Call `connect(0)` to disarm. If hardware was active, wait for detach and all outstanding returns before releasing memory. The built-in control-only identity opts in automatically.
+
+On RK3588 the [PHY driver](dwc3/rk3588_vbus.h) listens for both VBUS edges. A rapid replug waits for a confirmed controller halt and the last cancellation callback. A failed halt quarantines the DMA buffers. On both DWC2 and DWC3, reacquire pipes after a reset or detach even if the new endpoint has the same address and packet size.
 
 ### SuperSpeed
 
