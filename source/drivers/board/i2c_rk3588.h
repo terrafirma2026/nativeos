@@ -2,7 +2,7 @@
 
 // I2C6 M0 shares GPIO0_C7 and GPIO0_D0 with the PMU. Both pins must
 // already be routed, or both available as inputs with interrupts off.
-static int i2c6_pins(const void *dt,int node,int cru){
+static int i2c6_pins(const void *dt,int node){
     int group=fdt_node_offset_by_phandle(dt,prop(dt,node,"pinctrl-0"));
     const fdt32_t *pins=rk_cells(dt,group,"rockchip,pins",8);
     int n=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-ioc");
@@ -22,7 +22,7 @@ static int i2c6_pins(const void *dt,int node,int cru){
     if(c==8&&d==8)return (read32(io+0x8014)>>12&15)==9&&(read32(io+0x8018)&15)==9;
     if(c||d)return 0;
     uintptr_t bank=rk_window(dt,fdt_path_offset(dt,"gpio0"),0,0xfd8a0000,0x18);
-    if(!bank||!rk_window(dt,cru,0,rk.cru,0x30a18))return 0;
+    if(!bank||rk.cru_size<0x30a18)return 0;
     uintptr_t pm=rk.cru+0x30000;
     if((read32(pm+0x800)&128)||(read32(pm+0x814)&0x21)||
        (read32(pm+0xa14)&0x60)||((read32(bank+12)|read32(bank+20))&mask))return 0;
@@ -38,24 +38,20 @@ static int i2c6_pins(const void *dt,int node,int cru){
 }
 static unsigned i2c6_open(const void *dt,int node,uintptr_t base,unsigned irq){
     const fdt32_t *clks=rk_cells(dt,node,"clocks",4);
-    if(irq!=355||!rk.cru||!clks||clks[0]!=clks[2]||fdt32_to_cpu(clks[1])!=136||
+    if(irq!=355||!clks||!rk_clock_source(clks[0])||clks[0]!=clks[2]||fdt32_to_cpu(clks[1])!=136||
        fdt32_to_cpu(clks[3])!=128||prop(dt,node,"clock-frequency")<100000||
        !rk_clocks(1,2)||(read32(rk.cru+0xa28)&8192)||(read32(rk.cru+0xa2c)&32))return 0;
-    int cru=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(clks[0]));
-    if(!rk_window(dt,cru,0,rk.cru,0x1000))return 0;
     unsigned parent=(read32(rk.cru+0x320)>>7)&3;
     unsigned slow=read32(rk.cru+0x398)&(1u<<11);
     if(parent==3||!rk_clocks(0,(slow?2:8)|(2u>>parent)))return 0;
-    unsigned pclk=read32(rk.cru+0x828)&8192,clk=read32(rk.cru+0x82c)&32;
-    if(pclk)rk_bits(rk.cru+0x828,pclk,0);
-    if(clk)rk_bits(rk.cru+0x82c,clk,0);
+    unsigned pclk=rk_ungate(10,8192),clk=rk_ungate(11,32);
     if(rk_clocks(10,8192)&&rk_clocks(11,32)&&!(read32(base)&0x19)&&
        !read32(base+0x18)&&gic_route(irq,1)){
-        if(i2c6_pins(dt,node,cru))return slow?100:200;
+        if(i2c6_pins(dt,node))return slow?100:200;
         gic_route(irq,0);
     }
-    if(clk)rk_bits(rk.cru+0x82c,clk,clk);
-    if(pclk)rk_bits(rk.cru+0x828,pclk,pclk);
+    rk_regate(11,clk);
+    rk_regate(10,pclk);
     return 0;
 }
 

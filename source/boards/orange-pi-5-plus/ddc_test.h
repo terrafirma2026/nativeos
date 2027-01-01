@@ -7,6 +7,43 @@ static void ddc_byte(unsigned i,unsigned index,unsigned value){
     regs[0x3020/4]=1;
     assert(hdmi_irq(204+4*i)&&!regs[0x3020/4]);
 }
+static void check_ddc_clocks(void){
+    // A stopped PLL or another bus owner must leave the clock gates intact.
+    cru[0x8f0/4]=0x8800;cru[0x8f4/4]=0x285;
+    cru[0x500/4]=2;cru[0x280/4]=4;
+    cru[0x1c0/4]=100;cru[0x1c4/4]=65;
+    hdmi_level(0);
+    assert(!ddc_next&&!tx[0][32]&&cru[0x8f0/4]==0x8800&&cru[0x8f4/4]==0x285);
+    cru[0x1d8/4]=0x8000;
+    tx[1][0x140/4]=16;hdmi_level(1);
+    assert(!ddc_next&&!tx[1][32]&&cru[0x8f4/4]==0x285);
+    tx[1][0x140/4]=0;
+    route_fail=1;hdmi_level(1);route_fail=0;
+    assert(!ddc_next&&!tx[1][32]&&cru[0x8f4/4]==0x285);
+    hdmi_level(0);hdmi_level(1);
+    assert(cru[0x8f0/4]==0x8000&&cru[0x8f4/4]==0x200);
+    for(unsigned i=0;i<2;i++){
+        assert(tx[i][32]==400000000&&tx[i][0xe4/4]==0x085c085c&&ddc[i].active);
+        ddc_byte(i,0,0);
+    }
+    ddc_plug(0,0);
+    assert(cru[0x8f0/4]==0x8800&&cru[0x8f4/4]==0x201&&ddc[1].active);
+    now=ddc_next;ddc_dispatch();
+    assert(!ddc_next&&cru[0x8f4/4]==0x285&&!hdmi_irq(208));
+    // CPLL, half-divider, disabled parent, fractional feedback and invalid mux.
+    cru[0x280/4]|=256;cru[0x1a0/4]=100;cru[0x1a4/4]=65;cru[0x1b8/4]=0x8000;
+    cru[0x500/4]=33;assert(ddc_ref_hz()==600000000);
+    cru[0x500/4]=64;cru[0x574/4]=132;assert(ddc_ref_hz()==480000000);
+    cru[0x904/4]=512;assert(!ddc_ref_hz());cru[0x904/4]=0;
+    cru[0x1a8/4]=0x8000;assert(ddc_ref_hz()==477600000);
+    cru[0x500/4]=96;assert(!ddc_ref_hz());
+    cru[0x500/4]=cru[0x280/4]=cru[0x574/4]=0;
+    cru[0x1a0/4]=cru[0x1a4/4]=cru[0x1a8/4]=cru[0x1b8/4]=0;
+    cru[0x1c0/4]=cru[0x1c4/4]=cru[0x1d8/4]=0;
+    cru[0x8f0/4]=cru[0x8f4/4]=0;
+    assert(ddc_ref_hz()==24000000);
+    puts("PASS dual HDMI DDC timer startup, reference clocks, shared gates and independent release");
+}
 static void check_ddc(void){
     assert(ddc[0].base==0xfde80000&&ddc[1].base==0xfdea0000);
     memset(tx,0,sizeof tx);
@@ -14,10 +51,10 @@ static void check_ddc(void){
     pmu[0x290/4]=1<<18;
     tx_vo[3]=tx_vo[6]=0xe00;tx_vo[9]=0x1400;
     ddc_mux[0]=0x550;ddc_mux[1]=0x5000;ddc_mux[2]=5;
-    tx[0][0x80/4]=tx[1][0x80/4]=400000000;
+    check_ddc_clocks();
     tx_access=0;
     for(unsigned i=0;i<2;i++){
-        cru[0x8f4/4]=i?128:1;hdmi_level(i);cru[0x8f4/4]=0;
+        cru[0x8ec/4]=1;hdmi_level(i);cru[0x8ec/4]=0;
         cru[0xaf4/4]=i?128:1;hdmi_level(i);cru[0xaf4/4]=0;
         tx_vo[9]^=1u<<(10+2*i);hdmi_level(i);tx_vo[9]^=1u<<(10+2*i);
         ddc_mux[!i]^=0xffff;hdmi_level(i);ddc_mux[!i]^=0xffff;

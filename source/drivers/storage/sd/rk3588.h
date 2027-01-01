@@ -19,7 +19,7 @@ static void rk_card(const void *dt,unsigned selected){
     uintptr_t base=rk_window(dt,n,0,0xfe2e0000,0x814);
     if(!base||spi(dt,n)!=237||prop(dt,n,"bus-width")!=8||
        !fdt_getprop(dt,n,"non-removable",NULL))return;
-    if(!rk_powered(1u<<23,1u<<18)||(read32(rk.pmu+0x180)&(1u<<24))||
+    if(!rk_powered(RK_NVM0)||
        !rk_clocks(31,0x1f7)||(read32(rk.cru+0xa00+31*4)&0x1f0)){
         device("eMMC",base,0x080500,237,NULL);
         return;
@@ -37,7 +37,7 @@ static void rk_sd(const void *dt,unsigned selected){
         unsigned irq=spi(dt,n);
         if(selected!=CARD_SDHC||irq!=235||prop(dt,n,"bus-width")!=4||
            prop(dt,n,"fifo-depth")!=256||fdt_getprop(dt,n,"iommus",NULL)||
-           !rk_powered(1u<<26,0)||!rk_scmi_clocks(dt,n)){
+           !rk_ready(dt,n,RK_SDMMC)||!rk_scmi_clocks(dt,n)){
             device("microSD",base,0x080500,irq,NULL);
             return;
         }

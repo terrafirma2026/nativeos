@@ -59,7 +59,7 @@ static int rk_pcie(const void *dt,const RkRoot *root,const RkMatch *match,RkEndp
     uintptr_t apb=rk_window(dt,n,1,0xfe150000+d*0x10000,0x304);
     uintptr_t cfg=rk_window(dt,n,2,0xf0000000+d*0x1000000,0x100000);
     if(!dbi||!apb||!cfg||prop(dt,n,"num-lanes")!=root->lanes||
-       named_spi(dt,n,"legacy")!=root->irq||!rk_powered(1u<<20,1u<<21)||
+       named_spi(dt,n,"legacy")!=root->irq||!rk_ready(dt,n,RK_PCIE)||
        !rk_clocks(32,root->gate32)||!rk_clocks(33,root->gate33)||
        !rk_clocks(34,root->gate34)||!rk_clocks(root->pipe,1u<<root->bit)||
        !rk_direct_dma(dt,n,d<<12))return 0;

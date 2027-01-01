@@ -28,11 +28,9 @@ static void rga_discover(const void *dt,const Display *first,const Display *seco
     device("RGA2 raster accelerator",b,0x038000,irq,NULL);
     const fdt32_t *clock=rk_cells(dt,n,"clocks",6);
     const fdt32_t *reset=rk_cells(dt,n,"resets",6);
-    const fdt32_t *power=rk_cells(dt,n,"power-domains",2);
-    if(irq!=148||!rk.cru||!clock||!reset||!power||fdt32_to_cpu(power[1])!=21||
+    if(irq!=148||!clock||!reset||!rk_domain(dt,n,RK_VDPU)||
        fdt_getprop(dt,n,"iommus",NULL))return;
-    int cru=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(clock[0]));
-    if(!rk_window(dt,cru,0,rk.cru,0x1000))return;
+    if(!rk_clock_source(clock[0]))return;
     static const unsigned clocks[]={424,423,425};
     for(unsigned i=0;i<3;i++)
         if(clock[2*i]!=clock[0]||reset[2*i]!=clock[0]||
@@ -61,16 +59,15 @@ void rga_close(void){
         rga.result=0;
         arm_device[rga.slot].driver=NULL;
     }
-    if(rga.gates)rk_bits(rk.cru+0x8b4,rga.gates,rga.gates);
+    rk_regate(45,rga.gates);
     rga.gates=0;
 }
 int rga_open(unsigned *key){
     if(!rga.base||rga.routed||
-       !rk_powered(1u<<18,1u<<8)||!rk_clocks(44,5)||
+       !rk_powered(RK_VDPU)||!rk_clocks(44,5)||
        (read32(rk.cru+0xab0)&0x50)||(read32(rk.cru+0xab4)&0x380))return 0;
     // Do not disturb the video domain, shared roots or another owner's job.
-    rga.gates=read32(rk.cru+0x8b4)&0x380;
-    if(rga.gates)rk_bits(rk.cru+0x8b4,rga.gates,0);
+    rga.gates=rk_ungate(45,0x380);
     if(!rk_clocks(45,0x380)||read32(rga.base+0x28)!=0x03263318||!rga_idle()||
        (read32(rga.base+16)&(RGA_ENABLE|0x6800))||!gic_route(rga.irq,1)){
         rga_close();return 0;

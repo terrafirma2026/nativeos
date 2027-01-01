@@ -268,7 +268,9 @@ static void test(const void *dt){
     attach(dt);
     pmu[0x290/4]=0;
     rga_start();assert(!graphics.render&&!reads);
-    pmu[0x290/4]=1<<18;
+    pmu[0x290/4]=1<<18; // VO1 alone cannot power RGA2E.
+    rga_start();assert(!graphics.render&&!reads);
+    pmu[0x290/4]=1<<9;
     uint32_t *blocked[]={pmu+0x120/4,cru+0x8b0/4,cru+0xab4/4};
     unsigned masks[]={256,4,128};
     for(unsigned i=0;i<3;i++){

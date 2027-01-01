@@ -12,13 +12,13 @@ static void vop_discover(const void *dt){
     vop.index=arm_count;
     device("VOP2 display controller",base,0x038000,spi(dt,n),NULL);
     int mmu=fdt_node_offset_by_phandle(dt,prop(dt,n,"iommus"));
-    if(mmu<0||fdt_node_check_compatible(dt,mmu,"rockchip,rk3588-iommu"))return;
+    if(!rk_domain(dt,n,RK_VOP)||mmu<0||fdt_node_check_compatible(dt,mmu,"rockchip,rk3588-iommu"))return;
     vop.mmu[0]=rk_window(dt,mmu,0,0xfdd97e00,8);
     vop.mmu[1]=rk_window(dt,mmu,1,0xfdd97f00,8);
     if(vop.mmu[0]&&vop.mmu[1])vop.base=base;
 }
 static int vop_ready(void){
-    if(!vop.base||!rk_powered((1u<<16)|(1u<<18),0x16000)||!rk_clocks(52,0x305))return 0;
+    if(!vop.base||!rk_powered(RK_VOP)||!rk_powered(RK_VO1)||!rk_clocks(52,0x305))return 0;
     if(read32(vop.base+4)!=0x40176786||(read32(vop.base+0x34)&0x80))return 0;
     // Both bus masters must be in direct mode. Never disable translation.
     return !((read32(vop.mmu[0]+4)|read32(vop.mmu[1]+4))&3);

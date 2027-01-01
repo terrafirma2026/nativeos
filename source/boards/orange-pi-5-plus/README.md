@@ -21,6 +21,8 @@ For eMMC, use a sector-addressed module larger than 2 GiB with a 512-byte logica
 
 For NVMe, use firmware that can load boot.scr from namespace 1 on the onboard x4 slot. The installer accepts disks up to 2 TiB. The [RK3588 PCIe driver](../../drivers/pci/rk3588.h) checks the active link, controller configuration, direct DMA and INTA routing. The [shared NVMe driver](../../drivers/storage/nvme/controller.h) uses the same queue setup, timed waits, completion checks and write ordering as the PC builds. An unrecognized workspace opens a RAM session without formatting the disk.
 
+The [RK3588 resource driver](../../drivers/board/rk3588.h) resolves the power and clock controllers once. USB, storage, Ethernet and display drivers check the relevant power domains before accessing hardware. Both the PCIe domain and its parent must be ready for NVMe and the two Ethernet ports. The RGA2E accelerator checks the VDPU domain independently of HDMI.
+
 ## USB hosts
 
 Use the fixed USB 3 host for Live media. NativeOS can also use the dual-role USB-C port if firmware has already selected host mode and the PHY reports VBUS. Connect the adapter before boot. NativeOS leaves USB-C negotiation and power switching to firmware.
@@ -47,7 +49,7 @@ Register simulation covers both PCIe roots, DHCP, ring wrap, malformed frames, f
 
 ## HDMI and graphics
 
-Both HDMI outputs report cable presence through RK3588 hot-plug interrupts. If firmware has enabled the transmitter, DDC pins and timebase, [each output](../../drivers/gpu/rk3588_ddc.h) reads up to eight EDID blocks at boot and on reconnect. Device Manager shows the monitor name when available. The size marked **EDID** is the first progressive timing the [shared parser](../../drivers/gpu/edid.h) recognizes. The desktop keeps its current mode. A busy bus, an invalid response or a timeout leaves cable sensing available. [Tests](ddc_test.h) use simulated transmitters.
+Both HDMI outputs report cable presence through RK3588 hot-plug interrupts. With the display domain powered, resets released and DDC pins routed, [each output](../../drivers/gpu/rk3588_ddc.h) can read up to eight EDID blocks at boot and on reconnect. NativeOS temporarily enables missing transmitter clocks and can initialize the DDC timer from the existing clock tree. Reading a monitor does not start video output. Device Manager shows the monitor name when available. The size marked **EDID** is the first progressive timing the [shared parser](../../drivers/gpu/edid.h) recognizes. The desktop keeps its current mode. A busy bus, an invalid response or a timeout leaves cable sensing available. [Tests](ddc_test.h) use simulated transmitters.
 
 Input sensing needs an enabled receiver with its active-low GPIO1_C6 pin configured as an input and the GPIO interrupt bank free. The U-Boot 2025.10 tree leaves the receiver disabled. NativeOS leaves that hardware alone. Settings shows connector state after a one-shot debounce. A 5 V indication only reports source power.
 

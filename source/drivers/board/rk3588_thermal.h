@@ -141,15 +141,14 @@ static void thermal_start(const void *dt){
     thermal.index=arm_count;
     device("Thermal sensors",b,0x118000,spi(dt,n),NULL);
     if(spi(dt,n)!=TS_IRQ||!rk_clocks(1,2)||(read32(rk.cru+0xa30)&3))return;
-    int gated=!rk_clocks(12,1);
-    if(gated)rk_bits(rk.cru+0x830,1,0);
+    unsigned gated=rk_ungate(12,1);
     if(!rk_clocks(12,1))return;
     unsigned control=read32(b+4);
     int owned=!(control&1);
     if(control!=UINT32_MAX&&(!owned||ts_cold(dt,n,b))&&rk_clocks(12,3))
         thermal.sources=read32(b+0x0c)&TS_ALL;
     if(!thermal.sources){
-        if(gated)rk_bits(rk.cru+0x830,1,1);
+        rk_regate(12,gated);
         return;
     }
     thermal.base=b;

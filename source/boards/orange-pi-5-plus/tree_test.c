@@ -49,6 +49,7 @@ static uint32_t *mock_reg(uintptr_t addr){
     for(unsigned i=0;i<2;i++){
         uintptr_t offset=addr-(0xfde80000+i*0x20000);
         if(offset<sizeof tx[i]){
+            assert(!(cru[0x8f4/4]&(i?0x84:1))&&(i||!(cru[0x8f0/4]&0x800)));
             tx_access++;
             return tx[i]+offset/4;
         }
@@ -89,7 +90,7 @@ static void write32(uintptr_t addr,uint32_t value){
     uint32_t *r=mock_reg(addr),mask=value>>16;
     if(addr>=0xfde80000&&addr<0xfdec0000){
         unsigned off=addr&0x1ffff;
-        assert(off==0xec||off==0xf4||off==0xf8||off==0x3024||off==0x3028);
+        assert(off==0x80||off==0xe4||off==0xec||off==0xf4||off==0xf8||off==0x3024||off==0x3028);
         if(off==0x3028)r[-2]&=~value;
         else *r=value;
         return;
@@ -323,7 +324,7 @@ static int bind_nic(uintptr_t base,unsigned irq,unsigned slot){
 }
 static void check_pcie(const void *dt){
     ArmNvme dev;
-    pmu[0x290/4]=1u<<20;
+    pmu[0x290/4]=(1u<<20)|(1u<<22);
     pcie[0x300/4]=0x30011;
     dbi[1]=6;dbi[6]=0xff0100;
     atu[1]=0x80000000;atu[2]=atu[5]=0xf0200000;atu[4]=0xf0ffffff;
@@ -334,7 +335,7 @@ static void check_pcie(const void *dt){
     assert(pci_nvme_endpoint(dt,&dev)&&dev.irq==292&&dev.mmio==0xf0200000&&dev.id==config[0]);
     assert(!memcmp(atu+128,io,sizeof io));
     struct {uint32_t *reg,bit;} reject[]={
-        {pmu+0x290/4,1<<20},{pmu+0x120/4,1<<21},{cru+0x880/4,1<<13},
+        {pmu+0x290/4,1<<20},{pmu+0x290/4,1<<22},{pmu+0x120/4,1<<21},{cru+0x880/4,1<<13},
         {pcie+0x300/4,1<<16},{dbi+6,256},{smmu+8,1},{smmu+9,1},{smmu+17,1<<20},
         {config+1,1024},{config+2,256},{config+4,1},{config+5,1},{config+15,256},
         {config+16,1u<<31},{config+16,0x4000},{atu+5,4096},{atu+1,1u<<31}
@@ -408,6 +409,13 @@ int main(int argc,char **argv){
     assert(b.uart==0xfeb50000&&b.uart_irq==365&&b.psci==1&&b.cpus==254);
     assert(pages_add(0x100000,1)&&pages_add_dma((uintptr_t)scanout,sizeof scanout/4096));
     check_hosts(dt);
+    int tx0=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-dw-hdmi-qp");
+    assert(rk_domain(dt,tx0,RK_VO1)&&!rk_domain(dt,tx0,RK_VDPU));
+    unsigned owner=rk.power_id;
+    rk.power_id=rk.clock_id;
+    assert(!rk_domain(dt,tx0,RK_VO1));
+    rk.power_id=owner;
+    assert(!rk_powered(0));
     check_hdmi(dt);
     check_vop(dt);
     check_pcie(dt);

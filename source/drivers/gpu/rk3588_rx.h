@@ -23,13 +23,12 @@ static void rx_attach(const void *dt){
     if(!hdmi[2].regs||!arm_device[hdmi[2].index].driver)return;
     int n=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-hdmirx-ctrler");
     uintptr_t b=rk_window(dt,n,0,0xfdee0000,0x510c);
-    if(!b||named_spi(dt,n,"hdmi")!=RX_IRQ||named_spi(dt,n,"dma")!=211)return;
+    if(!b||!rk_domain(dt,n,RK_VO1)||named_spi(dt,n,"hdmi")!=RX_IRQ||named_spi(dt,n,"dma")!=211)return;
     int grf=fdt_node_offset_by_phandle(dt,prop(dt,n,"rockchip,grf"));
     int vo=fdt_node_offset_by_phandle(dt,prop(dt,n,"rockchip,vo1-grf"));
     int io=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-ioc");
-    int clock=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-cru");
     if(!rk_window(dt,grf,0,0xfd58c000,0x388)||!rk_window(dt,vo,0,0xfd5a8000,12)||
-       !rk_window(dt,io,0,0xfd5f0000,0x8080)||!rk_window(dt,clock,0,0xfd7c0000,0x30814))return;
+       !rk_window(dt,io,0,0xfd5f0000,0x8080)||rk.cru_size<0x30814)return;
     rx.low=fdt_getprop(dt,n,"hpd-is-active-low",NULL)!=NULL;
     rx.direct=!fdt_getprop(dt,n,"iommus",NULL)&&!fdt_getprop(dt,n,"dma-ranges",NULL);
     rx.base=b;
@@ -37,7 +36,7 @@ static void rx_attach(const void *dt){
 static int rx_ready(void){
     // Firmware must have powered VO1, released the bus resets and selected
     // the 24 MHz PHY reference and HDMI1 pin group (GPIO3_D2..D4).
-    return rx.base&&rk_powered(1u<<18,1u<<16)&&rk_clocks(74,4)&&
+    return rx.base&&rk_powered(RK_VO1)&&rk_clocks(74,4)&&
         rk_clocks(59,0x1237)&&rk_clocks(61,0xe00)&&rk_clocks(65,0x100)&&
         !(read32(rk.cru+0xaec)&128)&&!(read32(rk.cru+0xaf4)&0xe00)&&
         !(read32(rk.cru+0xb04)&0x100)&&!(read32(rk.cru+0x30810)&0x800)&&

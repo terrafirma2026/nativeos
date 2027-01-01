@@ -30,9 +30,7 @@ static int fan_attach(const void *dt,int n,int pwm,uintptr_t base,unsigned ns){
     int power=fdt_node_offset_by_phandle(dt,prop(dt,n,"fan-supply"));
     int node=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-ioc");
     uintptr_t ioc=rk_window(dt,node,0,0xfd5f0000,0xa138);
-    int clock=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-cru");
-    uintptr_t cru=rk_window(dt,clock,0,0xfd7c0000,0x30a08);
-    if(!ioc||!cru||!pin||fdt32_to_cpu(pin[0])!=3||fdt32_to_cpu(pin[1])!=10||
+    if(!ioc||rk.cru_size<0x30a08||!pin||fdt32_to_cpu(pin[0])!=3||fdt32_to_cpu(pin[1])!=10||
        fdt32_to_cpu(pin[2])!=11||!enabled_node(dt,power)||
        fdt_node_check_compatible(dt,power,"regulator-fixed")||
        !fdt_getprop(dt,power,"regulator-always-on",NULL)||ns!=50000)return 0;
@@ -42,7 +40,7 @@ static int fan_attach(const void *dt,int n,int pwm,uintptr_t base,unsigned ns){
         if(mux||!rk_window(dt,bank,0,0xfec40000,0x14)||!rk_clocks(1,2)||!rk_clocks(17,4)||
            ((read32(0xfec40008)|read32(0xfec40010))&(1u<<10)))return 0;
     }
-    uintptr_t pmu=cru+0x30000;
+    uintptr_t pmu=rk.cru+0x30000;
     unsigned source=read32(pmu+0x308)>>9&3,gates=read32(pmu+0x800);
     if(source==3||(read32(pmu+0xa04)&0x3000)||(gates&0x80)||(read32(pmu+0x814)&1))return 0;
     if(source<2&&(gates&(0x10|(2u>>source))))return 0;
