@@ -5,6 +5,7 @@ typedef struct {
     uintptr_t uart,gic,redist;
     uint64_t redist_size,ram;
     unsigned uart_irq,psci,cpus,rng,console;
+    int cpu_node[ARM_CPUS];
     uint8_t keys[64];
     Display fb;
 } RkBoard;
@@ -22,6 +23,24 @@ static int console_node(const void *dt){
     int len=0;
     while(len<n&&s[len]&&s[len]!=':')len++;
     return len?fdt_path_offset_namelen(dt,s,len):-1;
+}
+static void rk_cpu_nodes(const void *dt,RkBoard *b){
+    b->cpus=0;
+    memset(b->cpu_node,0,sizeof b->cpu_node);
+    int cpus=fdt_path_offset(dt,"/cpus"),node;
+    if(cpus>=0)fdt_for_each_subnode(node,dt,cpus){
+        if(!enabled_node(dt,node)||!match(dt,node,"device_type","cpu")||
+            !match(dt,node,"enable-method","psci"))continue;
+        int n;
+        const fdt32_t *reg=fdt_getprop(dt,node,"reg",&n);
+        if(!reg||(n!=4&&n!=8))continue;
+        uint64_t affinity=cells(reg,n/4);
+        for(unsigned i=0;i<ARM_CPUS;i++)if(affinity==board_mpidr(i)){
+            b->cpu_node[i]=b->cpu_node[i]?-1:node;
+            if(i)b->cpus|=1u<<i;
+            break;
+        }
+    }
 }
 static int rk_discover(const void *dt,RkBoard *b){
     if(!dt||fdt_check_header(dt))return 0;
@@ -49,15 +68,7 @@ static int rk_discover(const void *dt,RkBoard *b){
     int p=fdt_node_offset_by_compatible(dt,-1,"arm,psci-0.2");
     if(p<0)p=fdt_node_offset_by_compatible(dt,-1,"arm,psci-1.0");
     if(enabled_node(dt,p))b->psci=match(dt,p,"method","smc")?1:match(dt,p,"method","hvc")?2:0;
-    int cpus=fdt_path_offset(dt,"/cpus"),node;
-    if(cpus>=0)fdt_for_each_subnode(node,dt,cpus){
-        if(!enabled_node(dt,node)||!match(dt,node,"device_type","cpu")||
-            !match(dt,node,"enable-method","psci"))continue;
-        int n;
-        const fdt32_t *reg=fdt_getprop(dt,node,"reg",&n);
-        if(!reg||(n!=4&&n!=8))continue;
-        for(unsigned i=1;i<ARM_CPUS;i++)if(cells(reg,n/4)==board_mpidr(i))b->cpus|=1u<<i;
-    }
+    rk_cpu_nodes(dt,b);
     b->ram=tree_ram_span(dt,ARM_RAM_BASE,ARM_DMA_END);
     return b->ram!=0;
 }

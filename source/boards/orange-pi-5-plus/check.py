@@ -114,6 +114,9 @@ with tempfile.TemporaryDirectory() as folder:
             # IRQ bitmap covers slots 1 and 2 (xHCI) and 3 (OHCI).
             mask=5 if mixed else 4 if ohci else 3
             wait_for(f"CPU 01234567 timer 1 usb {mask}")
+            wait_for("MIDR"+" Cortex-A76"*8)
+            assert "unexpected clock" not in log.read_text()
+            print("PASS MIDR from eight Cortex-A76 cores without firmware clock data")
             print("PASS eight cores, PSCI, worker SGIs, one-shot timer and UART/USB IRQs")
             desktop = frame()
             assert len(set(desktop))>16

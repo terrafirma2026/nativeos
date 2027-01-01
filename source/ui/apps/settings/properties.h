@@ -49,12 +49,21 @@ static void device_properties(Bounds b,uint64_t key){
             device_prop(b,2,"Position from main display",v,FG);
         }
     }else if(key==HW_CPU||(key<HW_DIMM&&key>=HW_CORE)){
-        processor_name(v);device_prop(b,0,"Processor",v,FG);
+        processor_name(v);
+#ifdef NATIVE_ARM64
+        if(key!=HW_CPU)append_text(v,arm_cpu_model(hw_topology()->location[key-HW_CORE].core));
+#endif
+        device_prop(b,0,"Processor",v,FG);
         if(key==HW_CPU){
             const CpuTopology *t=hw_topology();
             number(append_text(number(v,t->cores)," / "),t->count);
             device_prop(b,1,"Cores / logical CPUs",v,FG);
+#ifdef NATIVE_ARM64
+            append_text(number(v,arm_cpu[0].boot_mhz)," MHz");
+            device_prop(b,2,"Core 0 boot clock",arm_cpu[0].boot_mhz?v:"Unavailable",FG);
+#else
             append_text(number(v,panel.mhz)," MHz");device_prop(b,2,"Core 0 active clock",panel.mhz?v:"Idle",FG);
+#endif
             append_text(number(v,panel.temperature)," \260C");device_prop(b,3,"Temperature",panel.temperature?v:"Unknown",FG);
         }else{
             unsigned i=key-HW_CORE;
@@ -63,6 +72,10 @@ static void device_properties(Bounds b,uint64_t key){
             number(append_text(number(p,loc->core)," / "),loc->thread);
             device_prop(b,1,"Socket / core / thread",v,FG);
             number(v,loc->hardware_id);device_prop(b,4,HW_ID,v,FG);
+#ifdef NATIVE_ARM64
+            unsigned mhz=arm_cpu[loc->core].boot_mhz;
+            append_text(number(v,mhz)," MHz");device_prop(b,5,"Boot clock",mhz?v:"Unavailable",FG);
+#endif
             int online=!i||panel.job[i]!=4;
             device_prop(b,2,"Status",!online?"Unavailable":i&&panel.job[i]?"Running job":"Online",online?GREEN:WARM);
             append_text(number(v,hw_load(i)),"%");device_prop(b,3,"Load",online?v:"--",FG);

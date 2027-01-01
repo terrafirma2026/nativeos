@@ -73,6 +73,12 @@ static void virt_status(void){
     state[19]=timer_seen?'1':'0';
     state[25]='0'+usb_seen_irq;
     arm_log(state);
+    arm_log("MIDR");
+    for(unsigned id=0;id<ARM_CPUS;id++){
+        arm_log(" ");arm_log(arm_cpu_model(id));
+        if(arm_cpu[id].boot_mhz)arm_log(" unexpected clock");
+    }
+    arm_log("\n");
     if(usb_seen_irq&8)arm_log("EHCI interrupt received\n");
     if(nv_irqs)arm_log("NVMe interrupt received\n");
 }

@@ -39,6 +39,7 @@ void arm_worker(unsigned slot){
     enable_memory();
     unsigned id=arm_logical_id(&cpu_topology,slot);
     if(!id)return;
+    arm_identify(slot);
     struct WorkerPort *p=ports+id;
     unsigned target=worker_target();
     __atomic_store_n(&p->target,target,__ATOMIC_RELEASE);

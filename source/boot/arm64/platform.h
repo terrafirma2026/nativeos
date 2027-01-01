@@ -5,6 +5,7 @@
 #include "layout.h"
 #include "core/cpu/topology.h"
 extern CpuTopology cpu_topology;
+#include "core/cpu/arm64.h"
 _Static_assert(ARM_CPUS>0&&ARM_CPUS<=32,"ARM boot CPU mask");
 typedef struct {
     Display display;

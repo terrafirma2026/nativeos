@@ -37,16 +37,21 @@ int console_step(Command *c,const uint8_t *line,unsigned len,uint8_t *out){
     case ALL:case CPU:
         if(c->arg>=cpu_topology.count||(!c->arg&&c->op)){SAY("Use cores to list available workers.");c->status=2;break;}
         if(c->op&&!arm_work(c->arg,c->op)){SAY("Worker busy or unavailable");c->status=1;break;}
-        if(!c->arg)SAY("Core 0 foreground");
-        for(unsigned id=1;id<cpu_topology.count;id++){
+        for(unsigned id=0;id<cpu_topology.count;id++){
             if(c->kind==CPU&&c->arg!=id)continue;
-            if(c->kind==ALL)ENDL();
+            if(id&&c->kind==ALL)ENDL();
             ArmStats state;
             SAY("Core ");DEC(id);
-            if(!arm_worker_stats(id,&state)){SAY(" offline");}
+            if(!id)SAY(" foreground");
+            else if(!arm_worker_stats(id,&state)){SAY(" offline");continue;}
             else{
                 SAY(state.job?" running":" idle");SAY(" samples ");DEC(state.samples);
                 SAY(" value ");DEC(state.value);
+            }
+            unsigned slot=cpu_topology.location[id].core;
+            SAY(" | ");SAY(arm_cpu_model(slot));
+            if(arm_cpu[slot].boot_mhz){
+                SAY(" | boot ");DEC(arm_cpu[slot].boot_mhz);SAY(" MHz");
             }
         }
         break;

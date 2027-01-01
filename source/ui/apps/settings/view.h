@@ -74,8 +74,13 @@ static int draw_settings(Bounds b){
         break;
     case SEC_CPU:
         processor_name(v);prop(x,y,end,"Processor",v);
+#ifdef NATIVE_ARM64
+        append_text(number(v,arm_cpu[0].boot_mhz)," MHz");
+        prop(x,y+30,end,"Core 0 boot clock",arm_cpu[0].boot_mhz?v:"Unavailable");
+#else
         append_text(number(v,panel.mhz)," MHz");
         prop(x,y+30,end,"Active clock",panel.mhz?v:"--");
+#endif
         if(panel.freq_limit){
             append_text(number(v,desk.last_target),frequency_unit(panel.freq_limit));
             prop(x,y+60,end,"Shared request",desk.last_target?v:"Firmware default");

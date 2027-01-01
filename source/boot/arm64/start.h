@@ -1,6 +1,7 @@
 #include "memory.h"
 #include "util.h"
 ArmDevice arm_device[ARM_DEVICES];
+ArmCpuInfo arm_cpu[ARM_CPUS];
 unsigned arm_count;
 static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,const char *driver){
     if(base&&arm_count<ARM_DEVICES)
@@ -15,5 +16,6 @@ static void board_start(const void *tree);
 void arm_main(const void *tree){
     __asm__ volatile("mrs %0,cntfrq_el0":"=r"(hz));
     start=arm_ticks();
+    arm_identify(0);
     board_start(tree);
 }

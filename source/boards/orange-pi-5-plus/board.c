@@ -10,6 +10,7 @@ static RkBoard hw;
 #include "drivers/board/entropy_smccc.h"
 #include "drivers/board/rk3588.h"
 #include "drivers/board/entropy_rk3588.h"
+#include "drivers/board/rk3588_cpu.h"
 #include "drivers/board/rtc_hym8563.h"
 #include "drivers/gpu/rk3588_hdmi.h"
 #include "drivers/input/rk3588_ir.h"
@@ -126,6 +127,7 @@ static void board_start(const void *dt){
     virt_cards(workspace);
 #endif
     rk_rng_attach(dt);
+    rk_cpu_clocks(dt,hw.cpu_node);
     mali_probe();
     thermal_start(dt);
     hdmi_start();

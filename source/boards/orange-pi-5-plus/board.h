@@ -4,7 +4,11 @@
 #include "drivers/pci/device.h"
 #define BOARD_MODEL "Orange Pi 5 Plus"
 #define BOARD_VENDOR "Xunlong"
+#ifdef ARM_VIRT_TEST
+#define BOARD_PROCESSOR "ARM64 virtual CPU"
+#else
 #define BOARD_PROCESSOR "RK3588 Cortex-A55 / A76"
+#endif
 #define ARM_DEVICES 40
 #define USB_WORKSPACE
 #define BOARD_NETWORK

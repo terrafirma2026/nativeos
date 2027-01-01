@@ -406,6 +406,10 @@ unsigned ohci_count;
 #include "drivers/board/rk3588_thermal.h"
 #include "thermal_test.h"
 #include "drivers/board/rk3588_saradc.h"
+#include "core/cpu/arm64.h"
+ArmCpuInfo arm_cpu[ARM_CPUS];
+static int arm_smccc(unsigned,uint64_t,uint64_t,uint32_t *);
+#include "drivers/board/rk3588_cpu.h"
 #include "services/reports/rk3588_sensors.h"
 #include "adc_test.h"
 #include "ir_test.h"
@@ -517,12 +521,22 @@ static unsigned scmi_calls,scmi_fault;
 static int arm_smccc(unsigned fn,uint64_t a,uint64_t b,uint32_t *word){
     if(fn==0x84000050)return -1;
     assert(fn==0x82000010&&!a&&!b&&!word&&!(scmi[1]|scmi[4]));
-    assert(scmi[5]==8&&(scmi[6]&0x3ffff)==0x5003&&(scmi[7]==23||scmi[7]==9||scmi[7]==12));
+    unsigned id=scmi[7],op=scmi[6]&0x3ffff;
+    assert(scmi[5]==8);
+    if(op==0x5006){
+        static const unsigned rates[]={1416000000,0,2016000000,2208000000};
+        assert(id==0||id==2||id==3);
+        scmi[5]=scmi_fault==2?12:scmi_fault==6?20:16;
+        scmi[8]=scmi_fault==7?0:rates[id];
+        scmi[9]=scmi_fault==8;
+    }else{
+        assert(op==0x5003&&(id==23||id==9||id==12));
+        scmi[5]=scmi_fault==2?8:28;
+        scmi[8]=scmi_fault!=id;
+    }
     scmi_calls++;
     scmi[1]=scmi_fault==1?3:1;
-    scmi[5]=scmi_fault==2?8:28;
     if(scmi_fault==3)scmi[6]^=1u<<18;
-    scmi[8]=scmi_fault!=scmi[7];
     scmi[7]=scmi_fault==4?-1:0;
     return scmi_fault==5?-1:0;
 }
@@ -531,6 +545,7 @@ static int arm_smccc(unsigned fn,uint64_t a,uint64_t b,uint32_t *word){
 #include "drivers/board/entropy_smccc.h"
 #include "drivers/board/entropy_rk3588.h"
 #include "rng_test.h"
+#include "clock_test.h"
 static void check_sd(const void *dt){
     unsigned count=arm_count;
     hw.psci=1;
@@ -625,7 +640,7 @@ int main(int argc,char **argv){
     assert(!rk_domain(dt,tx0,RK_VO1));
     rk.power_id=owner;
     assert(!rk_powered(0));
-    check_adc(dt);
+    check_clocks(dt);check_adc(dt);
     check_audio(dt);
     check_ir(dt);
     check_hdmi(dt);
@@ -709,7 +724,7 @@ int main(int argc,char **argv){
         check_mali(dt);
         check_rtc(dt);
         check_rng(dt);
-        check_adc(dt);
+        check_clocks(dt);check_adc(dt);
         check_audio(dt);
         check_ir(dt);
         hdmi_discover(dt);hdmi_start();rx_attach(dt);

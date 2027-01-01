@@ -10,6 +10,12 @@ unsigned board_sensor_report(unsigned char *out,unsigned cap){
         if(t){DEC(t);SAY(" C");}else SAY("unavailable");
         ENDL();
     }
+    for(unsigned i=0;i<RK_CLUSTERS;i++){
+        unsigned j=rk_cluster[i].first;
+        while(j<rk_cluster[i].end&&!arm_cpu[j].boot_mhz)j++;
+        if(j==rk_cluster[i].end)continue;
+        SAY(zone[i?i:3]);SAY(" boot ");DEC(arm_cpu[j].boot_mhz);SAY(" MHz");ENDL();
+    }
     if(fan.base&&fan.period){
         SAY("Fan PWM ");DEC((100*fan.duty+fan.period/2)/fan.period);SAY("%");ENDL();
     }
