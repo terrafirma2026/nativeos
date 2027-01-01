@@ -27,7 +27,7 @@ static void int8_status(Report *r,unsigned only){
     if(!int8_mask)return;
     for(unsigned i=0;i<3;i++)if((int8_mask&(1u<<i))&&(!only||only==i+1)){
         I8Run *s=&int8_workers[i];
-        unsigned count=s->mode==I8_SOAK?I8_SECONDS:I8_PHASES;
+        unsigned count=i8_windows(s->mode);
         if(s->mode==I8_POST)continue;
         SAY("AP ");DEC(i+1);SAY(" | errors ");DEC(s->errors);
         SAY(" | completed ");DEC(s->phase);SAY("/");DEC(count);ENDL();
@@ -44,11 +44,17 @@ static int int8_report(Report *r,unsigned code){
     static const unsigned masks[]={1,2,4,3,7,7,7};
     unsigned mask=code>=84&&code<=90?masks[code-84]:0;
     unsigned kind=code==90?I8_POST:code==89?I8_SOAK:I8_RUN;
+    if(code>=94){
+        mask=code==95?1:7;
+        kind=code==96?I8_S8_LONG:code==97?I8_U8_LONG:I8_COMPARE;
+    }
     if(!int8_idle(int8_mask|mask)){SAY("INT8 busy or worker unavailable");ENDL();return r->n;}
     timer_cancel(&int8_cleanup);
     int8_release();
     if(!mask){
-        if(int8_kind==I8_SOAK&&code==83){SAY("INT8 complete | int8 log 1, 2 or 3");ENDL();}
+        if(code==83&&(int8_kind==I8_SOAK||int8_kind==I8_S8_LONG||int8_kind==I8_U8_LONG)){
+            SAY("INT8 stopped | read int8 log 1, 2 or 3");ENDL();
+        }
         else int8_status(r,code==83?0:code-90);
         return r->n;
     }
@@ -64,7 +70,8 @@ static int int8_report(Report *r,unsigned code){
         }
         ENDL();
     }
-    unsigned pages=kind==I8_SOAK?(sizeof(I8Matrix)+4095)/4096:I8_BYTES/4096;
+    unsigned bytes=kind==I8_RUN?I8_BYTES:kind==I8_SOAK?sizeof(I8Matrix):sizeof(I8Pair);
+    unsigned pages=(bytes+4095)/4096;
     int8_mask=int8_kind=0;
     for(unsigned i=0;i<3;i++)if(mask&(1u<<i)){
         I8Run *s=&int8_workers[i];
@@ -80,7 +87,7 @@ static int int8_report(Report *r,unsigned code){
     UINT64 start=ordered_time()+hz;
     if(kind!=I8_POST){
         int8_cleanup.fire=int8_retire;
-        if(!timer_at_ticks(start+hz*(kind==I8_SOAK?I8_SECONDS:I8_PHASES)+hz/10,&int8_cleanup)){
+        if(!timer_at_ticks(start+hz*i8_windows(kind)+hz/10,&int8_cleanup)){
             int8_release();int8_mask=0;SAY("INT8 timer unavailable");ENDL();return -(int)r->n;
         }
         latency_geometry(r);

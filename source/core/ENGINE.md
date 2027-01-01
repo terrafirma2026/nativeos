@@ -584,6 +584,8 @@ Choose idle AVX2 workers. Ordinary builds omit the benchmark and its storage.
 | `int8 soak` | Run packed 6×16 GEMM on workers 1–3 for 60 seconds. |
 | `int8 log 1`, `int8 log 2`, `int8 log 3` | Read the named worker’s one-second samples after the sustained test. |
 | `int8 post` | Dispatch three empty jobs. Repeat to read the previous launch in TSC ticks from one common post. |
+| `int8 compare`, `int8 compare 1` | Compare signed and unsigned paths on workers 1–3 or on worker 1. Read with `int8` after eight seconds. |
+| `int8 s8 soak`, `int8 u8 soak` | Run the matched signed or unsigned prepacked GEMM for 60 seconds. Read each log before starting the next test. |
 
 Use `core N stop` to cancel a worker. Discard incomplete runs. Scratch
 pages are reclaimed after the workers finish, even if the console disconnects.
@@ -604,6 +606,32 @@ is a cycle delta. Divide it by the worker’s own elapsed seconds for
 effective Hz. The last column is the hexadecimal thermal status sample.
 Zero APERF and thermal fields indicate unavailable counters on unsupported
 machines. All times include worker scheduling and interrupt overhead.
+
+#### Comparing signed and unsigned kernels
+
+The seven comparison windows are signed register, unsigned register,
+signed 6×16, unsigned 4×16, unsigned 5×16, signed with packing and
+unsigned with packing. The last two and the sustained runs use 6×16
+for signed and 5×16 for unsigned. The original `int8 123` and `int8 soak`
+retain their full signed range. The comparison uses the same deterministic
+weights in both kernels, limited to −64 through 64. The unsigned input
+is the signed input plus 128. Its rows already supply four adjacent bytes
+per broadcast. Packing weights also computes −128 times each column sum
+to initialise the INT32 accumulators. Only the packing-inclusive runs
+charge the packers. Both GEMM outputs must match the signed scalar
+reference exactly. Register tests measure raw products without a bias.
+
+`VPMADDUBSW` saturates the sum of each adjacent pair before `VPMADDWD`
+adds two words using multipliers of one. For independent activations in
+[0, A], multiply the sum of positive weights in each pair by A and require
+at most 32767. The corresponding sum of negative magnitudes times A must
+be at most 32768. These conditions are necessary and sufficient because
+each extreme is reached by setting only the corresponding activations to A.
+Test pairs along K in each output column. With A=255 either sum may be
+at most 128, so opposite-sign pairs can use the full signed range.
+With arbitrary signed weights the largest safe A is 128. Restricting
+weights to [−127, 127] allows A=129. For other shapes also bound the
+INT32 partial sums including their bias. Use the signed path for unsafe pairs.
 
 ### Optional x64 path tracing
 

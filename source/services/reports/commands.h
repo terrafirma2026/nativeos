@@ -52,6 +52,8 @@ unsigned lab_board_command(const char *s,size_t n,int local){
         {83,0,"int8"},{84,0,"int8 1"},{85,0,"int8 2"},{86,0,"int8 3"},
         {87,0,"int8 12"},{88,0,"int8 123"},{89,0,"int8 soak"},{90,0,"int8 post"},
         {91,0,"int8 log 1"},{92,0,"int8 log 2"},{93,0,"int8 log 3"},
+        {94,0,"int8 compare"},{95,0,"int8 compare 1"},
+        {96,0,"int8 s8 soak"},{97,0,"int8 u8 soak"},
 #endif
 #ifdef NATIVE_TRACE
         {79,0,"trace start"},

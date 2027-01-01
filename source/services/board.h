@@ -113,7 +113,7 @@ static int module_check(Report *r);
 __attribute__((cold)) int lab_board(unsigned code,unsigned char *dst,unsigned cap){
     Report out={dst,0,cap},*r=&out;
 #ifdef NATIVE_INT8
-    if(code>=83&&code<=93)return int8_report(r,code);
+    if(code>=83&&code<=97)return int8_report(r,code);
 #endif
     if(code>=55&&code<=67){
         int rc=dma_report(r,code-55);
