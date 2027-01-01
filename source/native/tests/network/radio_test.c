@@ -9,8 +9,8 @@ static int progress(void *ctx,Engine *e){
     return *n==100?IO_DONE:IO_PENDING;
 }
 static int parked(IoRequest *wait){
-    assert(wait->cap==UINT64_MAX);
-    Engine e={*(UINT64 *)wait->ctx-1,UINT64_MAX};
+    assert(wait->cap==INT64_MAX);
+    Engine e={*(UINT64 *)wait->ctx-1,wait->cap};
     assert(io_resume(wait,&e)==IO_PENDING&&e.delay==1);
     io_advance(&e);
     wifi_irqs++;

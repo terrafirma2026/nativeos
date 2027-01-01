@@ -58,7 +58,7 @@ static int io_test_report(Report *r){
             IoWork read;
             int queued=io_submit(&read,paired_sector,&ticket,&nv);
             int usb_ok=usb_blocks(0,0,1,sector);
-            int rc=queued?io_await(paired_join,&read,NULL,hz):io_await(paired_sector,&ticket,&nv,hz);
+            int rc=queued?io_await(paired_join,&read,NULL):io_await(paired_sector,&ticket,&nv);
             if(rc==IO_DONE&&usb_ok&&eq(io_test.ref,sector,sizeof sector)){
                 io_test.good++;
                 return 0;

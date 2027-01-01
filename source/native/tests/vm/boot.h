@@ -945,7 +945,7 @@ static void vm_check(void){
     sound_action(SOUND_PREVIEW,0,0);
     if(!sound.playing)stop("VM ISO restart");
     VmAudioRead read={pcm,nv_begin(READ_SECTOR,nv.vol.disk.first,1,NULL),ticks()+hz};
-    if(!read.id||io_await(vm_audio_read,&read,&nv,hz)!=IO_DONE||
+    if(!read.id||io_await(vm_audio_read,&read,&nv)!=IO_DONE||
        u16le(nv.dma->data+510)!=0xaa55)stop("VM audio under storage load");
     unsigned ports=out->count;
     UINT64 audio_free=available;
@@ -1010,7 +1010,7 @@ static void vm_check(void){
         if(phase<2){
             VmDeskRead r={nv_begin(READ_SECTOR,nv.vol.disk.first,1,NULL),phase?MENU_NONE:MENU_START,end};
             UINT64 calls=suspended_io;
-            if(!r.id||io_await(vm_desktop_read,&r,&nv,hz)!=IO_DONE||
+            if(!r.id||io_await(vm_desktop_read,&r,&nv)!=IO_DONE||
                calls+1!=suspended_io||u16le(nv.dma->data+510)!=0xaa55)
                 stop("VM keyboard under storage load");
             continue;

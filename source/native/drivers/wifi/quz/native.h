@@ -48,7 +48,7 @@ int quz_continue(UINT64 end){
     return !power_pending&&!radio_cancel&&tick_before(now,end)&&tick_before(now,quz.deadline);
 }
 int quz_event(UINT64 end){
-    return io_await(quz_step,&end,&wifi,UINT64_MAX);
+    return io_await(quz_step,&end,&wifi);
 }
 int quz_seed(UINT8 *p){
     UINT64 seed[4];

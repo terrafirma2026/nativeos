@@ -89,7 +89,7 @@ static int bcm_render(const Display *out,const SceneList *scene,const uint32_t *
     regs[0]=BCM_END|BCM_IRQ;
     regs[1]=bcm_bus(blitter.list);
     dma_publish32(regs,BCM_WAIT|BCM_ACTIVE);
-    if(io_await(bcm_done,ch,ch,INT64_MAX)==IO_DONE){
+    if(io_await(bcm_done,ch,ch)==IO_DONE){
         dma_acquire();
         channel_retire(ch,ticket);
         regs[0]=BCM_END|BCM_IRQ;

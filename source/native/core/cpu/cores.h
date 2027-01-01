@@ -24,7 +24,7 @@ static int await_worker(uint64_t now,uint64_t *until,int reply_expected){
     if(!tick_before(now,*until)){timer_cancel(&command_wake);return -2;}
     // An unstable snapshot has no future reply guaranteed. Retry it even
     // when command notifications work. Never postpone an earlier check.
-    uint64_t due=reply_expected&&worker_irqs?*until:now+ticks_us(100);
+    uint64_t due=reply_expected?*until:now+ticks_us(100);
     if(tick_before(*until,due))due=*until;
     if(first||!tick_before(now,command_wake.due)||tick_before(due,command_wake.due))
         timer_set(now,due,&command_wake);

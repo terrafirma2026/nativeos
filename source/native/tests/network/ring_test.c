@@ -28,10 +28,10 @@ static uint16_t intr_read(void){
 }
 static void rx_test(void){
     UINT64 now=1000;
-    msi_live=1;lease_due=now+500;phy_due=now+400;
+    msi_live=1;lease_due=now+500;
     ring->r[rd].flags=SINGLE|64;
     R16(0x3e)=RTL_RX|RTL_TX;reads=acks_rx=0;
-    assert(ether_online(now)&&R16(0x3e)==RTL_TX&&acks_rx==1&&reads==1);
+    assert(ether_online()&&R16(0x3e)==RTL_TX&&acks_rx==1&&reads==1);
     assert(!ether_delay(now,1000));
     UINT8 *p;
     assert(receive(&p)==60);
@@ -41,27 +41,27 @@ static void rx_test(void){
     ring->r[rd].flags=SINGLE|64;
     assert(!ether_quiet(now+2));
     race_irq=1;R16(0x3e)=RTL_RX;
-    assert(ether_online(now+2)&&!quiet_until);
+    assert(ether_online()&&!quiet_until);
     race_status=0x20;
-    assert(!ether_online(now+2)&&!quiet_until&&!R16(0x3e));
+    assert(!ether_online()&&!quiet_until&&!R16(0x3e));
     R16(0x3e)=0xffff;
-    assert(!ether_online(now+2)&&!quiet_until);
+    assert(!ether_online()&&!quiet_until);
     R16(0x3e)=0x51;
-    assert(ether_online(now+2)&&R16(0x3e)==0x50&&!quiet_until);
+    assert(ether_online()&&R16(0x3e)==0x50&&!quiet_until);
     assert(receive(&p)==60);
     release_rx();
     assert(!ether_delay(now+2,300)&&!link_changed()&&overflows==1&&!R16(0x3e));
     // A burst or a busy TX slot must keep the original coalesced RX edge.
     ring->r[rd].flags=ring->r[rd+1].flags=SINGLE|64;
     R16(0x3e)=RTL_RX;
-    assert(ether_online(now+2)&&R16(0x3e)==RTL_RX&&!quiet_until);
+    assert(ether_online()&&R16(0x3e)==RTL_RX&&!quiet_until);
     ring->r[rd+1].flags=OWN;ring->t[wr].flags=OWN;
-    assert(ether_online(now+2)&&R16(0x3e)==RTL_RX&&!quiet_until);
+    assert(ether_online()&&R16(0x3e)==RTL_RX&&!quiet_until);
     ring->t[wr].flags=0;
     lease_due=now+30;race_status=RTL_RX;
-    assert(ether_online(now+2)&&R16(0x3e)==RTL_RX&&!quiet_until);
-    assert(ether_online(now+2)&&quiet_until==lease_due);
-    quiet_until=phy_due=lease_due=0;frames=overflows=0;
+    assert(ether_online()&&R16(0x3e)==RTL_RX&&!quiet_until);
+    assert(ether_online()&&quiet_until==lease_due);
+    quiet_until=lease_due=0;frames=overflows=0;
     ring_init();
     puts("PASS single-read RX acknowledgement, raced MSI, link, overflow, burst and TX credit");
 }
@@ -70,23 +70,27 @@ static void quiet_test(void){
     UINT64 now=1000;
     hz=1000000;msi_live=1;ether_irqs=4;
     R16(0x3e)=0;
-    // DHCP never borrows a previous online check.
+    // Unrelated wakes during acquisition should not touch IntrStatus.
+    quiet_irq=ether_irqs;
+    unsigned before=reads;
     assert(!lease_due&&ether_delay(now,200000)==200000&&!quiet_until);
+    assert(reads==before);
+    ether_irqs++;assert(!ether_delay(now,200000));
     lease_due=now+500000;
     R8(0x6c)=18;
-    assert(ether_online(now)&&phy_due==now+100000);
+    assert(ether_online());
     R8(0x6c)=0;
-    assert(ether_online(now+10)&&!ether_online(now+100000));
+    assert(ether_online());
     assert(ether_delay(now+2000,200000)==200000);
     ether_irqs++;
     assert(!ether_quiet(now+2001));
     R16(0x3e)=0x20;
-    assert(!ether_online(now+2001));
+    assert(!ether_online());
     R16(0x3e)=0xffff;
-    assert(!ether_online(now+2001));
+    assert(!ether_online());
     R16(0x3e)=0;msi_live=0;
-    assert(!ether_online(now+2001));
-    msi_live=1;phy_due=0;
+    assert(!ether_online());
+    msi_live=1;
     assert(ether_delay(now,200000)==200000&&quiet_until==lease_due);
     // An unrelated timer never shortens the lease into a poll.
     assert(ether_quiet(now+10)&&ether_delay(now+100,200000)==200000);
@@ -160,6 +164,14 @@ static void virtual_ring(void){
     static UINT16 bell[2];
     VCommon regs={0};
     virt.common=&regs;
+    UINT8 config[8]={0};
+    virt.config=config;
+    quiet_irq=ether_irqs;
+    assert(ether_online());
+    ether_irqs++;
+    assert(!ether_online());
+    config[6]=1;ether_irqs++;
+    assert(ether_online());
     virt.rx=(VQueue){.mem=&rx,.notify=bell};
     virt.tx=(VQueue){.mem=&tx,.notify=bell+1};
     tx_blocked=0;
@@ -194,7 +206,7 @@ static void virtual_ring(void){
     }
     rx.done[rx.used%NR]=(VUsed){NR,64};rx.used++;
     assert(!receive(&frame)&&virt.failed);
-    virt.common=NULL;
+    virt.common=NULL;virt.config=NULL;
     puts("PASS VirtIO RX flags, GSO rejection, TX swap, ring wrap and invalid completion");
 }
 int main(int argc,char **argv){
@@ -216,8 +228,9 @@ int main(int argc,char **argv){
     rx_test();
     R16(0x3e)=0xffff;
     assert(link_changed()<0&&!overflows);
+    quiet_irq=ether_irqs;
     assert(ether_delay(0,1000000)==1000000&&ether_delay(0,45)==45);
-    R16(0x3e)=RTL_RX_LINK;
+    R16(0x3e)=RTL_RX_LINK;ether_irqs++;
     assert(ether_delay(0,1000000)==0);
     // W1C clears only the bits acknowledged by the driver.
     R16(0x3e)=0x71;
@@ -228,6 +241,7 @@ int main(int argc,char **argv){
     assert(link_changed()&&R16(0x3e)==0x51&&overflows==1);
     R16(0x3e)=0x51;
     assert(!link_changed()&&R16(0x3e)==0x51&&overflows==1);
+    quiet_irq=ether_irqs;
     puts("PASS shared link and empty-ring acknowledgement, deferred RX with queued data");
     R16(0x3e)=0;
     ring->t[wr].flags=OWN;

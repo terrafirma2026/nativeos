@@ -27,7 +27,7 @@ Hardware references include the [Skylake display sequences](https://cdrdv2-publi
 ## Presentation
 
 - A single verified Intel scanout can use the current scanline to choose the starting row for a large redraw. This is a best effort to reduce visible tearing, with no wait for a refresh.
-- The optional Intel flip path requires one eligible active plane and proof that both scanout surfaces, alignment and prefetch allowance fit within the firmware-provided memory and the aperture. The next page stays unavailable until a timer observes the hardware latch. A timeout disables flipping and tracks the live page, including a late latch. A missing BAR length disables this optimization.
+- The optional Intel flip path requires one eligible active plane and proof that both scanout surfaces, alignment and prefetch allowance fit within the firmware-provided memory and the aperture. The [flip interrupt](flip_irq.h) wakes the owner to verify the live and posted surface addresses. A single 100 ms deadline checks for a missed completion. An unconfirmed flip disables page reuse and tracks the live page, including a late latch. Without an available interrupt route, drawing stays on the visible page. A missing BAR length disables this optimization.
 - [QEMU Standard VGA](https://www.qemu.org/docs/master/specs/standard-vga.html) uses the [DISPI vertical offset](bochs.h) when the current mode, mapped video RAM and virtual height support two pages. It checks the result after each change. This path does not imply vblank synchronization.
 - Page flipping allocates one more retained command list from the page pool. Each page has independent damage history. A CPU framebuffer-sized copy is unnecessary. The direct path keeps the existing two scene lists.
 

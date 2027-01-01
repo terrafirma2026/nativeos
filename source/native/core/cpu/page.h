@@ -48,7 +48,7 @@
 
 #define AP_ENTRY64       0x400
 #define AP_CLOCK_STUB    0x540
-#define AP_EOI_STUB      0x550
+#define AP_EOI_STUB      0x558
 #define AP_SPURIOUS_STUB 0x590
 #define AP_QUEUE_STUB    0x5a0
 #define AP_INTX_STUB     0x600

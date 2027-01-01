@@ -4,12 +4,15 @@
 # Resolve this AP's page from RIP. No vector state is touched by these stubs.
 .org speed_start+AP_CLOCK_STUB
     incl .Lpage+AP_TIMER_COUNT(%rip)
+    cmpl $1,.Lpage+AP_TIMER_COUNT(%rip)
+    je .Lclock_ready
     jmp .Lap_eoi
 .org speed_start+AP_EOI_STUB
 .Lap_eoi:
     push %rax
     push %rcx
     push %rdx
+.Lack_clock:
     apic_eoi .Lpage+AP_X2APIC
     pop %rdx
     pop %rcx
@@ -48,3 +51,14 @@
     jz .Lap_eoi
     incl .Lpage+AP_QUEUE_IRQ(%rip)
     jmp .Lap_eoi
+# The first one-shot proves that this AP can accept timed work. Its
+# setup acknowledgement may already have reached the boot processor.
+.Lclock_ready:
+    push %rax
+    push %rcx
+    push %rdx
+    push %rsi
+    leaq .Lpage(%rip),%rsi
+    call .Lnotify
+    pop %rsi
+    jmp .Lack_clock

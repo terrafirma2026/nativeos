@@ -80,7 +80,7 @@ static void open_workspace(const PiBoard *board){
     if(board->workspace==2&&pi_host.cfg){
         wanted=board->usb_id;
         UINT64 end=ticks()+ticks_seconds(10);
-        if(io_await(workspace_wait,&end,NULL,INT64_MAX)==IO_DONE)return;
+        if(io_await(workspace_wait,&end,NULL)==IO_DONE)return;
         wanted=NULL;
         pi_log("USB workspace unavailable, using RAM\n");
     }

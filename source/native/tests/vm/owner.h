@@ -45,7 +45,7 @@ static void vm_owner_check(void){
     static QueueOwner peer={.step=vm_peer_step};
     OwnerReply separate;
     if(!owner_bind(&peer,speed_pages[0])||!owner_post(&peer,&separate,ticks()+hz)||
-       io_await(owner_join,&separate,&separate,ticks_ms(10))!=IO_DONE||
+       io_await(owner_join,&separate,&separate)!=IO_DONE||
        owner_replied(reply))stop("VM shared worker wake");
     if(lab_dma(2,v)!=-1||v[0]||v[3]!=14||nv_power_idle())stop("VM AP NVMe fence");
     UINT64 before=nv_irqs;

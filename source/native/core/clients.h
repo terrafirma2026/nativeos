@@ -5,7 +5,7 @@ static int remote_join(void *ctx,Engine *e){
 }
 void lab_async_drain(void){
     // Drain a pending transfer before releasing its session stack.
-    if(remote_job.run&&io_await(remote_join,NULL,NULL,INT64_MAX)!=IO_DONE)
+    if(remote_job.run&&io_await(remote_join,NULL,NULL)!=IO_DONE)
         stop("Command drain failed");
     remote_call.ready=0;
 }

@@ -30,7 +30,7 @@ static int reader_submit(NvReader *r,Engine *turn){
     r->pending=nv_payload((void *)(uintptr_t)r->hw.dma,&r->tail,&r->cid,r->hw.ns,
                           r->hw.dma+8192,r->first+r->relative,left,0,r->hw.per_page);
     dma_publish32(r->hw.submit,r->tail);
-    turn->delay=r->rate/100;
+    channel_due(&r->lease,turn);
     return IO_PENDING;
 }
 static int reader_fail(NvReader *r,int status){
@@ -66,7 +66,6 @@ static int reader_step(void *ctx,unsigned events,Engine *turn){
     }
     if(channel_expired(&r->lease,turn->now))return reader_fail(r,IO_TIMEOUT);
     channel_due(&r->lease,turn);
-    if(turn->delay>r->rate/100)turn->delay=r->rate/100;
     return IO_PENDING;
 }
 static void reader_finish(void *ctx,int status){

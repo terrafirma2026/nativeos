@@ -18,7 +18,7 @@ static struct {
     GpuSurface boot;
     IoWork work;
     unsigned irq,command;
-    uint64_t fence;
+    uint64_t fence,seen;
     Damage rect;
     int visible;
 } vg;
@@ -31,6 +31,7 @@ static void vg_send(unsigned type,const void *body,unsigned bytes){
     r->desc[0]=(VDesc){(UINTN)&m->req,sizeof(VgHeader)+bytes,1,1};
     r->desc[1]=(VDesc){(UINTN)&m->reply,type==VG_INFO?sizeof m->reply:sizeof(VgHeader),2,0};
     r->ids[vg.q.tail%VG_DEPTH]=0;
+    vg.seen=gpu_irqs;
     dma_release();
     r->avail=++vg.q.tail;
     vq_notify(&vg.q,0);
@@ -38,6 +39,7 @@ static void vg_send(unsigned type,const void *body,unsigned bytes){
 static int vg_response(void *ctx,Engine *e){
     (void)ctx;
     VgControl *m=vg.ctl;
+    if(!engine_event(e,&vg.seen,gpu_irqs,gpu.flip.end))return IO_PENDING;
     uint16_t ready=m->ring.used-vg.q.head;
     if(!ready){
         if(channel_expired(&gpu.flip,e->now))return IO_FAILED;
@@ -55,7 +57,7 @@ static int vg_response(void *ctx,Engine *e){
 static int vg_setup(unsigned type,const void *body,unsigned bytes){
     gpu.pending=channel_begin(&gpu.flip,channel_deadline(ticks(),ticks_ms(500)));
     vg_send(type,body,bytes);
-    if(io_await(vg_response,NULL,&vg,INT64_MAX)!=IO_DONE)return 0;
+    if(io_await(vg_response,NULL,&vg)!=IO_DONE)return 0;
     channel_retire(&gpu.flip,gpu.pending);gpu.pending=0;
     return 1;
 }

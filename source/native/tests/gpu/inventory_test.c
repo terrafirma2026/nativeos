@@ -76,6 +76,18 @@ static void copy_text(char *out,unsigned n,const char *s){snprintf(out,n,"%s",s)
 #include "drivers/gpu/timing.h"
 static GpuTimings gpu_timings[DISPLAY_MAX];
 static struct {unsigned scale;} displays={100};
+static uint64_t gpu_irqs;
+enum {VECTOR_GPU=0xea};
+static int no_route;
+static int device_irq_start(Device *d,unsigned vector,unsigned slots,unsigned *mode){
+    assert(d==devices&&vector==VECTOR_GPU&&!slots&&!*mode);
+    return *mode=!no_route;
+}
+static int irq_stop(Device *d,unsigned *mode,void *pin){
+    assert(d==devices&&*mode&&!pin);
+    *mode=0;
+    return 1;
+}
 #include "drivers/gpu/driver.h"
 
 static void route(unsigned pipe,unsigned port,unsigned offset){
@@ -167,8 +179,14 @@ static void timeout_test(void){
     uint32_t first=gpu.pending;
     assert(channel_active(&gpu.flip,first));
     gpu_present();assert(gpu.pending==first&&channel_pending(&gpu.flip)==1);
-    fire(&gpu.latch);assert(gpu.pending&&gpu.latch.due);
-    REG(0x701ac)=BACK;now=gpu.flip.end;fire(&gpu.latch);
+    assert(gpu.irq&&gpu.latch.due==gpu.flip.end&&REG(SKL_MASTER)==1u<<31);
+    assert(REG(0x4440c)==8&&!(REG(0x44404)&8));
+    gpu_irqs++;gpu_flip_irq(); // unrelated source
+    REG(0x44408)=8;gpu_irqs++;gpu_flip_irq(); // stale flip
+    assert(gpu.pending==first&&gpu.latch.due==gpu.flip.end);
+    REG(0x701ac)=BACK;gpu_flip_irq();assert(gpu.pending==first);
+    gpu_irqs++;gpu_flip_irq();REG(0x44408)=0;
+    assert(!gpu.latch.due);
     assert(!gpu.pending&&!channel_busy(&gpu.flip)&&gpu.front==1&&gpu.retired==1);
     frame(3);assert(gpu.pending&&!REG(0x7019c)&&REG(0x701ac)==BACK);
     assert(gpu.pending!=first&&!channel_active(&gpu.flip,first));
@@ -189,6 +207,21 @@ static void timeout_test(void){
     graphics_shutdown();
     assert(!REG(0x7019c)&&screen.pixels==ram&&!gpu.latch.due&&!gpu.confirm.due);
     puts("PASS Intel live-address latch, timeout redraw on page one, reconnect and boot page restore");
+}
+static void route_test(void){
+    start(0);clock_ready=1;no_route=1;frame(1);no_route=0;
+    assert(!gpu.pending&&!gpu.irq&&!surface->scratch&&!REG(SKL_MASTER));
+    graphics_shutdown();
+    start(0);clock_ready=1;REG(SKL_MASTER)=1u<<31;frame(1);
+    assert(!gpu.irq&&!gpu.pending&&REG(SKL_MASTER)==1u<<31);
+    graphics_shutdown();
+    start(0);clock_ready=1;REG(0x44404)=~0u;frame(1);
+    REG(0x701ac)=BACK;
+    fire(&gpu.latch);
+    assert(!gpu.pending&&gpu.retired==1&&!gpu.latch.due);
+    graphics_shutdown();
+    assert(!gpu.irq&&!REG(SKL_MASTER)&&!REG(0x4440c)&&REG(0x44404)==~0u);
+    puts("PASS flip IRQ ownership, unavailable route, boundary completion and mask restore");
 }
 static void shutdown_test(void){
     start(0);clock_ready=1;frame(1);
@@ -271,4 +304,4 @@ static void family_test(void){
     devices[0].id=0x19128086;
     puts("PASS alternate Skylake PCI ID detection and unsupported hardware guards");
 }
-int main(void){pci_index();cables();timeout_test();shutdown_test();superseded_test();family_test();switch_test();}
+int main(void){pci_index();cables();timeout_test();route_test();shutdown_test();superseded_test();family_test();switch_test();}

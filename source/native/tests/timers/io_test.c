@@ -101,7 +101,7 @@ static void probe_paths(void){
     IoWork claim;
     assert(io_submit(&claim,delay_step,&saved_rate,&nv));
     assert(io_probe(second_probe,&calls,&nv,100,10)==IO_FAILED&&calls==2&&parks==2);
-    assert(io_await(delay_step,NULL,&nv,100)==IO_FAILED);
+    assert(io_await(delay_step,NULL,&nv)==IO_FAILED);
     assert(io_work==&claim&&claim.result==IO_PENDING);
     io_advance(&(Engine){saved_rate,100});
     assert(!io_work&&claim.result==IO_DONE);
@@ -454,12 +454,10 @@ static void nv_lifetime(void){
 static void worker_wake(void){
     uint64_t until=0;
     hz=1000000;
-    assert(await_worker(10,&until,1)==2&&until==100010&&command_wake.due==110);
+    assert(await_worker(10,&until,1)==2&&until==100010&&command_wake.due==until);
     assert(wake_at_ticks(85));
-    assert(await_worker(80,&until,1)==2&&command_wake.due==110);
+    assert(await_worker(80,&until,1)==2&&command_wake.due==until);
     assert(wake_cancel());
-    assert(await_worker(109,&until,1)==2&&command_wake.due==110);
-    assert(await_worker(110,&until,1)==2&&command_wake.due==210);
     assert(await_worker(100000,&until,1)==2&&command_wake.due==until);
     assert(await_worker(until,&until,1)==-2&&!timers.head);
     worker_irqs=1;until=0;
@@ -467,7 +465,7 @@ static void worker_wake(void){
     assert(await_worker(43,&until,0)==2&&command_wake.due==143);
     assert(await_worker(52,&until,1)==2&&command_wake.due==143);
     assert(timer_cancel(&command_wake));worker_irqs=0;
-    puts("PASS early device wake preserves worker probe, verified IPI removes probes");
+    puts("PASS worker reply uses IPI from first command, snapshot retry preserves earlier deadline");
 }
 static void other_timer(NativeTimer *t,uint64_t late){(void)t;(void)late;}
 static void callback_ids(void){
@@ -508,7 +506,40 @@ static void partial_start(void){
     workers_online=worker_count=cpu_topology.count=0;
     puts("PASS partial AP startup, identity, missing acknowledgement, timer and 64-CPU IRQ bounds");
 }
+static volatile uintptr_t test_irq;
+static int probes,ready_on;
+static int count_probes(void *ctx){
+    assert(ctx==&probes);
+    if(++probes==1)test_irq++; // edge inside the initial probe
+    return probes==ready_on;
+}
+static int irq_park(IoRequest *r){
+    assert(r->cap==INT64_MAX&&probes==1);
+    Engine e={UINT64_MAX-4,r->cap};
+    assert(!io_resume(r,&e)&&probes==2&&e.delay==5);
+    for(int i=0;i<50;i++){
+        e=(Engine){UINT64_MAX-1,r->cap};
+        assert(!io_resume(r,&e)&&probes==2&&e.delay==2);
+    }
+    test_irq++;
+    e=(Engine){UINT64_MAX,1};
+    assert(!io_resume(r,&e)&&probes==3&&e.delay==1);
+    return io_resume(r,&(Engine){0,r->cap});
+}
+static void irq_wait_test(void){
+    io_park=irq_park;
+    const int completion[]={1,4,5};
+    for(unsigned i=0;i<3;i++){
+        probes=0;ready_on=completion[i];
+        int rc=io_irq_probe(count_probes,&probes,NULL,&test_irq,0);
+        assert(rc==(ready_on==5?IO_TIMEOUT:IO_DONE));
+        assert(probes==(ready_on==1?1:4));
+    }
+    io_park=NULL;
+    puts("PASS IRQ during submission, unrelated wakes, coalescing and wraparound timeout");
+}
 int main(void){
+    irq_wait_test();
     hz=1000000;
     partial_start();
     EFI_TIME epoch={.Year=1970,.Month=1,.Day=1};

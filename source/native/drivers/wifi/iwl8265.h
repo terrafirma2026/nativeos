@@ -186,7 +186,7 @@ static int iwl_chunk(unsigned address,const UINT8 *src,unsigned n){
     IW(0x1e28)=0x101003;
     if(!channel_arm(&iwl_request,channel_deadline(ticks(),ticks_ms(50))))return 0;
     dma_publish32(&IW(0x1e20),0x80100000);
-    if(io_probe(iwl_dma_done,NULL,&wifi,iwl_request.end,ticks_ms(2))!=IO_DONE){
+    if(io_irq_probe(iwl_dma_done,NULL,&wifi,&wifi_irqs,iwl_request.end)!=IO_DONE){
         channel_cancel(&iwl_request,ticket);return 0;
     }
     IW(8)=0x08000000;IW(16)=3;
@@ -242,7 +242,7 @@ static __attribute__((cold)) int iwl_boot(const IwlBundle *fw){
     if(!iwl_radio_on())return 0;
     // Hold the MAC request until we finish reading INIT notifications.
     const UINT8 *p=NULL;
-    int rc=io_probe(iwl_alive,&p,&wifi,channel_deadline(ticks(),2*hz),ticks_ms(5));
+    int rc=io_irq_probe(iwl_alive,&p,&wifi,&wifi_irqs,channel_deadline(ticks(),2*hz));
     if(rc==IO_DONE){
         unsigned len=iwl_le(p)&0x3fff;
         if(wifi.runtime){

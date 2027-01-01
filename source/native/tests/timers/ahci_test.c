@@ -65,6 +65,8 @@ static int complete(IoRequest *r){
     }
     ahci_set(PX_CI,0);
     Engine e={ticks(),1};
+    assert(io_resume(r,&e)==IO_PENDING);
+    nv_irqs++;
     return io_resume(r,&e);
 }
 static void fixture(unsigned cause){

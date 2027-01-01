@@ -83,7 +83,7 @@ static const UINT8 *iwl_next(UINT64 until){
     // An unrelated notification must not extend a command indefinitely.
     else if(!tick_before(until,ticks())){
         static unsigned received;
-        io_probe(iwl_receive,&packet,&wifi,until,ticks_ms(5));
+        io_irq_probe(iwl_receive,&packet,&wifi,&wifi_irqs,until);
         // Command replies can arrive behind a continuous run of notifications.
         if(packet&&!(++received&31)&&io_checkpoint)io_checkpoint(&wifi);
     }

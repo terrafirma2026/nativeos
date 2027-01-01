@@ -79,7 +79,7 @@ static void online_end(void){
     lab_listen();
     extern void ws_remote_end(void);
     ws_remote_end();
-    quiet_until=phy_due=0;
+    quiet_until=0;
     panel.ssh=panel.identify=0;
     paint_charts=1;
     transport_tried=0;

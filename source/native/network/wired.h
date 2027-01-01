@@ -12,7 +12,7 @@ static int wired_receive(UINT8 **out,int tcp){
     if(session_ended)return -1;
     UINT64 now=ticks();
     if(quiet_until&&ether_quiet(now))return 0;
-    if(!tick_before(now,lease_due)||!ether_online(now)){
+    if(!tick_before(now,lease_due)||!ether_online()){
         session_ended=1;
         return -1;
     }

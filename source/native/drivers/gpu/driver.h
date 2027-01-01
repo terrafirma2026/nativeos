@@ -12,6 +12,8 @@ static struct {
     Device *device;
     volatile uint8_t *regs;
     uint64_t aperture,capacity,distance;
+    uint64_t seen;
+    unsigned irq,irq_pipe,saved_mask;
     EngineChannel flip;
     uint32_t pending; // Submission ticket for the single latch timer.
     unsigned front,retired,failures,relist,boot_height;
@@ -180,7 +182,9 @@ static void follow_scanout(uint32_t live){
     screen.pixels=gpu_fb[0].mode.pixels+live/4;
     surface->valid=0;panel_valid=0;
 }
+#include "flip_irq.h"
 static void flip_failed(void){
+    flip_irq_stop();
     channel_cancel(&gpu.flip,gpu.pending);
     gpu.failures++;gpu.pending=0;
     if(gpu.kind==GPU_INTEL&&gpu.pipe>=0)
@@ -197,19 +201,24 @@ static void flip_retire(void){
     if(!channel_retire(&gpu.flip,gpu.pending))return;
     gpu.front^=1;gpu.pending=0;gpu.retired++;
 }
-static void flip_check_later(uint64_t now){
-    Engine turn={now,ticks_ms(1)};
-    channel_due(&gpu.flip,&turn);
-    if(!turn.delay||!timer_at_ticks(now+turn.delay,&gpu.latch))flip_failed();
+static void flip_complete(int expired){
+    if(!channel_active(&gpu.flip,gpu.pending))return;
+    uint32_t live=skl_live(gpu.regs,gpu.pipe);
+    uint32_t target=(uint32_t)(gpu.distance*(gpu.front^1));
+    if(!expired&&live!=UINT32_MAX&&live!=target)return; // stale edge
+    timer_cancel(&gpu.latch);
+    if(live==target&&skl_posted(gpu.regs,gpu.pipe,target))flip_retire();
+    else flip_failed();
+}
+static void gpu_flip_irq(void){
+    uint64_t seq=gpu_irqs;
+    if(seq==gpu.seen)return;
+    gpu.seen=seq;
+    if(flip_ack(flip_mask()))flip_complete(0);
 }
 static void gpu_latched(NativeTimer *t,uint64_t late){
     (void)late;
-    if(t!=&gpu.latch||!channel_active(&gpu.flip,gpu.pending))return;
-    uint32_t live=skl_live(gpu.regs,gpu.pipe);
-    uint32_t target=(uint32_t)(gpu.distance*(gpu.front^1));
-    if(live==UINT32_MAX||(live==target&&!skl_posted(gpu.regs,gpu.pipe,target)))flip_failed();
-    else if(live==target)flip_retire();
-    else flip_check_later(ticks());
+    if(t==&gpu.latch)flip_complete(1);
 }
 static int gpu_begin(void){
     if(gpu.pending||gpu_switching()||trial.due)return 0;
@@ -225,9 +234,11 @@ static int gpu_begin(void){
     }
     raster_origin=0;
     if(surface->scratch){
-        if(gpu.kind==GPU_INTEL&&(!clock_ready||gpu.pipe<0||connected.count!=1)){
+        if(gpu.kind==GPU_INTEL){
             if(!clock_ready)return 1;
-            flip_failed();return 1;
+            if(gpu.pipe<0||connected.count!=1||!flip_irq_start()){
+                flip_failed();return 1;
+            }
         }
         screen.pixels=gpu_fb[0].mode.pixels+(gpu.front^1)*(gpu.distance/4);
     }else if(gpu.pipe>=0&&outputs.count==1){
@@ -257,14 +268,16 @@ static void gpu_present(void){
         }
         uint64_t now=ticks();
         gpu.pending=channel_begin(&gpu.flip,channel_deadline(now,ticks_ms(100)));
-        if(skl_flip(gpu.regs,gpu.pipe,next))flip_check_later(now);
-        else{
+        if(skl_flip(gpu.regs,gpu.pipe,next)){
+            if(!timer_at_ticks(gpu.flip.end,&gpu.latch))flip_failed();
+        }else{
             channel_quiesce(&gpu.flip); // Pipe went away before the MMIO write.
             flip_failed();
         }
     }
 }
 static void gpu_shutdown(void){
+    flip_irq_stop();
     channel_cancel(&gpu.flip,gpu.pending);gpu.pending=0;
     timer_cancel(&gpu.confirm);timer_cancel(&gpu.latch);
     if(trial.phase)mode_end();

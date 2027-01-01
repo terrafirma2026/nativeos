@@ -18,13 +18,14 @@ completion or a confirmed stop can release device-visible memory.
 | --- | --- | --- |
 | NVMe admin, writes and ESP | 0 | One ordered command, including FUA writes |
 | NVMe workspace reads | 0 or selected worker | Up to four tagged commands per group, all tags must retire |
-| RTL8168H | 0 | Separate RX and TX rings, descriptor OWN handoff |
-| xHCI | 0 | One command ring per controller and control, interrupt or bulk transfers per endpoint |
+| AHCI | 0 | One command slot until completion status and byte count agree |
+| RTL8168H and VirtIO Ethernet | 0 | Separate RX and TX rings, descriptor ownership or used entries |
+| xHCI | 0 | One command ring per controller and control, interrupt, bulk or isochronous transfers per endpoint |
 | USB audio | 0 | Each isochronous endpoint's posted packets and progress watchdog |
 | HD Audio | 0 | One cyclic stream per direction until RUN clears |
 | Intel 8265 | 0 | RX, frame TX, command or firmware transfer, and pinned firmware pages |
 | Intel QuZ | 0 | Firmware, command, RX stream and TX completion |
-| Display | 0 | A pending scanout flip, confirmed by the active surface or DISPI readback |
+| Display | 0 | Intel scanout latch, DISPI readback, VirtIO fence or Pi blit completion |
 
 The common API adds no central request queue. Core 0 handles system drivers
 locally. Independent worker queues can continue during a long turn on core 0.
@@ -337,10 +338,10 @@ the existing odd/even sequence protocol, publishes the acknowledgement and
 signals core 0. A reader validates both sequence reads and the command identity.
 One job may be live on a worker. Busy submissions return busy. Stop supersedes
 a job. A reply wake can be lost or coalesced, so the caller keeps the original
-100 ms timeout and checks the reply before declaring failure. Until the first
-worker interrupt, a 100 Âµs timer checks progress. If the reader sees a partially
-published snapshot it also retries after 100 Âµs. A later check never postpones
-an earlier wake. The SSH command `irq` reports worker reply interrupts separately
+100 ms timeout and checks the reply before declaring failure. The first local
+timer interrupt also signals core 0 during startup. Only a caller without an
+expected reply, such as a reader of a partially published snapshot, requests
+a 100 µs retry. A later check never postpones an earlier wake. The SSH command `irq` reports worker reply interrupts separately
 from per-core timer interrupts. Lateness counters currently cover core 0.
 
 ## Adding a driver
@@ -374,14 +375,20 @@ For a driver running on the boot core, follow the shared wait protocol below.
    input is the local TSC sample and the current maximum delay. Check readiness
    once. Return `IO_PENDING` after shortening the delay to any earlier timeout
    or retry. Return `IO_DONE`, `IO_TIMEOUT` or `IO_FAILED` for a final result.
-3. For a driver with a ticket, call `io_await` after submission. For a simple
-   ready flag use `io_probe` with an absolute deadline. `io_register` performs
-   one volatile read before calculating any timeout. `io_delay` represents an
-   unconditional settling interval. Keep each context live through completion.
-   A pending call suspends its caller until the engine returns a final result.
+3. Call `io_await` after submission. The step supplies the channel deadline.
+   Use [`engine_event`](engine.h) to skip unrelated wakes or [`io_irq_probe`](io.h)
+   for a single completion probe. Snapshot the IRQ count before reading the
+   device so an edge during the read stays visible. Keep the context alive
+   until the engine returns a final result.
 4. Use the same step for normal completion, missed-interrupt recovery and
    timeout. Never reissue an operation to check progress. Keep driver probes
    free of recursive calls to the desktop, transport client or filesystem.
+
+Some hardware exposes only a status bit during ownership handoff, controller
+reset or shutdown. Use bounded register checks there. Keep settling times,
+USB media readiness retries and protocol deadlines separate from DMA completion.
+For example, an AHCI reset can use `io_register`, while an issued command waits
+on its vector and checks the slot one last time at its deadline.
 
 The boot NVMe queue leases two independent groups of up to four 4 KiB pages for
 contiguous workspace reads. One submission doorbell publishes the group.

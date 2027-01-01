@@ -94,7 +94,7 @@ static int nv_worker_read(unsigned core,uint32_t rel,unsigned count,uint8_t *dst
         unsigned n=count>limit?limit:count;
         OwnerReply reply;
         if(!reader_post(core-1,rel,n,&reply))return 0;
-        int rc=io_await(owner_join,&reply,&reply,ticks_ms(10));
+        int rc=io_await(owner_join,&reply,&reply);
         if(rc!=IO_DONE){
             // No client pointer was ever exported. A late DMA cannot touch
             // the retired caller. Fence writes if retirement is uncertain.

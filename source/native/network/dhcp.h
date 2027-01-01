@@ -10,16 +10,14 @@ static void wired_start(WiredService *s){
         s->settled=ticks()+ticks_ms(750);
         s->starting=1;
     }
+    quiet_irq=ether_irqs-1;
     forget_lease();
 }
 static UINT64 wired_step(WiredService *s){
     if(!nic_key)return 0;
     if(s->starting){
-        UINT64 now=ticks(),limit=s->settled+5*hz;
-        if(tick_before(now,s->settled))return s->settled;
-        if(tick_before(now,limit)&&!link_mbps()){
-            ui_network(NET_LINK,0);return limit;
-        }
+        // Arm the link vector even with the cable out.
+        if(tick_before(ticks(),s->settled))return s->settled;
         s->starting=0;
         if(!nic_enable(s->command)){
             nic_key=0;
@@ -31,11 +29,16 @@ static UINT64 wired_step(WiredService *s){
         online_service();
         if(session_ended){
             online_end();
+            quiet_irq=ether_irqs-1;
             forget_lease();ui_network(NET_LINK,0);
             return ticks();
         }
         return lease_due;
     }
+    UINT64 seq=ether_irqs;
+    if(quiet_irq==seq&&!ether_ready()&&(!wired.deadline||tick_before(ticks(),wired.deadline)))
+        return wired.deadline;
+    quiet_irq=seq;
     int changed=link_changed();
     unsigned speed=link_mbps();
     if(!speed||changed)forget_lease();
@@ -47,7 +50,7 @@ static UINT64 wired_step(WiredService *s){
         acks++;
         session_ended=0;
         lease_due=renewal_tick(ticks(),wired.lease);
-        ui_network(NET_ONLINE,link_mbps());
+        ui_network(NET_ONLINE,speed);
 #ifdef NATIVE_MULTIBOOT
         mb_log("Ethernet online\n");
 #endif

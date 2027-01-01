@@ -61,6 +61,7 @@ int main(void){
     reader.cid=65533;
     issue(25);
     assert(tail==4&&reader.pending==15&&channel_live(&reader.lease));
+    assert(reader.owner.alarm.due==reader.lease.end);
     for(unsigned i=0;i<4;i++){
         const uint32_t *sq=dma+i*16;
         assert(sq[0]==(2|((65534u+i)<<16))&&sq[1]==5);
@@ -73,6 +74,7 @@ int main(void){
     for(unsigned i=0;i<50;i++)assert(worker_step(page));
     assert(!head&&((Worker *)(page+JOB_REPLY))->samples==51*JOB_BATCH);
     irq();assert(head==2&&reader.pending==5&&!*word(AP_QUEUE_DONE));
+    assert(reader.owner.alarm.due==reader.lease.end);
     irq();assert(head==2&&!reader.reads);
     cqe(2,1,3,0);cqe(3,65535,3,0);irq();
     assert(head==4&&reader.reads==1&&*word(AP_QUEUE_DONE)==1&&reader.owner.result==IO_DONE);

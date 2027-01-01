@@ -300,12 +300,7 @@ static int nv_power_idle(void){
 static int nv_poll(NvGroup *g,UINT32 id,Engine *e){
     EngineChannel *lease=&g->lease;
     if(!channel_active(lease,id))return IO_FAILED;
-    UINT64 irq=nv_irqs;
-    if(g->pending&&nv_irq_mode&&g->seen==irq&&tick_before(e->now,lease->end)){
-        engine_due(e,lease->end);
-        return IO_PENDING;
-    }
-    g->seen=irq;
+    if(g->pending&&nv_irq_mode&&!engine_event(e,&g->seen,nv_irqs,lease->end))return IO_PENDING;
     int rc=g->pending?nv_collect(g,e):IO_DONE;
     if(rc==IO_PENDING)return rc;
     if(rc!=IO_DONE){
@@ -325,7 +320,7 @@ static int execute_nv(enum Operation op,UINT64 lba){
     UINT32 id=nv_begin(op,lba,1,NULL);
     if(!id)return 0;
     UINT64 before=idle_waits;
-    int rc=io_await(nv_step,&id,&nv,hz);
+    int rc=io_await(nv_step,&id,&nv);
     if(rc!=IO_DONE)nv_quarantine(&nv_io,id,1);
     if(nv_io.q&&nv_irq_mode)nv_waits+=idle_waits-before;
     io_batch(&nv,id);
@@ -402,7 +397,7 @@ static int nv_blocks(enum Operation op,uint32_t rel,unsigned count,uint8_t *buf)
         w.id=nv_begin_group(g,op,rel,n,wr?buf:NULL);
         if(!w.id)break;
         UINT64 before=idle_waits;
-        int rc=io_await(nv_client_step,&w,&w,hz);
+        int rc=io_await(nv_client_step,&w,&w);
         if(nv_irq_mode){
             if(nv.counted>before)before=nv.counted;
             nv_waits+=idle_waits-before;nv.counted=idle_waits;

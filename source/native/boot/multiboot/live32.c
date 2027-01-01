@@ -102,7 +102,7 @@ static void online_service(void){
     int n=wired_receive(&packet,0);
     if(n>0)wired_reply(packet,n);
 }
-static void online_end(void){quiet_until=phy_due=lease_due=0;}
+static void online_end(void){quiet_until=lease_due=0;}
 #include "network/dhcp.h"
 static WiredService net;
 static IoTask phy_job;

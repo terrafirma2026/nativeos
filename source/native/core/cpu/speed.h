@@ -137,7 +137,7 @@ static __attribute__((cold)) void speed_init(int test){
     int control=!test&&worker_count+1==cpu_topology.count&&cpu_topology.packages==1&&speed_allowed();
     if(!worker_mapping())return;
     workers_start(test?SPEED_MOCK:control);
-    io_probe(workers_ticking,NULL,NULL,ticks()+ticks_ms(100),ticks_ms(1));
+    io_irq_probe(workers_ticking,NULL,NULL,&worker_irqs,ticks()+ticks_ms(100));
     if(!control||speed_confirmed(31)!=cpu_topology.count||!(cpu_leaf(6,0).a&128))return;
     // HWP is package scoped and remains enabled until reset. Only access
     // HWP capabilities after enabling and verifying IA32_PM_ENABLE.

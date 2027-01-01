@@ -3,7 +3,7 @@
 #ifndef LAB_EVENTS_H
 #define LAB_EVENTS_H
 static unsigned msi_live,tx_blocked;
-static UINT64 quiet_until,quiet_irq,phy_due;
+static UINT64 quiet_until,quiet_irq;
 #include "virtio.h"
 #include "select.h"
 static void ether_bind(void){
@@ -62,31 +62,32 @@ static inline int tx_credit(void){
     if(tx_blocked)tx_resume();
     return 1;
 }
-// IntrStatus carries the link edge. A PHY speed read on every packet
-// would force a second PCIe round trip. Validate the level periodically
-// even on a busy link to catch a missed cable change.
-static inline int ether_online(UINT64 now){
-    if(virt.common)return link_mbps()!=0;
-    if(msi_live&&phy_due&&tick_before(now,phy_due)){
-        // The last ready descriptor proves RX work. Acknowledge RX only,
-        // then flush that posted write with the required link status read.
-        // Delay and the next receive both recheck DMA and the IRQ count.
-        if(!tx_blocked&&!(ring->r[rd].flags&OWN)&&
-           (ring->r[(rd+1)%NR].flags&OWN)&&!(ring->t[wr].flags&OWN)){
-            UINT64 irq=ether_irqs;
-            RTL_INTR_ACK(RTL_RX);
-            UINT16 status=RTL_INTR_STATUS();
-            if(!(status&~RTL_TX)&&irq==ether_irqs){
-                quiet_irq=irq;
-                quiet_until=lease_due;
-            }
-            return !link_status(status);
-        }
-        return !link_changed();
+// Link changes share the RX vector. Read PHY speed only during acquisition.
+static inline int ether_online(void){
+    if(virt.common){
+        // Config changes and both queues share one MSI-X vector.
+        UINT64 seq=ether_irqs;
+        if(virt.failed)return 0;
+        if(seq==quiet_irq)return 1;
+        quiet_irq=seq;
+        return link_mbps()!=0;
     }
-    if(link_changed()||!link_mbps())return 0;
-    phy_due=now+ticks_ms(100);
-    return 1;
+    if(!msi_live)return 0;
+    // The last ready descriptor proves RX work. Acknowledge RX only,
+    // then flush that posted write with the required link status read.
+    // Delay and the next receive both recheck DMA and the IRQ count.
+    if(!tx_blocked&&!(ring->r[rd].flags&OWN)&&
+       (ring->r[(rd+1)%NR].flags&OWN)&&!(ring->t[wr].flags&OWN)){
+        UINT64 irq=ether_irqs;
+        RTL_INTR_ACK(RTL_RX);
+        UINT16 status=RTL_INTR_STATUS();
+        if(!(status&~RTL_TX)&&irq==ether_irqs){
+            quiet_irq=irq;
+            quiet_until=lease_due;
+        }
+        return !link_status(status);
+    }
+    return !link_changed();
 }
 // Reuse a confirmed empty ring on unrelated timer wakes only. Always
 // check both DMA cursors, including the first turn that could block TX.
@@ -105,11 +106,12 @@ static inline int ether_ready(void){
 static UINT64 ether_delay(UINT64 start,UINT64 delay){
     if(virt.common){
         if(vq_ready(&virt.tx))vnet_reclaim();
-        return ether_ready()?0:delay;
+        return ether_ready()||(msi_live&&ether_irqs!=quiet_irq)?0:delay;
     }
     if(tx_blocked)return (ring->t[wr].flags&OWN)?delay:0;
     if(!(ring->r[rd].flags&OWN))return 0;
     if(!msi_live)return delay;
+    if(!lease_due)return quiet_irq==ether_irqs?delay:0;
     if(quiet_until)return ether_irqs==quiet_irq?remaining(start,delay,quiet_until):0;
     // Take the counter before the final IntrStatus read. The device latch
     // covers an MSI arriving between the recheck and the active wait.
@@ -119,7 +121,7 @@ static UINT64 ether_delay(UINT64 start,UINT64 delay){
     if(status==0xffff)return delay;
     if(status&RTL_TX)tx_reclaim();
     if((status&(RTL_RX_LINK|0x50))||!(ring->r[rd].flags&OWN)||irq!=ether_irqs)return 0;
-    if(!lease_due||session_ended||(status&~RTL_TX))return delay;
+    if(session_ended||(status&~RTL_TX))return delay;
     quiet_irq=irq;
     quiet_until=lease_due;
     return remaining(start,delay,lease_due);

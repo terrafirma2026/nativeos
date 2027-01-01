@@ -15,6 +15,18 @@ static inline void engine_due(Engine *e,uint64_t due){
     e->delay=remaining(e->now,e->delay,due);
 }
 
+// Shared vectors only hint at work. Acknowledge the sequence before reading
+// device state, and give the driver one last check at the original deadline.
+static inline int engine_event(Engine *e,uint64_t *seen,uint64_t seq,uint64_t end){
+    uint64_t left=end-e->now;
+    if(*seen!=seq||(int64_t)left<=0){
+        *seen=seq;
+        return 1;
+    }
+    if(left<e->delay)e->delay=left;
+    return 0;
+}
+
 // Positive results belong to the driver. Zero means pending. A completion
 // observed at the timeout boundary wins. Only the owner can reclaim DMA.
 enum { IO_FAILED=-1, IO_TIMEOUT=-2, IO_PENDING=0, IO_DONE=1 };

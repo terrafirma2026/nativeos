@@ -33,6 +33,7 @@ static void engine_progress(Engine *e,void *owner,unsigned backlog){
 // NULL wait denotes the ordinary foreground. It samples time only for
 // active work. A parked request already supplied its time and delay cap.
 static inline void device_advance(Engine *wait,void *owner,unsigned backlog){
+    if(gpu.irq)gpu_flip_irq();
     if(wait){
         engine_progress(wait,owner,backlog);
         // An anonymous register wait may itself own the codec.
