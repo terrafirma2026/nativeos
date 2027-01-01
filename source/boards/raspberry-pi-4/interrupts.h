@@ -1,6 +1,6 @@
 // GICv2. Interrupts capture input, the foreground dispatches it to the UI.
 static inline int board_irq_ready(void){return hw.gic&&hw.cpu;}
-static inline int board_pending(void){return usb_pending()||net.event;}
+static inline int board_pending(void){return usb_pending()||net.event||(rtc_phase&&bsc.result)||(nor_active&&spi0.result);}
 static inline uint64_t board_deadline(uint64_t deadline){
     if(usb.due&&usb.due<deadline)deadline=usb.due;
     return arm_net_deadline(deadline);

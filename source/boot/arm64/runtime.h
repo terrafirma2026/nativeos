@@ -27,10 +27,27 @@ volatile uint64_t usb_irqs;
 #include "filesystem/disk.h"
 #include "drivers/gpu/pointer.h"
 #include "io.h"
+static int probe_step_arm(void *ctx,Engine *turn){
+    uint64_t end=*(uint64_t *)ctx;
+    if(arm_probe_done(!tick_before(turn->now,end))){
+        // A clock may arrive after the first desktop frame.
+        refresh=1;desk.dirty=1;
+        return IO_DONE;
+    }
+    engine_due(turn,end);
+    return IO_PENDING;
+}
 static void arm_io_start(void){
     uint64_t first=ARM_RAM_BASE+boot_pages*4096;
     if(first>=IO_BASE||!pages_add(first,(IO_BASE-first)/4096)||
        !pages_add_dma(IO_BASE,IO_PAGES))stop("No I/O memory");
     io_park=task_park;
+    unsigned timeout=arm_probe_start();
+    if(timeout){
+        static IoWork probe;
+        static uint64_t end;
+        end=ticks()+ticks_ms(timeout);
+        if(!io_submit(&probe,probe_step_arm,&end,&probe))arm_probe_done(1);
+    }
     board_io_start();
 }

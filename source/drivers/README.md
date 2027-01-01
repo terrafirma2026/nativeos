@@ -12,6 +12,6 @@ Start with [the registry](registry.h) to match a PCI device, [binding](bind.h) t
 | Audio | [HD Audio](audio/README.md), [USB audio](usb/classes/audio) | [Audio](../tests/audio) |
 | Keyboard and mouse | [PS/2 and input routing](input), [USB HID](usb/classes/hid) | [Input and hot-plug](../tests/usb) |
 | ARM interrupts and serial | [GICv2](board/gicv2.h), [GICv3](board/gicv3.h), [UART](board/arm_serial.h), [xHCI routing](usb/xhci/arm_irq.h) | [ARM64 runtime and tests](../boot/arm64/README.md) |
-| Board peripherals | [GPIO, I2C, SPI, RTC, entropy and cooling](board) | [Pi 4 registers](../boards/raspberry-pi-4/register_test.c), [RK3588 sensors and PWM](../boards/orange-pi-5-plus/thermal_test.h), [RTC](../tests/platform/rtc_test.c) |
+| Board peripherals | [GPIO, SPI, entropy and cooling](board), [I²C](board/i2c_rk3x.h), [ARM clock](board/arm_rtc.h) | [Pi 4 registers](../boards/raspberry-pi-4/register_test.c), [RK3588 sensors and PWM](../boards/orange-pi-5-plus/thermal_test.h), [HYM8563](../boards/orange-pi-5-plus/rtc_test.h), [CMOS RTC](../tests/platform/rtc_test.c) |
 
 Keep controller registers and completion checks in the driver. Use the [shared DMA and interrupt APIs](../core/ENGINE.md#adding-a-driver) for queue ownership, deadlines and buffer lifetime. Filesystem code belongs in [filesystem](../filesystem), packet protocols in [network](../network), and drawing in [display](../display).

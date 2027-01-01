@@ -21,6 +21,12 @@ For eMMC, use a sector-addressed module larger than 2 GiB with a 512-byte logica
 
 For NVMe, use firmware that can load boot.scr from namespace 1 on the onboard x4 slot. The installer accepts disks up to 2 TiB. The [RK3588 PCIe driver](../../drivers/pci/rk3588.h) checks the active link, controller configuration, direct DMA and INTA routing. The [shared NVMe driver](../../drivers/storage/nvme/controller.h) uses the same queue setup, timed waits, completion checks and write ordering as the PC builds. An unrecognized workspace opens a RAM session without formatting the disk.
 
+## Desktop clock
+
+NativeOS reads the onboard [HYM8563](../../drivers/board/rtc_hym8563.h) once at startup through [I²C6](../../drivers/board/i2c_rk3588.h). The [controller](../../drivers/board/i2c_rk3x.h) uses interrupts and a 25 ms deadline. It leaves alarms and the USB-C controller on the same bus untouched. The [ARM clock](../../drivers/board/arm_rtc.h) advances from that reading using the system timer. It shows uptime if the bus is busy, the clock is stopped, voltage was lost or the reading is invalid.
+
+[Register tests](rtc_test.h) cover both firmware descriptions, pin ownership, interrupt loss, invalid readings and midnight rollover. Electrical timing and battery-backed timekeeping still need physical validation.
+
 ## Ethernet
 
 Both onboard 2.5 GbE ports use the [shared PCIe checks](../../drivers/pci/rk3588.h). The [RTL8125B driver](../../drivers/network/ethernet/rtl8125.h) needs firmware to bring up the PCIe link and PHY, enable memory decoding and bus mastering, and leave the MAC stopped with a mapped BAR2 and an available INTA route. Cold PHY startup is still missing.

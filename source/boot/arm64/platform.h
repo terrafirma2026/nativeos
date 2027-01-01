@@ -24,6 +24,9 @@ extern unsigned arm_count;
 extern ArmDevice arm_device[ARM_DEVICES];
 unsigned arm_temperature(void);
 unsigned arm_clock(unsigned);
+// Optional boot probes return their timeout in milliseconds, or zero if idle.
+unsigned arm_probe_start(void);
+int arm_probe_done(int timeout);
 extern volatile unsigned foreground_irqs;
 void arm_desktop(const ArmBoard *);
 void arm_key(unsigned,unsigned);

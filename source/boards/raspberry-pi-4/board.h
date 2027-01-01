@@ -17,8 +17,6 @@ volatile uint32_t *pi_display_channel(void);
 void pi_display_irq(void);
 unsigned pi_display_batches(void);
 void pi_activity(int);
-int pi_header_start(void);
-int pi_header_done(int);
 typedef struct {
     uintptr_t cfg,mmio;
     unsigned irq,index;

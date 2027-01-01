@@ -10,6 +10,7 @@ static RkBoard hw;
 #include "drivers/board/psci.h"
 #include "drivers/board/entropy_smccc.h"
 #include "drivers/board/rk3588.h"
+#include "drivers/board/rtc_hym8563.h"
 #include "drivers/gpu/rk3588_hdmi.h"
 #include "drivers/board/rk3588_thermal.h"
 #include "drivers/gpu/rk3588_vop.h"
@@ -27,7 +28,7 @@ static unsigned timer_seen,usb_seen_irq;
 #endif
 #include "drivers/network/ethernet/rtl8125.h"
 static inline int board_irq_ready(void){return 1;}
-static inline int board_pending(void){return thermal.pending||rx.event||shot.result||rtl_pending();}
+static inline int board_pending(void){return rtc_bus.result||thermal.pending||rx.event||shot.result||rtl_pending();}
 static inline uint64_t board_deadline(uint64_t due){
     due=arm_net_deadline(rtl_deadline(due));
     if(hdmi_due&&hdmi_due<due)due=hdmi_due;
@@ -51,10 +52,9 @@ static inline void virt_irq_trace(unsigned id){
 }
 #endif
 static inline void board_irq(unsigned id){
-    if(!card_irq(id)&&!arm_nvme_irq(id)&&!hdmi_irq(id)&&!thermal_irq(id)&&!rtl_irq(id))usb_host_irq(id);
+    if(!card_irq(id)&&!arm_nvme_irq(id)&&!hdmi_irq(id)&&!thermal_irq(id)&&!rk_i2c_irq(&rtc_bus,id)&&!rtl_irq(id))usb_host_irq(id);
 }
 #include "../../boot/arm64/events.h"
-unsigned arm_clock(unsigned seconds){return seconds%86400;}
 static void board_start(const void *dt){
     if(!rk_discover(dt,&hw))return;
 #ifdef ARM_VIRT_TEST
@@ -89,6 +89,7 @@ static void board_start(const void *dt){
     hdmi_start();
     rx_attach(dt);
     unsigned mask=start_cores();
+    rtc_attach(dt);
     if(hw.fb.pixels)device("Framebuffer",(uintptr_t)hw.fb.pixels,0x030000,0,"SimpleFB");
     __asm__ volatile("dsb sy; msr daifclr,#2; isb":::"memory");
     ArmBoard board={hw.fb,hw.ram,mask,{workspace,disk_id}};

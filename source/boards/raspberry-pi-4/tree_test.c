@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include <assert.h>
 #include "tree.h"
-#include "../../drivers/board/rtc_ds1338.h"
+#include "../../drivers/board/arm_rtc.h"
 int main(int argc,char **argv){
     assert(argc==2);
     static unsigned char blob[256*1024] __attribute__((aligned(8)));

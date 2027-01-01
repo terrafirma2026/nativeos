@@ -17,11 +17,19 @@ static unsigned sensor_reads,sensor_writes,pwm_writes,no_alarm;
 static uint32_t dbi[16],pcie[256],smmu[32],atu[0x224/4],config[1024];
 static unsigned changed,domain,emmc_writes;
 static uint32_t emmc[0x814/4],scmi[64];
+static uint32_t i2c6[0x220/4],ioc0[0x801c/4],gpio0[6];
 static uint64_t now,hz=1000;
+static uint64_t arm_ms(void){return now;}
 static uint64_t arm_ticks(void){return now;}
 static void arm_display_changed(void){changed++;}
 static uint32_t *mock_reg(uintptr_t addr){
     assert(!(addr&3));
+    if(addr-0xfec80000<sizeof i2c6){
+        assert(!(cru[0x828/4]&8192)&&!(cru[0x82c/4]&32));
+        return i2c6+(addr-0xfec80000)/4;
+    }
+    if(addr-0xfd8a0000<sizeof gpio0)return gpio0+(addr-0xfd8a0000)/4;
+    if(addr-0xfd5f0000<sizeof ioc0)return ioc0+(addr-0xfd5f0000)/4;
     if(addr-0x10f000<sizeof scmi)return scmi+(addr-0x10f000)/4;
     if(addr-0xfe2e0000<sizeof emmc)return emmc+(addr-0xfe2e0000)/4;
     if(addr-0xfdee0000<sizeof input)return input+(addr-0xfdee0000)/4;
@@ -58,6 +66,12 @@ static uint32_t *mock_reg(uintptr_t addr){
 }
 static void write32(uintptr_t addr,uint32_t value){
     uint32_t *r=mock_reg(addr),mask=value>>16;
+    if(addr-0xfec80000<sizeof i2c6){
+        assert(addr<=0xfec8001c&&addr!=0xfec80010); // no outgoing payload
+        if(addr==0xfec8001c)*r&=~value;
+        else *r=value;
+        return;
+    }
     if(addr-0x10f000<sizeof scmi){*r=value;return;}
     if(addr-0xfe2e0000<sizeof emmc){*r=value;emmc_writes++;return;}
     if(addr-0xfdee0000<sizeof input){
@@ -100,12 +114,13 @@ static void write32(uintptr_t addr,uint32_t value){
 static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,const char *driver){
     if(cls==0x0c0330)assert(base==0xfc400000&&irq==253);
     assert(arm_count<ARM_DEVICES);
+    arm_device[arm_count].driver=driver;
     arm_device[arm_count].name=name;
     arm_device[arm_count++].irq=irq;
 }
 volatile uint64_t usb_irqs;
 static int route_fail;
-static int gic_route(unsigned id,int on){if(route_fail)return 0;return id==235||id==237||id==210||id==211||(id==429&&!no_alarm)||id==253||id==310||id==392||id==393;}
+static int gic_route(unsigned id,int on){if(route_fail)return 0;return id==355||id==235||id==237||id==210||id==211||(id==429&&!no_alarm)||id==253||id==310||id==392||id==393;}
 static unsigned read32(uintptr_t addr){
     if(addr-0xfdee0000<sizeof input)input_reads++;
     if(addr-0xfec00000<sizeof ts)sensor_reads++;
@@ -202,6 +217,7 @@ static void check_hdmi(void *dt){
 static unsigned host_irqs;
 void card_interrupt(void){assert(card.base==0xfe2e0000||card.base==0xfe2c0000);host_irqs++;}
 static void arm_log(const char *line){(void)line;}
+#include "rtc_test.h"
 static unsigned scmi_calls,scmi_fault;
 static int arm_smccc(unsigned fn,uint64_t a,uint64_t b,uint32_t *word){
     assert(fn==0x82000010&&!a&&!b&&!word&&!(scmi[1]|scmi[4]));
@@ -376,6 +392,7 @@ int main(int argc,char **argv){
     check_emmc(dt);
     check_sd(dt);
     check_thermal(dt);
+    check_rtc(dt);
     assert(!simplefb(dt).pixels);
     int chosen=fdt_path_offset(dt,"/chosen");
     char tag[16];
@@ -425,6 +442,7 @@ int main(int argc,char **argv){
         memset(&rx,0,sizeof rx);
         memset(gpio,0,sizeof gpio);
         arm_count=0;gpio[0x78/4]=0x0101157c;
+        check_rtc(dt);
         hdmi_discover(dt);hdmi_start();rx_attach(dt);
         assert(rx.base==0xfdee0000&&rx.phase==RX_OFF);
         puts("PASS enabled receiver binds from the shared ISO board tree");

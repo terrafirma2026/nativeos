@@ -1,13 +1,12 @@
 #include "drivers/board/i2c_bcm2711.h"
-#include "drivers/board/rtc_ds1338.h"
+#include "drivers/board/arm_rtc.h"
 #include "drivers/board/spi_bcm2711.h"
 
 // These optional header devices are read once. The board timer keeps
 // time afterwards. Absent devices leave uptime as the desktop clock.
-static unsigned rtc_phase,nor_active,clock_offset;
-unsigned arm_clock(unsigned up){return (up+clock_offset)%86400;}
+static unsigned rtc_phase,nor_active;
 
-int pi_header_start(void){
+unsigned arm_probe_start(void){
     if(!hw.gic||!hw.cpu)return 0;
     if(hw.i2c&&!(read32(hw.i2c+4)&1)&&gic_route(hw.i2c_irq,1)){
         gpio_function(2,4);gpio_function(3,4);
@@ -26,9 +25,9 @@ int pi_header_start(void){
         const uint8_t id[]={0x9f,0,0,0};
         spi_start(id,sizeof id);
     }
-    return rtc_phase||nor_active;
+    return rtc_phase||nor_active?100:0;
 }
-int pi_header_done(int timeout){
+int arm_probe_done(int timeout){
     if(timeout){
         __asm__ volatile("msr daifset,#2":::"memory");
         if(rtc_phase&&!bsc.result)bsc_stop(-1);
@@ -42,7 +41,7 @@ int pi_header_done(int timeout){
         }else{
             int sec=rtc_phase==2&&bsc.result>0?rtc_seconds(bsc.data):-1;
             if(sec>=0){
-                clock_offset=(unsigned)sec+86400-arm_ms()/1000%86400;
+                rtc_sync(sec,arm_ms()/1000);
                 device("Real-time clock",hw.i2c,0x080300,hw.i2c_irq,"DS13xx");
                 arm_log("I2C clock ready\n");
             }else arm_log("I2C clock unavailable\n");
