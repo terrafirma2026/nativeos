@@ -81,13 +81,3 @@ static int ui_arrange(const UiMonitor *list,unsigned n){
     return list&&!desk.frame&&arm_seen==arm_port_revision&&n>=2&&output_arrange(list,n);
 }
 static void ui_detect(void){board_detect();}
-static unsigned ui_modes(unsigned id,UiMode *out,unsigned *current){
-    for(unsigned i=0;i<connected.count;i++){
-        const UiMonitor *m=connected.monitors+i;
-        if(m->id!=id||!display_independent(m))continue;
-        *out=(UiMode){m->width,m->height,0};
-        *current=0;
-        return 1;
-    }
-    return 0;
-}

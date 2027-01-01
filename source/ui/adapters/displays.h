@@ -11,6 +11,10 @@ typedef struct {
 static inline int display_independent(const UiMonitor *m){
     return m->active&&!m->mirrored&&m->width&&m->height;
 }
+#ifdef BOARD_DISPLAY_ADAPTER
+static void save_display(void);
+static const char *settings_warning;
+#endif
 static unsigned ui_display_revision(void);
 static unsigned ui_monitors(UiMonitor *out);
 static int ui_arrange(const UiMonitor *out,unsigned count);

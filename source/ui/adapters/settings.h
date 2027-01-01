@@ -18,7 +18,7 @@ static void settings_changed_later(void){
     pending_settings.timer.fire=settings_wake;
     if(!pending_settings.due)timer_after_ms(250,&pending_settings.timer);
 }
-#ifndef NATIVE_ARM64
+#ifndef BOARD_DISPLAY_ADAPTER
 static void save_desktop(void){
     // Absence of the optional wallpaper is not a request to disable it.
     if(desk.wall)preferences.solid=!!desk.solid;
@@ -43,7 +43,7 @@ static void save_frequency(unsigned target){
 static void settings_load(void){
     timer_cancel(&pending_settings.timer);
     pending_settings=(PendingSettings){0};
-#ifndef NATIVE_ARM64
+#ifndef BOARD_DISPLAY_ADAPTER
     gpu.restore=0;
 #endif
     preferences=(Preferences){0};
@@ -62,7 +62,7 @@ static void settings_load(void){
     }
     settings_accept(records+latest);
     preferences=records[latest].value;
-#ifndef NATIVE_ARM64
+#ifndef BOARD_DISPLAY_ADAPTER
     if(preferences.profile[0].count)gpu.restore=1;
     desk.clock_off=preferences.clock_off;
     panel.pointer_step=preferences.pointer_step;
@@ -83,7 +83,7 @@ static void settings_flush(void){
     pending_settings.due=0;
     if(!pending_settings.dirty)return;
     int missed=0;
-#ifndef NATIVE_ARM64
+#ifndef BOARD_DISPLAY_ADAPTER
     unsigned target=pending_settings.frequency;
     if(target){
         if(pending_settings.sequence==speed_sequence&&speed_confirmed(target/100)==cpu_topology.count){
@@ -122,7 +122,7 @@ static int settings_dispatch(void){
     if(!pending_settings.dirty||desktop_job.run||desk.borrowed)return 0;
     if(!pending_settings.due){
         if(!power_pending)return 0;
-#ifndef NATIVE_ARM64
+#ifndef BOARD_DISPLAY_ADAPTER
         if(pending_settings.frequency&&tick_before(ticks(),pending_settings.confirm_until)&&
            speed_confirmed(pending_settings.frequency/100)!=cpu_topology.count){
             timer_at_ticks(pending_settings.confirm_until,&pending_settings.timer);
@@ -145,3 +145,22 @@ static int settings_dispatch(void){
     timer_after_ms(1,&pending_settings.timer);
     return 1;
 }
+
+#ifdef BOARD_DISPLAY_ADAPTER
+static void display_settings_open(void){
+    if(!portable_live())settings_load();
+    framebuffer_open();
+}
+static inline void display_settings_turn(void){
+    if(!ready_ui||desktop_job.run||desk.frame)return;
+    framebuffer_update();
+    if(pending_settings.dirty)settings_dispatch();
+}
+static int settings_drain(void){
+    if(!pending_settings.dirty)return 1;
+    power_pending=1;
+    settings_flush();
+    power_pending=0;
+    return !pending_settings.power_error;
+}
+#endif

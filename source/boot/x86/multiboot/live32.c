@@ -2,6 +2,7 @@
 // x86-64 modules or host ABI are linked into this image.
 #include <string.h>
 #define DISPLAY_SIMD 1
+#define BOARD_DISPLAY_ADAPTER 0x686
 #define NATIVE_USB_MODULES 1
 #include "core/cpu/vector.h"
 #include "info.h"
@@ -72,6 +73,7 @@ static void start_clock(void){
 #include "drivers/bind.h"
 #include "ui/adapters/hardware.h"
 #include "ui/adapters/framebuffer.h"
+#include "ui/adapters/settings.h"
 static void save_sound(void){ /* i686 preferences last for this session. */ }
 #include "ui/adapters/wifi.h"
 static int ui_diagnostic(unsigned code,unsigned char *out,unsigned cap){
@@ -81,6 +83,7 @@ static int ui_diagnostic(unsigned code,unsigned char *out,unsigned cap){
 }
 static const char *ui_power(int off){
     if(off&&!pm_control[0])return "ACPI shutdown unavailable.";
+    if(!settings_drain())return settings_warning;
     if(!usb_flush_all())return "USB storage is busy.";
     if(!module_shutdown())return "Driver service busy.";
     if(!ether_irq_stop())return "Ethernet shutdown unconfirmed.";

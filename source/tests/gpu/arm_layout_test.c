@@ -29,11 +29,11 @@ static void copy_text(char *dst,unsigned cap,const char *text){
     strcpy(dst,text);
 }
 void board_detect(void){}
+static struct {unsigned scale;const char *message;} displays={.scale=100};
 #include "ui/adapters/framebuffer.h"
 #define BOARD_DISPLAY_ADAPTER 0x3588
 #include "ui/adapters/display_profile.h"
 static struct {DisplayProfile profile[DISPLAY_PROFILES];} preferences;
-static struct {unsigned scale;const char *message;} displays={.scale=100};
 static unsigned saves,live;
 static int portable_live(void){return live;}
 static void settings_changed_later(void){saves++;}

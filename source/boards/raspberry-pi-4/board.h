@@ -3,6 +3,7 @@
 #include "platform/types.h"
 #include "drivers/pci/device.h"
 #define ARM_DEVICES 24
+#define BOARD_DISPLAY_ADAPTER 0x2711
 #define BOARD_DWC2
 #include "drivers/usb/device/dwc2_bus.h"
 #define USB_WORKSPACE

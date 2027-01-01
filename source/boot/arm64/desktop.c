@@ -5,8 +5,6 @@
 #include "platform.h"
 #ifdef BOARD_OUTPUTS
 #include "drivers/gpu/output.h"
-static void save_display(void);
-static const char *settings_warning;
 #else
 #include "drivers/gpu/pointer.h"
 #endif
@@ -96,19 +94,10 @@ static const char *ui_wifi_status(void){return "No supported radio";}
 static unsigned long long ui_ms(void){return arm_ms();}
 static int module_shutdown(void);
 static int power_pending;
-#ifdef BOARD_OUTPUTS
 #include "ui/adapters/settings.h"
-#endif
 static const char *ui_power(int off){
     if(!ws_all_idle()||!usb_idle())return "Storage busy";
-#ifdef BOARD_OUTPUTS
-    if(pending_settings.dirty){
-        power_pending=1;
-        settings_flush();
-        power_pending=0;
-        if(pending_settings.power_error)return settings_warning;
-    }
-#endif
+    if(!settings_drain())return settings_warning;
     if(!usb_flush_all())return "Storage flush failed";
     if(!module_shutdown())return "Driver service busy.";
     audio_quiesce();
@@ -163,13 +152,6 @@ static void start_ui(void){
     open_workspace(&boot_board->storage);
     driver_restore();
     canvas_init((uint32_t *)&canvas);
-#ifdef BOARD_OUTPUTS
-    if(!portable_live()){
-        settings_load();
-        if(arm_seen!=arm_port_revision)arm_rescan();
-        else arm_recall(&connected);
-    }
-#endif
     foreground_open();
     arm_log(panel_valid?"Desktop ready\n":"Display unavailable\n");
 }
@@ -202,12 +184,6 @@ void arm_desktop(const ArmBoard *board){
         device_turn();
         network_turn();
         if(keyboard.due)keyboard_tick(&keyboard,ticks(),hz);
-#ifdef BOARD_OUTPUTS
-        if(ready_ui&&!desktop_job.run&&!desk.frame){
-            if(arm_seen!=arm_port_revision)arm_rescan();
-            if(pending_settings.dirty)settings_dispatch();
-        }
-#endif
         foreground_desktop(&last,&idle);
         idle+=arm_wait();
     }

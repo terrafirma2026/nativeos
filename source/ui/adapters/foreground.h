@@ -14,7 +14,10 @@ static unsigned turn_irqs;
 static inline int foreground_due(void){
     return timers.head&&timer_near(ticks());
 }
+static void display_settings_open(void);
+static inline void display_settings_turn(void);
 static void foreground_open(void){
+    display_settings_open();
     places_start();
     desktop_start();
     desktop_draw();
@@ -71,6 +74,7 @@ static inline void foreground_io(void){
 }
 // Coalesce RTC and timer samples while the desktop is parked on I/O.
 static inline void foreground_desktop(uint64_t *last,uint64_t *idle){
+    display_settings_turn();
     if(!ui_pending())return;
     if(refresh){
         refresh=0;

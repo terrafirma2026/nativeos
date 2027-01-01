@@ -177,6 +177,17 @@ def boot(name, disk=None, stage="live", stick=None):
                 raise RuntimeError("boot failed " + output)
             time.sleep(2)
             if disk:
+                if name == "bios-32-nvme":
+                    if stage == "save":
+                        before = frame("default")
+                        keys("f5", "down", "minus", "esc")
+                        after = frame("scaled")
+                        assert changed(before, after, (0, 0, 100, 400)) > 500
+                    else:
+                        restored = frame("restored")
+                        with Image.open(out / "scaled.png") as saved:
+                            assert not changed(saved, restored, (0, 0, 100, 400))
+                        print("PASS i686 installed desktop scale after reboot", flush=True)
                 keys("f7")
                 time.sleep(.7)
                 if stage == "save":

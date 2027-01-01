@@ -1,5 +1,5 @@
 """Exercise the shared desktop through a real ARM64 guest and its UART."""
-import json, os, shutil, socket, subprocess, sys, tempfile, threading, time, wave
+import json, os, shutil, socket, struct, subprocess, sys, tempfile, threading, time, wave
 from pathlib import Path
 from pi4 import guest, otg
 from PIL import Image, ImageChops
@@ -21,6 +21,9 @@ def run(tmp, card, expect, hid=None, extended=False, disk=None, ports=None,boot=
         prop("spi@7e204000/spidev@0","compatible","jedec,spi-nor")
     opt=[] if not card else ["-drive",f"if=sd,format=raw,file={card}"]
     opt+=["-nic","user,id=lan,restrict=on" if extended else "none"]
+    if extended and (disk or card):
+        # The 640x480 default already fits below the lowest selectable scale.
+        opt+=["-global","bcm2835-fb.xres=1024","-global","bcm2835-fb.yres=768"]
     if ports:
         opt+=["-device","ds1338,bus=i2c-bus.1,address=0x68","-rtc","base=2026-04-05T13:37:00",
               "-device","m25p80,bus=spi"]
@@ -145,6 +148,9 @@ def run(tmp, card, expect, hid=None, extended=False, disk=None, ports=None,boot=
             if hid:send(["ctrl-s","ret"])
             snap("saved",b"" if hid else b"\x13\r")
             print("PASS Notepad input through", "USB" if hid else "UART")
+            if extended and (disk or card):
+                send(["f6","down","minus","esc"])
+                time.sleep(1)
         finally:
             vm.terminate()
             try:vm.wait(3)
@@ -170,9 +176,12 @@ with tempfile.TemporaryDirectory() as tmp:
         shutil.copyfile(source,disk)
         if usb:run(tmp,None,"USB workspace ready","kbd",True,disk)
         else:run(tmp,disk,"SD workspace ready","kbd",True)
-        text=subprocess.check_output(["mtype","-i",f"{disk}@@{65<<20}","::workspace/Documents/Untitled.txt"])
+        read=["mtype","-i",f"{disk}@@{65<<20}"]
+        text=subprocess.check_output(read+["::workspace/Documents/Untitled.txt"])
         assert text==b"hello",text
-        print("PASS installed workspace saved with only the target attached")
+        saved=subprocess.check_output(read+["::workspace/.native-settings.0"])
+        assert struct.unpack_from("<IIII",saved,16)==(0x2711,1,75,1)
+        print("PASS installed Pi 4 scale and workspace saved with only the target attached")
         sys.exit(0)
     extended=os.getenv("PI_TEST_EXTENDED")=="1"
     if live:
