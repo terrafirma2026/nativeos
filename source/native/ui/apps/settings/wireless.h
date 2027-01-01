@@ -1,4 +1,4 @@
-#include "drivers/wifi/networks.h"
+#include "drivers/network/wifi/networks.h"
 static const Button scan_button={-112,0,112};
 static unsigned wireless_rows(Bounds b){return clamp_value((b.h-44)/32,1,WLAN_LIMIT);}
 static Scroll wireless_scroll(Bounds b){

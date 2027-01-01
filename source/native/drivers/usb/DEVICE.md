@@ -1,6 +1,6 @@
 # USB device functions
 
-See the [shared USB transfer engine](README.md) for host pipes, hubs and DMA ownership. Include [device.h](device.h) from built-in C code. Call `usb_device_port()` on the I/O foreground after controller discovery. A null result means no device controller is ready. The Pi 4 backend uses USB-C. The USB-A host stack runs independently.
+See the [shared USB transfer engine](README.md) for host pipes, hubs and DMA ownership. Include [device.h](device/device.h) from built-in C code. Call `usb_device_port()` on the I/O foreground after controller discovery. A null result means no device controller is ready. The Pi 4 backend uses USB-C. The USB-A host stack runs independently.
 
 ## Register a function
 
@@ -16,7 +16,7 @@ For an example with two configurations, three interfaces and both directions of 
 ## Use the endpoint buffer
 
 ```c
-#include "drivers/usb/device.h"
+#include "drivers/usb/device/device.h"
 #include <string.h>
 
 static int send_packet(UsbDevicePort *port, const void *src, unsigned size) {

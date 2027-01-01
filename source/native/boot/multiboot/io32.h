@@ -30,7 +30,7 @@ static int cache_dma(const void *p,UINT64 n,int strict){
 #include "core/memory/dma_pages.h"
 static int clock_ready;
 static int device_dma_ready(void){return clock_ready;}
-#include "drivers/ethernet/controller.h"
+#include "drivers/network/ethernet/controller.h"
 #include "platform/mmio.h"
 #include "core/interrupts/device_irq.h"
 typedef struct {unsigned line;} IntxSource;
@@ -39,15 +39,15 @@ typedef struct {unsigned line;} IntxSource;
 #include "network/wired.h"
 static int power_pending;
 #include "core/cpu/seed.h"
-#include "drivers/wifi/radio.h"
-#include "drivers/wifi/events.h"
+#include "drivers/network/wifi/radio.h"
+#include "drivers/network/wifi/events.h"
 static void save_sound(void);
 #include "drivers/audio/hda.h"
-#include "core/interrupts/usb.h"
+#include "drivers/usb/xhci/irq.h"
 #ifdef NATIVE_MULTIBOOT
 #define usb_log mb_log
 #endif
-#include "drivers/usb/xhci.h"
+#include "drivers/usb/xhci/xhci.h"
 #include "drivers/audio/router.h"
 
 static Area mb_ring __attribute__((aligned(4096)));

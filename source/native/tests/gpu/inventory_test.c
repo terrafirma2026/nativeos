@@ -18,12 +18,12 @@ static GpuSurface gpu_fb[8];
 static unsigned gpu_count;
 #include "drivers/gpu/layout.h"
 #include "platform/types.h"
-#include "platform/pci_device.h"
+#include "drivers/pci/device.h"
 enum { MAX_DEVICES=1 };
 static Device devices[]={{.assigned=1,.id=0x19128086,.class_rev=0x03000001,
     .key=0x80001000,.bar={0,0,8},.length={sizeof hw,0,sizeof ram}}};
 static unsigned device_count=1;
-#include "platform/pci_index.h"
+#include "drivers/pci/index.h"
 static unsigned pci_read(unsigned key,unsigned reg){
     assert(key==devices->key&&reg==4);return 2;
 }

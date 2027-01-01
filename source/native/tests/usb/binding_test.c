@@ -3,8 +3,8 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "drivers/usb/config.h"
-#include "drivers/usb/hid.h"
+#include "drivers/usb/host/config.h"
+#include "drivers/usb/classes/hid/hid.h"
 typedef uint8_t UINT8;
 typedef struct {unsigned ep;} XRing;
 typedef struct {HidLayout layout;} MouseInput;
@@ -55,8 +55,8 @@ static void mouse_start(XSlot *s,UsbInterface f){assert(s->rx.ep==f.in);}
 static void xinput_post(XSlot *s){assert(s->in==(s->mouse?s->tx.ep:s->rx.ep));}
 static void xled(XSlot *s){assert(s->protocol&HID_KEYS);}
 enum { X_BULK_IN=6,X_BULK_OUT=2 };
-#include "drivers/usb/host_setup.h"
-#include "drivers/usb/bind_hid.h"
+#include "drivers/usb/host/host_setup.h"
+#include "drivers/usb/classes/hid/bind_hid.h"
 static _Alignas(8) uint8_t page[4096];
 static XSlot slot;
 static int bind_device(const UsbConfig *cfg){

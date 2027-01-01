@@ -3,7 +3,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "drivers/gpu/skylake.h"
+#include "drivers/gpu/intel/skylake.h"
 
 static uint32_t image[0x80000/4],snapshot[0x80000/4];
 static volatile uint8_t *regs=(volatile uint8_t *)image;

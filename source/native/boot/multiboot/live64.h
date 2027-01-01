@@ -1,4 +1,4 @@
-#include "drivers/rtc/cmos.h"
+#include "drivers/board/rtc_cmos.h"
 #include "../clock_calibration.h"
 static Canvas mb_canvas;
 static Area mb_ring __attribute__((aligned(4096)));

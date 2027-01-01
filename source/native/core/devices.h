@@ -1,7 +1,7 @@
 // Core 0 driver bindings. Foreground and suspended callers share the
 // same work list. Only the foreground starts topology and audio control.
 // A checkpoint is narrower still. It can only borrow idle transport rings.
-#include "drivers/wifi/events.h"
+#include "drivers/network/wifi/events.h"
 // The suspended caller retains the filesystem, any open host transfer
 // and its live stack. Background control must own independent resources.
 static int transport_ready(void){

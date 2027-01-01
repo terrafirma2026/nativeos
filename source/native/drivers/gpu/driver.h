@@ -1,9 +1,9 @@
 // Native display controller. The firmware owns link training at boot.
 // Only touch complete, validated scanouts after ExitBootServices.
 #include "../../core/dma.h"
-#include "family.h"
-#include "ports.h"
-#include "skylake.h"
+#include "intel/family.h"
+#include "intel/ports.h"
+#include "intel/skylake.h"
 #include "bochs.h"
 enum { GPU_LINEAR,GPU_INTEL,GPU_BOCHS,GPU_VIRTIO };
 static struct {
@@ -182,7 +182,7 @@ static void follow_scanout(uint32_t live){
     screen.pixels=gpu_fb[0].mode.pixels+live/4;
     surface->valid=0;panel_valid=0;
 }
-#include "flip_irq.h"
+#include "intel/flip_irq.h"
 static void flip_failed(void){
     flip_irq_stop();
     channel_cancel(&gpu.flip,gpu.pending);

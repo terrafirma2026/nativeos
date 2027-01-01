@@ -2,7 +2,7 @@
 // compiled Elapsed objects. No general linking, imports or relocations.
 #ifndef NATIVE_ELAPSED_ELF_H
 #define NATIVE_ELAPSED_ELF_H
-#include "../design/native.h"
+#include "../sdk/native.h"
 enum { APP_PAGE=4096, APP_STATE=16 };
 typedef struct {
     _Alignas(16) NativeAppInfo info;

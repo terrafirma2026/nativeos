@@ -7,7 +7,7 @@
 static uint64_t now;
 static uint64_t ordered_time(void){return now;}
 #include "core/cpu/worker.c"
-#include "drivers/nvme/reader.h"
+#include "drivers/storage/nvme/reader.h"
 
 static uint8_t page[4096] __attribute__((aligned(4096)));
 static uint32_t dma[NV_PAIR_PAGES*1024] __attribute__((aligned(4096)));

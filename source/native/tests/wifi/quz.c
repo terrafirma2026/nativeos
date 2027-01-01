@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "drivers/wifi/quz/transport.c"
+#include "drivers/network/wifi/quz/transport.c"
 EngineChannel quz_channels[Q_COUNT];
 static unsigned enabled;
 int quz_enable_irq(void){enabled++;return 1;}

@@ -1,4 +1,4 @@
-#include "../drivers/gpu/family.h"
+#include "../drivers/gpu/intel/family.h"
 // Install a private identity mapping after ExitBootServices and before
 // starting the APs. Only the boot CPU writes the display.
 static const char *display_request="firmware";

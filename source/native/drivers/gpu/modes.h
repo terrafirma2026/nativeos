@@ -1,6 +1,6 @@
 // Only the active output driver supplies timings. The UI selects a tuple
 // from a revisioned snapshot, never a raw clock, address or register.
-#include "intel_modes.h"
+#include "intel/modes.h"
 enum { MODE_IDLE,MODE_SET,MODE_TEST,MODE_UNDO };
 static struct {
     unsigned id,revision,count;

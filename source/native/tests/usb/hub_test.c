@@ -1,6 +1,6 @@
 #include <assert.h>
 #include <stdio.h>
-#include "drivers/usb/config.h"
+#include "drivers/usb/host/config.h"
 int main(void){
     unsigned path=0;
     for(unsigned i=1;i<=5;i++){

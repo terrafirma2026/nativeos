@@ -2,6 +2,8 @@
 
 The [USB 2.0 specification](https://www.usb.org/document-library/usb-20-specification) defines transfers, descriptors and bus behaviour. The [xHCI specification](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf) defines host rings, endpoint contexts and the controller's scheduling contract. Queue depth and callback budgets are NativeOS policy. This implementation is under development. It has no USB-IF compliance result.
 
+The [host API](host/host.h) and [device API](device/device.h) share [transfer types](transfer.h) and [pipes](pipe.h). Controller-specific code lives in [xhci](xhci) and [device/dwc2.h](device/dwc2.h). Built-in classes cover [HID](classes/hid), [audio](classes/audio) and [storage](classes/storage).
+
 ## Two independent roles
 
 | Role | Controller | Where data goes |
@@ -38,7 +40,7 @@ static int start(const UsbPipe *pipe, UsbTransfer *r, unsigned bytes) {
 
 The default device slice holds one service payload. Use `usb_pipe_region(pipe, data, capacity)` for a larger DMA allocation. Submission checks the requested span and the controller checks its DMA and packet constraints. Call `usb_pipe_cancel(&pipe)` from a task that can park. Wait for all returns before releasing the storage. Discard borrowed pipes on detach or reconfiguration.
 
-EP0 and enumeration belong to each role. The [host input adapter](host_input.h) and [isochronous adapter](iso.h) keep DMA slices posted for streaming. [HID report processing](input.h), [audio processing](audio.h) and [storage commands](usb_bot.h) use those host facilities without programming ring entries.
+EP0 and enumeration belong to each role. The [host input adapter](classes/hid/host_input.h) and [isochronous adapter](xhci/iso.h) keep DMA slices posted for streaming. [HID report processing](classes/hid/input.h), [audio processing](classes/audio/audio.h) and [storage commands](classes/storage/usb_bot.h) use those host facilities without programming ring entries.
 
 ## DMA ownership
 
@@ -48,11 +50,11 @@ On Pi 4, xHCI uses the non-cacheable PCIe window. DWC2 uses the SoC bus alias. T
 
 ## Host class drivers
 
-[Installable USB drivers for x86-64, i686 and Pi 4](../modules/README.md#match-a-usb-device) register an exact VID/PID. The [registry](class.h) schedules a match on registration and connection. The [host binding](class_host.h) submits one Configure Endpoint command per endpoint set. It publishes the set only on success and keeps DMA pages pinned if the controller fails to reply. Queued requests retain their storage until completion, including after an unload. The [configuration parser](config.h) checks every alternate before binding. It tracks endpoint ownership across interfaces and decodes SuperSpeed companion descriptors. Built-in drivers claim functions first. A module can use the remaining interfaces, with a shared control endpoint. Each endpoint direction owns a queue. Interrupt and isochronous requests post directly to the hardware ring so later service intervals can run before the first callback returns. Bulk reuses the shared FIFO. A failed periodic transfer fences the remaining DMA until the stop completes.
+[Installable USB drivers for x86-64, i686 and Pi 4](../modules/README.md#match-a-usb-device) register an exact VID/PID. The [registry](class.h) schedules a match on registration and connection. The [host binding](host/class_host.h) submits one Configure Endpoint command per endpoint set. It publishes the set only on success and keeps DMA pages pinned if the controller fails to reply. Queued requests retain their storage until completion, including after an unload. The [configuration parser](host/config.h) checks every alternate before binding. It tracks endpoint ownership across interfaces and decodes SuperSpeed companion descriptors. Built-in drivers claim functions first. A module can use the remaining interfaces, with a shared control endpoint. Each endpoint direction owns a queue. Interrupt and isochronous requests post directly to the hardware ring so later service intervals can run before the first callback returns. Bulk reuses the shared FIFO. A failed periodic transfer fences the remaining DMA until the stop completes.
 
 The [class adapter](class.h) keeps the first 53 request records in the binding page. Deeper queues add CPU-only pages. DMA allocations hold payloads in power-of-two sizes from 64 bytes through 64 KiB. Small transfers share a page. Each transfer fits one 64 KiB xHCI window. Completed buffers return to their size class for reuse.
 
-The [host adapter](host.h) is internal to the xHCI driver. The binding supplies a live slot. The shared binding selects the configuration once. A class driver can then select an alternate setting. Use ordinary USB endpoint addresses with the host API.
+The [host adapter](host/host.h) is internal to the xHCI driver. The binding supplies a live slot. The shared binding selects the configuration once. A class driver can then select an alternate setting. Use ordinary USB endpoint addresses with the host API.
 
 | Call | Purpose |
 | --- | --- |
@@ -67,12 +69,12 @@ The [host adapter](host.h) is internal to the xHCI driver. The binding supplies 
 
 The topology task serializes endpoint changes. Hold the slot lock across the whole change on a live slot. Commit, drop, control and cancel can park the task, so keep them out of completion callbacks. The slot must remain live during use. The built-in streaming and bulk storage paths own their rings exclusively. Use a buffer from the hostÃ¢â‚¬â„¢s DMA32 allocation or its slot data page. A queued host request uses one data TRB and must fit inside one 64 KiB DMA window. Split larger operations at the class layer with the appropriate packet and protocol boundaries.
 
-The [event handler](controller.h) matches each transfer to its slot, endpoint and ring entry. A normal turn handles up to 32 events per controller. A request reaching its deadline gets one final check of up to one ring of queued events. The foreground and parked I/O paths share the same interrupt count and track unfinished work per controller.
+The [event handler](xhci/controller.h) matches each transfer to its slot, endpoint and ring entry. A normal turn handles up to 32 events per controller. A request reaching its deadline gets one final check of up to one ring of queued events. The foreground and parked I/O paths share the same interrupt count and track unfinished work per controller.
 
-- [Hubs](hub.h) report downstream resets through the interrupt status pipe. A single 200 ms deadline covers a missing reset notification. The topology task serializes address zero and retires children before the parent.
-- [Storage](usb_bot.h) serializes Bulk-Only Transport command, data and status stages. A flash drive can take much longer than a periodic service interval.
-- [Audio](iso.h) sizes DMA slices from the packet size in a page per direction. The completed TRB position identifies the slice. The current audio class supports a subset of 48 kHz USB Audio Class 1 PCM.
-- [Input](input.h) and audio use the ring position to find the completed DMA slice. HID report IDs index the decoded layout directly. An empty card reader on a composite device leaves its input endpoints active.
+- [Hubs](xhci/hub.h) report downstream resets through the interrupt status pipe. A single 200 ms deadline covers a missing reset notification. The topology task serializes address zero and retires children before the parent.
+- [Storage](classes/storage/usb_bot.h) serializes Bulk-Only Transport command, data and status stages. A flash drive can take much longer than a periodic service interval.
+- [Audio](xhci/iso.h) sizes DMA slices from the packet size in a page per direction. The completed TRB position identifies the slice. The current audio class supports a subset of 48 kHz USB Audio Class 1 PCM.
+- [Input](classes/hid/input.h) and audio use the ring position to find the completed DMA slice. HID report IDs index the decoded layout directly. An empty card reader on a composite device leaves its input endpoints active.
 
 ## Scope and qualification
 

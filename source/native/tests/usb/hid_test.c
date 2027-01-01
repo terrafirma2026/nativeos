@@ -1,8 +1,8 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "drivers/usb/config.h"
-#include "drivers/usb/hid.h"
+#include "drivers/usb/host/config.h"
+#include "drivers/usb/classes/hid/hid.h"
 
 static void interfaces(void){
     uint8_t d[]={9,2,59,0,2,1,0,128,50,

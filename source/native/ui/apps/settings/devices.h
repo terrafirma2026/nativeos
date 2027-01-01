@@ -1,5 +1,5 @@
-#include "platform/pci_names.h"
-#include "drivers/usb/route.h"
+#include "drivers/pci/names.h"
+#include "drivers/usb/host/route.h"
 enum { HW_ROOT=1,HW_CPU,HW_RAM,HW_DISPLAY,HW_NET,HW_STORAGE,HW_USB,HW_SOUND,HW_SYSTEM,
        HW_CORE=32,HW_DIMM=HW_CORE+CPU_LIMIT,HW_PCI=128,HW_PORT=256 };
 enum {HW_MONITORS=HW_SYSTEM+1};

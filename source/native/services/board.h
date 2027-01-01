@@ -13,7 +13,7 @@
 static void bdf(Report *r,const Device *d){
     HEX(d->key>>16&255,2);SAY(":");HEX(d->key>>11&31,2);SAY(".");DEC(d->key>>8&7);
 }
-#include "platform/pci_names.h"
+#include "drivers/pci/names.h"
 #include "reports/hda.h"
 static void pci_report(Report *r,int bars){
     SAY("PCI segment 0 | functions ");DEC(device_count);SAY(" | firmware ");DEC(firmware_count);

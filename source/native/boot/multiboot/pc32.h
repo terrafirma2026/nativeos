@@ -1,5 +1,5 @@
 #include "drivers/input/i8042.h"
-#include "drivers/rtc/cmos.h"
+#include "drivers/board/rtc_cmos.h"
 static volatile uint8_t calibrated,refresh;
 static volatile uint32_t *local_apic;
 static volatile UINTN usb_irqs,wifi_irqs,nv_irqs,audio_irqs,ether_irqs;

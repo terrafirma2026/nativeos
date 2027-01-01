@@ -31,7 +31,7 @@ static void gic_enable(unsigned n){assert(n==105);irqs++;}
 static void pi_log(const char *s){(void)s;}
 static uint32_t dwc_dma(uint8_t *,unsigned,int);
 static void dwc_dma_complete(uint8_t *,unsigned);
-#include "drivers/usb/dwc2.h"
+#include "drivers/usb/device/dwc2.h"
 static unsigned rx_prepare,rx_complete;
 static uint32_t dwc_dma(uint8_t *p,unsigned n,int receive){
     if(hw.peripheral&&(p==packet||p==packet+64))assert(receive==(p==packet));

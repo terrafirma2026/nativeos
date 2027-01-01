@@ -17,7 +17,8 @@ gcc -std=gnu11 -I. -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections
 build/quz_test
 # Host tests follow the same subsystem layout as the source. The VM
 # harness and the capture generator have separate entry points.
-for src in tests/{audio,gpu,network,cpu,memory,timers,ui,usb}/*_test.c; do
+for src in tests/*/*_test.c; do
+  [[ $src == tests/vm/* ]] && continue
   t=${src##*/}
   t=${t%.c}
   # Driver tests include native.c. Discard unreachable UI callback tables
@@ -29,4 +30,4 @@ for src in tests/{audio,gpu,network,cpu,memory,timers,ui,usb}/*_test.c; do
   -fsanitize=undefined,address -no-pie "$src" -o "build/$t"
   "build/$t" build/regression.pcap
 done
-bash design/check.sh --suite
+bash sdk/check.sh --suite

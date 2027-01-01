@@ -3,7 +3,7 @@
 #ifndef NATIVE_ELAPSED_HOST_H
 #define NATIVE_ELAPSED_HOST_H
 #include "elf.h"
-#include "../design/elapsed.c"
+#include "../sdk/elapsed.c"
 enum { ELAPSED_SLOTS=2 };
 #ifndef PANEL_TEST
 #include "core/memory/identity.h"

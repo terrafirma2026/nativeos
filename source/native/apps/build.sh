@@ -9,7 +9,7 @@ for v in 1 2; do
     obj="$out/elapsed$v.o"
     gcc -std=c11 -Wall -Wextra -Werror -O2 -m64 -mno-red-zone -ffreestanding -fpic \
         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
-        -fno-ident -fcf-protection=none -DELAPSED_VERSION="$v" -c design/elapsed.c -o "$obj"
+        -fno-ident -fcf-protection=none -DELAPSED_VERSION="$v" -c sdk/elapsed.c -o "$obj"
 done
 # Validate both local objects and the independently reviewed release on
 # the build host. A different compiler can produce another valid v2 pin.

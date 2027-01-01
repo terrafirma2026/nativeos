@@ -30,8 +30,8 @@ static void memory(void){
     enable_memory();
 }
 #include "workers.h"
-#include "drivers/gpio/bcm2711.h"
-#include "drivers/entropy/rng200.h"
+#include "drivers/board/gpio_bcm2711.h"
+#include "drivers/board/entropy_rng200.h"
 static void uart_start(void){
     uintptr_t p=hw.uart;
     if(!p)return;
@@ -134,10 +134,10 @@ static void inventory(const void *dt){
 }
 static void gic_enable(unsigned id);
 #include "header.h"
-#include "drivers/usb/dwc2.h"
+#include "drivers/usb/device/dwc2.h"
 static int pi_ip_input(const uint8_t *,unsigned);
 static void pi_link_lost(void);
-#include "drivers/ethernet/genet.h"
+#include "drivers/network/ethernet/genet.h"
 #include "network.h"
 static unsigned display_irq;
 #include "interrupts.h"

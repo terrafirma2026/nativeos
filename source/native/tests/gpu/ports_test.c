@@ -2,7 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "drivers/gpu/ports.h"
+#include "drivers/gpu/intel/ports.h"
 
 static uint32_t hw[0xc4004/4],saved[0xc4004/4];
 static const unsigned pin[]={24,21,22,23,25};

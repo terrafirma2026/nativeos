@@ -9,12 +9,12 @@
 #include "drivers/gpu/pointer.h"
 #include "core/interrupts/vectors.h"
 #include "ui/adapters/live.h"
-#include "drivers/wifi/networks.h"
-#include "drivers/usb/keys.h"
+#include "drivers/network/wifi/networks.h"
+#include "drivers/usb/classes/hid/keys.h"
 #include "filesystem/ram.h"
 #include "platform/types.h"
 #include "network/wire.h"
-#include "platform/pci_scan.h"
+#include "drivers/pci/scan.h"
 
 static Panel panel;
 static _Alignas(64) Canvas canvas;
@@ -38,8 +38,8 @@ void device_turn(void);
 #include "platform/power.h"
 #include "ui/adapters/foreground.h"
 #include "ui/adapters/usb.h"
-#include "drivers/nvme/storage.h"
-#include "drivers/nvme/nv_irq.h"
+#include "drivers/storage/nvme/storage.h"
+#include "drivers/storage/nvme/nv_irq.h"
 #include "storage.h"
 extern int ws_ready(void);
 #include "drivers/modules/runtime.h"

@@ -20,8 +20,8 @@ if [[ ${2:-} == --test ]]; then
 fi
 python3 roots.py >"$tmp/roots.h"
 gcc $flags -std=c11 -Wall -Wextra -Werror -I"$tmp" -I"$tmp/inc" -c client.c -o "$out/https.o"
-gcc $flags -std=c11 -Wall -Wextra -Werror -I"$tmp/inc" -c ../../drivers/wifi/crypto.c -o "$out/radio64.o"
+gcc $flags -std=c11 -Wall -Wextra -Werror -I"$tmp/inc" -c ../../drivers/network/wifi/crypto.c -o "$out/radio64.o"
 if [[ ${2:-} == --i686 ]]; then
-    bash ../../drivers/wifi/build.sh "$out" "$tmp" -m32 -march=i686 -mno-sse -mno-sse2 \
+    bash ../../drivers/network/wifi/build.sh "$out" "$tmp" -m32 -march=i686 -mno-sse -mno-sse2 \
         -Os -U_FORTIFY_SOURCE -ffreestanding -fno-pie -fno-stack-protector -ffunction-sections -fdata-sections
 fi

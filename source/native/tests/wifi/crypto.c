@@ -1,7 +1,7 @@
 // Known WPA2 vector and independent HMAC, AES-KW and AES-CCM fixtures.
 #include <assert.h>
 #include <stdio.h>
-#include "drivers/wifi/crypto.c"
+#include "drivers/network/wifi/crypto.c"
 void device_turn(void){}
 int main(void){
     uint8_t k[32],zero[48]={0},out[48];

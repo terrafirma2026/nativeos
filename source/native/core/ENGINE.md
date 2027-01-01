@@ -43,7 +43,7 @@ allocation goes straight back to the allocator.
 
 ## PCI interrupt routing
 
-The [PCI inventory](../platform/pci_index.h) indexes the enumerated functions
+The [PCI inventory](../drivers/pci/index.h) indexes the enumerated functions
 by base class. Built-in and installed drivers use that inventory. A driver
 with a partial class mask searches all functions. The driver engine owns
 binding and startup. Device Manager reads the resulting bindings.
@@ -66,7 +66,7 @@ causes before releasing DMA buffers. After stopping a device, use
 `irq_stop` to retire its route. A failed release preserves ownership
 for retry. A failed interrupt setup leaves the device offline.
 
-[QuZ](../drivers/wifi/quz/README.md) uses two MSI-X slots or a single MSI.
+[QuZ](../drivers/network/wifi/quz/README.md) uses two MSI-X slots or a single MSI.
 On x64, QuZ and xHCI can share a level-triggered INTx pin on core 0.
 A stopped xHCI host may try that pin only after confirming that both
 message routes are inactive. i686 requires MSI-X or MSI. Pi 4 routes
@@ -78,7 +78,7 @@ Each gate checks its core's active sources and masks only requesting
 devices before EOI. The driver acknowledges and reenables its own source.
 The last release restores the original I/O APIC entry.
 
-Pin routing requires a [direct firmware MP assignment](../platform/pci_pin.h),
+Pin routing requires a [direct firmware MP assignment](../drivers/pci/pin.h),
 a masked I/O APIC input and direct DMA mode. Native rejects unmanaged live
 sharers, incompatible trigger modes and ambiguous mappings. ACPI link
 devices need a separate routing implementation.
@@ -358,7 +358,7 @@ The worker calls `step` on submission, a changed local IRQ
 counter or a local one-shot deadline. Pending steps shorten the deadline.
 The worker calls `finish` before publishing completion. The optional
 `late_irq` callback can prove retirement after a timeout. Keep client
-pointers and filesystem state out of the worker. See the [NVMe reader](../drivers/nvme/reader.h).
+pointers and filesystem state out of the worker. See the [NVMe reader](../drivers/storage/nvme/reader.h).
 
 A lost late interrupt permits one owner-side recheck per shutdown attempt.
 Core 0 requests it through the mailbox. Only the owning worker reads the CQ.
@@ -621,13 +621,13 @@ Paths are relative to `source/native`.
 | --- | --- | --- |
 | Deadline order, fair batches, wrap and cancellation | `core/timers/queue.h`, `core/timers/timer.h` | `tests/timers/timer_test.c`, `tests/timers/alarm_test.c` |
 | Worker-local scheduling and publication | `core/cpu/worker.c`, `core/cpu/speed.S`, `core/cpu/mailbox.h` | `tests/cpu/worker_test.c`, `tests/cpu/mailbox_test.c` |
-| Worker DMA, local IRQ, admission and retirement | `core/owner.h`, `core/cpu/port.h`, `drivers/nvme/reader.h`, `drivers/nvme/owners.h` | `tests/cpu/port_test.c`, `tests/cpu/owner_test.c`, `tests/timers/nvme_setup_test.c`, `tests/vm/owner.h` |
-| Channel batches, late retirement and DMA32 memory | `core/dma.h`, `core/memory/dma_pages.h` | `tests/timers/channel_test.c`, `tests/memory/dma_pages_test.c` |
-| Deadline fold, completion and quarantine | `core/engine.h`, `core/io.h`, `core/dma.h`, `drivers/nvme/storage.h` | `tests/timers/io_test.c` |
+| Worker DMA, local IRQ, admission and retirement | `core/owner.h`, `core/cpu/port.h`, `drivers/storage/nvme/reader.h`, `drivers/storage/nvme/owners.h` | `tests/cpu/port_test.c`, `tests/cpu/owner_test.c`, `tests/storage/nvme_setup_test.c`, `tests/vm/owner.h` |
+| Channel batches, late retirement and DMA32 memory | `core/dma.h`, `core/memory/dma_pages.h` | `tests/core/channel_test.c`, `tests/memory/dma_pages_test.c` |
+| Deadline fold, completion and quarantine | `core/engine.h`, `core/io.h`, `core/dma.h`, `drivers/storage/nvme/storage.h` | `tests/core/io_test.c` |
 | Call suspension and stack lifetime | `core/continuation.h`, `core/reactor.h`, `boot/stack.S` | `tests/vm/boot.h`, `services/console/check-dual.sh` |
 | IRQ delivery and independent device progress | `core/interrupts/irq.S`, `core/devices.h`, `core/dispatch.h` | `tests/vm/boot.h`, `services/console/check.sh` |
 | Input during storage waits | `ui/input/progress.h`, `ui/desktop/shell.h` | `tests/ui/progress_test.c`, `tests/vm/boot.h` |
-| TCP wake and file batching | `drivers/ethernet/events.h`, `network/transport.c` | `tests/network/ring_test.c`, `services/console/check-dual.sh` |
+| TCP wake and file batching | `drivers/network/ethernet/events.h`, `network/transport.c` | `tests/network/ring_test.c`, `services/console/check-dual.sh` |
 
 On x86-64 the queue is 48 bytes, each timer 24 bytes and a DMA channel 16 bytes.
 The worker timer queue, mailbox and FIR history fit in each existing 4 KiB

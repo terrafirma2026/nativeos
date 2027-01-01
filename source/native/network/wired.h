@@ -7,7 +7,7 @@ static inline UINT64 renewal_tick(UINT64 start,UINT32 seconds){
     return start+(duration>INT64_MAX?INT64_MAX:duration);
 }
 static int session_ended;
-#include "drivers/ethernet/events.h"
+#include "drivers/network/ethernet/events.h"
 static int wired_receive(UINT8 **out,int tcp){
     if(session_ended)return -1;
     UINT64 now=ticks();

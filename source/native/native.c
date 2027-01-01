@@ -49,15 +49,15 @@ static void save_frequency(unsigned target);
 #include "core/memory/cache.h"
 #include "core/memory/dma_pages.h"
 static int device_dma_ready(void){return policy.root!=0;}
-#include "drivers/ethernet/controller.h"
+#include "drivers/network/ethernet/controller.h"
 static unsigned nv_selected_reader(void);
 static int nv_workers_idle(void);
 static int nv_worker_read(unsigned core,uint32_t rel,unsigned count,uint8_t *dst);
 #define NV_WORKER_IDLE nv_workers_idle
 #define NV_WORKER_SELECTED nv_selected_reader
 #define NV_WORKER_READ nv_worker_read
-#include "platform/pci_scan.h"
-#include "drivers/nvme/storage.h"
+#include "drivers/pci/scan.h"
+#include "drivers/storage/nvme/storage.h"
 #include "drivers/gpu/firmware.h"
 #include "ui/adapters/displays.h"
 #include "drivers/gpu/layout.h"
@@ -88,15 +88,15 @@ static int keys_present(void){
     return !eq(console_keys,empty,32)&&!eq(console_keys+32,empty,32);
 }
 #include "core/interrupts/device_irq.h"
-#include "platform/pci_pin.h"
+#include "drivers/pci/pin.h"
 #include "core/interrupts/intx.h"
 #include "core/interrupts/routes.h"
 #include "network/session.h"
-#include "drivers/nvme/nv_irq.h"
-#include "drivers/nvme/owners.h"
+#include "drivers/storage/nvme/nv_irq.h"
+#include "drivers/storage/nvme/owners.h"
 #include "platform/platform.h"
 #include "drivers/audio/hda.h"
-#include "drivers/wifi/radio.h"
+#include "drivers/network/wifi/radio.h"
 #include "core/host.h"
 void *native_pages(unsigned n){return (void*)(UINTN)pages_get(n,0);}
 void native_release(void *p){pages_put((UINTN)p);}
@@ -106,11 +106,11 @@ void native_release(void *p){pages_put((UINTN)p);}
 #include "packages/store.h"
 #include "network/web.h"
 #include "ui/desktop/saver.h"
-#include "core/interrupts/usb.h"
+#include "drivers/usb/xhci/irq.h"
 #ifdef NATIVE_MULTIBOOT
 #define usb_log mb_log
 #endif
-#include "drivers/usb/xhci.h"
+#include "drivers/usb/xhci/xhci.h"
 #include "drivers/audio/router.h"
 #include "drivers/bind.h"
 #include "ui/adapters/native.h"

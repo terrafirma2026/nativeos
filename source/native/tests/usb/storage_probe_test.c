@@ -24,8 +24,8 @@ static UINT8 dma[4096],csw[13];
 static UINT8 *usb_host_buffer(XSlot *s){(void)s;return dma;}
 static UINT8 *usb_host_status(XSlot *s){(void)s;return csw;}
 static int usb_host_bulk(XSlot *,int,UINT8 *,unsigned);
-#include "drivers/usb/usb_bot.h"
-#include "drivers/usb/storage_probe.h"
+#include "drivers/usb/classes/storage/usb_bot.h"
+#include "drivers/usb/classes/storage/storage_probe.h"
 
 typedef struct {
     unsigned op,arg,len,status,residue,short_by,stall,bad_tag,remove;

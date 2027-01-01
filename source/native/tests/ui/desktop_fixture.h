@@ -5,13 +5,13 @@
 #include <string.h>
 #define PANEL_TEST
 #include "ui/panel.h"
-#include "drivers/wifi/networks.h"
+#include "drivers/network/wifi/networks.h"
 static Panel panel;
 static void desktop_key(unsigned,unsigned);
 static unsigned tick=10000,media,opened,entry;
 static unsigned leds=1;
 static void ui_locks(unsigned n){leds=n;}
-#include "drivers/usb/keyboard.h"
+#include "drivers/usb/classes/hid/keyboard.h"
 #include "ui/desktop/desktop.h"
 static unsigned char *workspace_notice;
 void ws_watch(unsigned char *notice){workspace_notice=notice;}

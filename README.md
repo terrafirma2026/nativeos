@@ -2,7 +2,7 @@
 
 NativeOS is a bare-metal desktop for **32-bit and 64-bit x86 PCs** with experimental **Raspberry Pi 4** support. PCs boot through BIOS or UEFI. After the bootloader hands over control, NativeOS runs its own drivers, event loop and window system directly on the hardware.
 
-[Desktop tour](https://terrafirma2026.github.io/nativeos/#desktop) · [Installation guide](https://terrafirma2026.github.io/nativeos/install.html) · [Source map](source/native/README.md) · [Experimental Pi 4 port](source/native/boot/pi/) · [Roadmap](source/native/design/README.md#stage-checklist)
+[Desktop tour](https://terrafirma2026.github.io/nativeos/#desktop) · [Installation guide](https://terrafirma2026.github.io/nativeos/install.html) · [Source map](source/native/README.md) · [Drivers](source/native/drivers/README.md) · [Experimental Pi 4 port](source/native/boot/pi/) · [Roadmap](source/native/sdk/README.md#stage-checklist)
 
 <p align="center">
   <a href="docs/assets/task-manager.webp"><img src="docs/assets/task-manager.webp" width="560" alt="NativeOS desktop with Task Manager showing open apps and CPU use"></a>

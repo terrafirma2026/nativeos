@@ -4,7 +4,7 @@
 #include <string.h>
 #include "ui/adapters/live.h"
 #include "network/host.h"
-#include "drivers/wifi/networks.h"
+#include "drivers/network/wifi/networks.h"
 #include "filesystem/ram.h"
 #include "board.h"
 static Panel panel;
@@ -12,7 +12,7 @@ static _Alignas(64) Canvas canvas;
 static void desktop_key(unsigned,unsigned);
 static void ui_locks(unsigned bits);
 void device_turn(void);
-#include "drivers/usb/keys.h"
+#include "drivers/usb/classes/hid/keys.h"
 #define LIFE_NOW() pi_ticks()
 #include "core/lifecycle.h"
 #include "core/memory/pages.h"
@@ -124,7 +124,7 @@ void pi_pointer(int x,int y,int buttons,int wheel){
 void pi_key(unsigned key,unsigned mods){desktop_key(key,mods);}
 void device_turn(void){pi_events();}
 static uint8_t ram[LIVE_SECTORS*512] __attribute__((aligned(4096)));
-#include "drivers/sd/sdhci.h"
+#include "drivers/storage/sd/sdhci.h"
 #include "workspace.h"
 extern int ws_ready(void);
 enum { MAX_DEVICES=128 };

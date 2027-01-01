@@ -3,7 +3,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "drivers/gpu/intel_modes.h"
+#include "drivers/gpu/intel/modes.h"
 
 static _Alignas(4096) uint32_t hw[0xc4004/4],snapshot[0xc4004/4];
 #define R(addr) hw[(addr)/4]

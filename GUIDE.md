@@ -117,14 +117,14 @@ Open **Settings → Mouse** and drag the slider, click a label, or use the left 
 
 ## Wireless adapters
 
-The standard Live/Install build supports the Intel 8265 path and a [QuZ/JF1 transport](source/native/drivers/wifi/quz/README.md). The standard C build includes both drivers. Set `NATIVE_QUZ_FIRMWARE` to the verified API 77 file to include it on the ISO and installed drive. Open Settings → Wi-Fi to scan, select a WPA2 Personal network and enter its password for this session.
+The standard Live/Install build supports the Intel 8265 path and a [QuZ/JF1 transport](source/native/drivers/network/wifi/quz/README.md). The standard C build includes both drivers. Set `NATIVE_QUZ_FIRMWARE` to the verified API 77 file to include it on the ISO and installed drive. Open Settings → Wi-Fi to scan, select a WPA2 Personal network and enter its password for this session.
 
 ## Dell debug profile
 
 The original Dell installation is a separate hardware test target. From the repository root, `bash source/native/build.sh --dell-debug` writes `source/native/build/dell-debug/native.efi`. The ISO never needs this file. The older instrumented VM uses a synthetic Dell layout and builds its own copy in a temporary directory. To run it, add exfatprogs and ntfs-3g.
 
 ```sh
-bash source/menu/build.sh
+bash source/efi/menu/build.sh
 NATIVE_VM_CPU=max bash source/native/check-storage.sh
 ```
 
@@ -134,13 +134,13 @@ The [SSH](source/native/services/console/check.sh) and [SFTP](source/native/serv
 
 ### Reference machine
 
-The following details describe the existing OptiPlex setup. The [NVMe profile](source/native/platform/optiplex.h) and [partition checks](source/native/filesystem/labdisk.h) bind disk access to that layout. The Windows launchers in [client](client) assume the original network address and key paths.
+The following details describe the existing OptiPlex setup. The [NVMe profile](source/native/platform/optiplex.h) and [partition checks](source/native/filesystem/labdisk.h) bind disk access to that layout. The Windows launchers in [tools/dell](tools/dell) assume the original network address and key paths.
 
 ### Boot and recovery
 
-The [boot menu](source/menu) uses the [shared chooser](source/display/chooser.h) and loads `Native.efi` from `\EFI\OptiPlexLab`. Space pauses the countdown. Use the arrow keys and Enter to select **NativeOS** or **Windows**, or Esc to return to firmware.
+The [boot menu](source/efi/menu) uses the [shared chooser](source/display/chooser.h) and loads `Native.efi` from `\EFI\OptiPlexLab`. Space pauses the countdown. Use the arrow keys and Enter to select **NativeOS** or **Windows**, or Esc to return to firmware.
 
-On the reference PC, F12 lets you select the Windows drive directly. The [recovery application](source/recovery) can start Windows from removable media. Build it with `bash source/recovery/build.sh`. The [Windows-first script](recovery/Windows-First.cmd) changes the original machine’s boot order and is specific to that setup.
+On the reference PC, F12 lets you select the Windows drive directly. The [recovery application](source/efi/recovery) can start Windows from removable media. Build it with `bash source/efi/recovery/build.sh`. The [Windows-first script](tools/dell/Windows-First.cmd) changes the original machine’s boot order and is specific to that setup.
 
 ### SSH and SFTP
 

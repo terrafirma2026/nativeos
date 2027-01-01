@@ -1,4 +1,4 @@
-"""Generate the Native framebuffer font. Licence in ../../menu/ubuntu-font-licence.txt."""
+"""Generate the Native framebuffer font. Licence in ubuntu-font-licence.txt."""
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 data=bytearray()
@@ -42,7 +42,7 @@ def table(name,values):
     print('};',file=f)
 
 with Path(__file__).with_name('glyphs.h').open('w',newline='\n') as f:
-    print('// Ubuntu Medium, Canonical Ltd. See ../../menu/ubuntu-font-licence.txt.',file=f)
+    print('// Ubuntu Medium, Canonical Ltd. See ubuntu-font-licence.txt.',file=f)
     print('typedef struct {unsigned short at; signed char left,top,w,h; short advance;} Glyph;',file=f)
     print('static const Glyph glyphs[]={',file=f)
     for g in faces:print('{'+','.join(map(str,g))+'},',file=f)

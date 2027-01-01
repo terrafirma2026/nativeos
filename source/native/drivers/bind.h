@@ -1,4 +1,4 @@
-#include "usb/bind.h"
+#include "usb/host/bind.h"
 // The platform sets up memory and interrupt routing before these phases.
 static void drivers_probe(void){
     wifi_probe();

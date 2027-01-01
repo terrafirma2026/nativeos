@@ -14,7 +14,7 @@ d="$tmp/native"
 export LAB_TEST_DIR="$d"
 cp -r source/display "$tmp/display"
 mkdir -p "$d/services/console" "$d/build"
-cp -r "$s/"{apps,boot,core,design,dev,packages,platform,drivers,filesystem,network,tests,ui,native.c,build.sh,version.sh,VERSION} "$d/"
+cp -r "$s/"{apps,boot,core,dev,drivers,filesystem,network,packages,platform,sdk,tests,ui,native.c,build.sh,version.sh,VERSION} "$d/"
 cp -r "$s/services/"{*.h,reports} "$d/services/"
 cp -r "$s/services/console/." "$d/services/console/"
 # Only the isolated copy receives the VM harness.
@@ -76,7 +76,7 @@ mkfs.fat -F32 -s 1 "$d/fs.img" >/dev/null
 hd="$d/fs.img"
 mmd -i "$hd" ::EFI ::EFI/BOOT ::EFI/OptiPlexLab
 mcopy -i "$hd" "$d/build/native.efi" ::EFI/BOOT/BOOTX64.EFI
-mcopy -i "$hd" source/menu/build/menu.efi ::EFI/OptiPlexLab/
+mcopy -i "$hd" source/efi/menu/build/menu.efi ::EFI/OptiPlexLab/
 if test -f "$s/build/Alpine.bgrx"; then mcopy -i "$hd" "$s/build/Alpine.bgrx" ::EFI/OptiPlexLab/; fi
 mcopy -i "$hd" "$d/build/native.efi" ::EFI/OptiPlexLab/Native.efi
 dd if="$hd" of="$d/hd.img" bs=1M seek=1 conv=notrunc,sparse status=none

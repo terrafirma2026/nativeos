@@ -1,6 +1,6 @@
 #pragma once
 #include "platform/types.h"
-#include "platform/pci_device.h"
+#include "drivers/pci/device.h"
 #include "../../../display/frame.h"
 enum { PI_CPUS=4 };
 typedef struct {

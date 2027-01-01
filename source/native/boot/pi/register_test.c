@@ -10,8 +10,8 @@ static uint32_t read32(uintptr_t reg){
     return *(uint32_t *)reg;
 }
 static void write32(uintptr_t reg,uint32_t v){*(uint32_t *)reg=v;}
-#include "../../drivers/entropy/rng200.h"
-#include "../../drivers/gpio/bcm2711.h"
+#include "../../drivers/board/entropy_rng200.h"
+#include "../../drivers/board/gpio_bcm2711.h"
 
 int main(void){
     assert(rng_transaction(9)==9&&!words);

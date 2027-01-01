@@ -1,6 +1,6 @@
-#include "drivers/i2c/bcm2711.h"
-#include "drivers/rtc/ds1338.h"
-#include "drivers/spi/bcm2711.h"
+#include "drivers/board/i2c_bcm2711.h"
+#include "drivers/board/rtc_ds1338.h"
+#include "drivers/board/spi_bcm2711.h"
 
 // These optional header devices are read once. The board timer keeps
 // time afterwards. Absent devices leave uptime as the desktop clock.
