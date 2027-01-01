@@ -58,7 +58,8 @@ static inline void store_base(uint32_t *d,const uint32_t *s,const uint32_t *old,
 #include "dispatch.h"
 static inline void display_write(const Display *out,unsigned x,unsigned y,const uint32_t *src,
                                 const uint32_t *old,unsigned n){
-    if(y>=out->height||x>=out->width)return;
+    // Both scenes can borrow the same unchanged background row.
+    if(src==old||y>=out->height||x>=out->width)return;
     if(n>out->width-x)n=out->width-x;
     uint32_t *dst=out->pixels+(uint64_t)y*out->pitch+x;
     // Avoid mixing ordinary and streaming stores in the same cache line.

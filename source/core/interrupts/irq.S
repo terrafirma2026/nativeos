@@ -11,8 +11,7 @@
     orq %rdx,%rax
 .endm
 clock_vector:
-    # EOI needs these three registers on every path. Keep them saved
-    # across the timestamp and any direct callback.
+    # Keep the timestamp registers saved through the callback and EOI.
     push %rax
     push %rdx
     cmpw $IRQ_MEASURE,irq_scope(%rip)
@@ -132,11 +131,10 @@ ether_vector:
 .Lmasked:
     cli
 .Leoi:
-    push %rax
-    push %rdx
-    push %rcx
-.Lack:
     apic_eoi wide_apic
+    iretq
+.Lack:
+    apic_eoi wide_apic,saved=1
     pop %rcx
     pop %rdx
     pop %rax

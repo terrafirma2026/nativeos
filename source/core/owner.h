@@ -36,8 +36,11 @@ static inline void owner_advance(QueueOwner *p,unsigned events,uint64_t now){
     if(result==IO_PENDING){
         // IRQs can be coalesced or lost. Keep the driver's absolute
         // timeout represented even if the owner has no compute job.
+        uint64_t due=now+turn.delay;
+        // Partial completions often leave the same watchdog armed.
+        if(p->alarm.queue&&p->alarm.due==due&&turn.delay)return;
         p->alarm.fire=owner_alarm;
-        queue_set(p->clock,now,now+turn.delay,&p->alarm);
+        queue_set(p->clock,now,due,&p->alarm);
         return;
     }
     if(!(events&OWNER_ALARM))queue_cancel(p->clock,&p->alarm);

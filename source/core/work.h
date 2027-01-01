@@ -117,7 +117,8 @@ static inline int io_submit(IoWork *w,IoStep step,void *ctx,void *owner){
 // Collect the earliest wake during dispatch. A submission or a completed
 // dependency makes the list runnable until the next pass.
 static inline UINT64 io_window(UINT64 now,UINT64 delay){
-    if(io_again&&io_live())return 0;
+    if(!io_live())return delay;
+    if(io_again)return 0;
     if(io_sleep){
         if(io_notices)return 0;
         delay=engine_limit(now,delay,io_sleep->due);
@@ -172,5 +173,6 @@ static void io_advance(Engine *e){
     }
     if(finished||io_again)next=0;
     io_due=e->now+next;
-    e->delay=finished?0:io_window(e->now,e->delay);
+    if(finished)e->delay=0;
+    else if(e->delay)e->delay=io_window(e->now,e->delay);
 }

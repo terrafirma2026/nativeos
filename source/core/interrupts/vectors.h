@@ -64,18 +64,28 @@
     testl %eax,%eax
     irq_restore
 .endm
-// Caller saves RAX, RCX and RDX. Each core uses its own mode flag.
-.macro apic_eoi mode
-    xorl %eax,%eax
+// The MMIO EOI uses no registers. Address-size 32 zero-extends the
+// APIC address. Only the x2APIC MSR needs three scratch registers.
+.macro apic_eoi mode, saved=0
     cmpl $0,\mode(%rip)
-    je 1f
-    movl $0x80b,%ecx
-    xorl %edx,%edx
-    wrmsr
+    jne 1f
+    addr32 movl $0,0xfee000b0
     jmp 2f
 1:
-    movl $0xfee000b0,%ecx
-    movl %eax,(%rcx)
+    .if !\saved
+    push %rax
+    push %rcx
+    push %rdx
+    .endif
+    movl $0x80b,%ecx
+    xorl %eax,%eax
+    xorl %edx,%edx
+    wrmsr
+    .if !\saved
+    pop %rdx
+    pop %rcx
+    pop %rax
+    .endif
 2:
 .endm
 #endif

@@ -8,12 +8,18 @@
 #ifdef __aarch64__
 #include "../../display/neon.c"
 #endif
+static void unexpected_compare(uint32_t *d,const uint32_t *s,const uint32_t *old,unsigned n){
+    (void)d;(void)s;(void)old;(void)n;
+    assert(0&&"unchanged shared pixels must skip the comparison");
+}
 static void exercise(PixelOps ops){
     enum { N=288 };
     _Alignas(64) uint32_t a[N],b[N],s[N],old[N];
     Display out={a,N,1,N,0};
-    pixel_ops=ops;
     for(unsigned i=0;i<N;i++)s[i]=0xfabd723u*i;
+    pixel_ops.compare=unexpected_compare;
+    display_write(&out,0,0,s,s,256);
+    pixel_ops=ops;
     for(unsigned x=1;x<=16;x++)for(unsigned n=0;n<=256;n++){
         uint32_t c=0x97ac11u*n;
         memcpy(a,s,sizeof a);memcpy(b,s,sizeof b);

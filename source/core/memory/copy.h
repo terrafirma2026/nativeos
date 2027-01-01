@@ -9,6 +9,21 @@ static inline void copy_block(unsigned char *d,const unsigned char *s){
     __m128i x=_mm_loadu_si128((const __m128i *)s);
     _mm_storeu_si128((__m128i *)d,x);
 }
+// Load both ends before storing so this tail also works for memmove.
+static inline void copy_tail(unsigned char *d,const unsigned char *s,size_t n){
+    if(n>=8){
+        uint64_t a,b;
+        __builtin_memcpy(&a,s,8);__builtin_memcpy(&b,s+n-8,8);
+        __builtin_memcpy(d,&a,8);__builtin_memcpy(d+n-8,&b,8);
+    }else if(n>=4){
+        uint32_t a,b;
+        __builtin_memcpy(&a,s,4);__builtin_memcpy(&b,s+n-4,4);
+        __builtin_memcpy(d,&a,4);__builtin_memcpy(d+n-4,&b,4);
+    }else if(n){
+        unsigned char a=s[0],b=s[n/2],c=s[n-1];
+        d[0]=a;d[n/2]=b;d[n-1]=c;
+    }
+}
 static inline void *copy_forward(void *dst,const void *src,size_t n){
     unsigned char *d=dst;
     const unsigned char *s=src;
@@ -18,7 +33,7 @@ static inline void *copy_forward(void *dst,const void *src,size_t n){
         d+=64;s+=64;n-=64;
     }
     while(n>=16){copy_block(d,s);d+=16;s+=16;n-=16;}
-    while(n--)*d++=*s++;
+    if(n)copy_tail(d,s,n);
     return dst;
 }
 // A 256-bit load/store needs AVX. AVX2 integer arithmetic is tested
@@ -51,7 +66,7 @@ static __attribute__((target("avx"),noinline,unused)) void *copy_avx(void *dst,c
         _mm256_store_si256((__m256i *)d,_mm256_loadu_si256((const __m256i *)s));
         d+=32;s+=32;n-=32;
     }
-    _mm256_storeu_si256((__m256i *)(end-32),last);
+    if(n)_mm256_storeu_si256((__m256i *)(end-32),last);
     return dst;
 }
 static inline void *copy_move(void *dst,const void *src,size_t n){

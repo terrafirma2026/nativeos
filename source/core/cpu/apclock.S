@@ -9,14 +9,8 @@
     jmp .Lworker_timer
 .org speed_start+AP_EOI_STUB
 .Lap_eoi:
-    push %rax
-    push %rcx
-    push %rdx
-.Lack_clock:
     apic_eoi .Lpage+AP_X2APIC
-    pop %rdx
-    pop %rcx
-    pop %rax
+    iretq
 .org speed_start+AP_SPURIOUS_STUB,0x90
     iretq
 .org speed_start+AP_QUEUE_STUB
@@ -69,4 +63,7 @@
     leaq .Lpage(%rip),%rsi
     call .Lnotify
     pop %rsi
-    jmp .Lack_clock
+    pop %rdx
+    pop %rcx
+    pop %rax
+    jmp .Lap_eoi

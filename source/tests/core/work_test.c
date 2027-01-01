@@ -155,6 +155,8 @@ int main(void){
         assert(!io_window(100,200));
         assert(pump(100,1)==1&&io_window(101,200)==9);
     }
+    // A foreground turn has zero wait budget but must retain the next wake.
+    assert(!pump(100,0)&&io_window(101,200)==9);
     devices[31].due=104;
     assert(pump(101,200)==3&&io_window(102,200)==2);
     devices[31].ready=1;

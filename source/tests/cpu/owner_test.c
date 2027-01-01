@@ -69,6 +69,10 @@ int main(void){
         uint64_t addr=(uint64_t)sq[7]<<32|sq[6];
         assert(addr==(uint64_t)(uintptr_t)reader_data(&reader)+i*4096);
     }
+    // Partial and unrelated IRQs must not move a watchdog behind its peer.
+    NativeTimer peer={0};
+    TimerQueue *clock=reader.owner.clock;
+    assert(queue_set(clock,now,reader.lease.end,&peer));
     cqe(0,0,3,0);cqe(1,65534,3,0);
     // A runnable compute job never causes speculative CQ polling.
     for(unsigned i=0;i<50;i++)assert(worker_step(page));
@@ -76,6 +80,8 @@ int main(void){
     irq();assert(head==2&&reader.pending==5&&!*word(AP_QUEUE_DONE));
     assert(reader.owner.alarm.due==reader.lease.end);
     irq();assert(head==2&&!reader.reads);
+    assert(clock->head==&reader.owner.alarm&&reader.owner.alarm.next==&peer);
+    assert(queue_cancel(clock,&peer));
     cqe(2,1,3,0);cqe(3,65535,3,0);irq();
     assert(head==4&&reader.reads==1&&*word(AP_QUEUE_DONE)==1&&reader.owner.result==IO_DONE);
     assert(!reader.owner.active&&!channel_busy(&reader.lease));
