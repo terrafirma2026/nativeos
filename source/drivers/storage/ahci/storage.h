@@ -66,7 +66,7 @@ static int ahci_issue(unsigned op,UINT64 lba,unsigned sectors){
     if(!id)return 0;
     UINT64 before=idle_waits;
     dma_publish32(ahci_reg(PX_CI),1);
-    int rc=io_irq_probe(ahci_done,NULL,&ahci,&nv_irqs,lease->end);
+    int rc=io_irq_probe(ahci_done,NULL,&ahci,&nv_irqs,WAKE_DISK,lease->end);
     nv_waits+=idle_waits-before;
     dma_acquire();
     if(rc!=IO_DONE||slot->list[1]!=sectors*bytes){

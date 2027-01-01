@@ -98,7 +98,7 @@ static void probe_paths(void){
     assert(!io_register(&word,4,3,2,100,10)&&parks==1);
     unsigned calls=0;
     assert(io_probe(second_probe,&calls,NULL,100,10)==IO_DONE&&calls==2&&parks==2);
-    IoWork claim;
+    IoWork claim={0};
     assert(io_submit(&claim,delay_step,&saved_rate,&nv));
     assert(io_probe(second_probe,&calls,&nv,100,10)==IO_FAILED&&calls==2&&parks==2);
     assert(io_await(delay_step,NULL,&nv)==IO_FAILED);
@@ -424,7 +424,27 @@ static void nv_fifo(void){
     }
     puts("PASS NVMe live CID collision avoidance, wake borrowing and shared quarantine on invalid completion or timeout");
 }
+static void read_pair(void){
+    nv_fixture();
+    IoPair pair={.ticket=nv_begin(READ_SECTOR,1,1,NULL)};
+    IoWork join={0};
+    assert(pair.ticket&&io_submit(&pair.read,paired_sector,&pair,&nv));
+    assert(io_submit(&join,paired_join,&pair,&join));
+    UINT64 now=nv_io.lease.end-10;
+    io_advance(&(Engine){now,100});
+    assert(pair.waiter==&join&&!join.result);
+    volatile UINT32 *cq=nv.dma->q[1].cq[0];
+    cq[2]=1<<16;cq[3]=(1<<16)|nv.cursor[1].cid;
+    nv.dma->data[510]=0x55;nv.dma->data[511]=0xaa;
+    nv_irqs++;io_post(WAKE_STORAGE);
+    io_advance(&(Engine){now+1,100});
+    assert(pair.read.result==IO_DONE&&!pair.waiter&&io_work==&join);
+    io_advance(&(Engine){now+2,100});
+    assert(join.result==IO_DONE&&!io_live());
+    puts("PASS paired transfer wakes its waiting client on the next dispatch");
+}
 static void nv_lifetime(void){
+    read_pair();
     nv_batch();
     nv_batch_errors();
     nv_fifo();
@@ -531,7 +551,7 @@ static void irq_wait_test(void){
     const int completion[]={1,4,5};
     for(unsigned i=0;i<3;i++){
         probes=0;ready_on=completion[i];
-        int rc=io_irq_probe(count_probes,&probes,NULL,&test_irq,0);
+        int rc=io_irq_probe(count_probes,&probes,NULL,&test_irq,WAKE_WORKER,0);
         assert(rc==(ready_on==5?IO_TIMEOUT:IO_DONE));
         assert(probes==(ready_on==1?1:4));
     }

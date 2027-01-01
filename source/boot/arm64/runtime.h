@@ -47,10 +47,11 @@ static int probe_step_arm(void *ctx,Engine *turn){
         refresh=1;desk.dirty=1;
         return IO_DONE;
     }
-    engine_due(turn,end);
+    engine_until(turn,end);
+    io_listen(&io_slots[WAKE_BOARD]);
     return IO_PENDING;
 }
-static void arm_io_start(void){
+static __attribute__((cold)) void arm_io_start(void){
     uint64_t first=ARM_RAM_BASE+boot_pages*4096;
     if(first>=IO_BASE||!pages_add(first,(IO_BASE-first)/4096)||
        !pages_add_dma(IO_BASE,IO_PAGES))stop("No I/O memory");

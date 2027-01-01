@@ -75,23 +75,23 @@ static void routed_completion(void){
     NvWait a={.mask=1},b={.mask=2};
     a.id=nv_begin_group(&nv_io,LAB_READ,0,8,NULL);
     b.id=nv_begin_group(&nv_peer,LAB_READ,8,8,NULL);
-    IoWork first,second;
+    IoWork first={0},second={0};
     assert(a.id&&b.id&&io_submit(&first,nv_client_step,&a,&a)&&
            io_submit(&second,nv_client_step,&b,&b));
     UINT64 now=nv_io.lease.end-100;
     io_advance(&(Engine){now,100});
-    assert(!io_work&&nv_io.edge.wake==&first&&nv_peer.edge.wake==&second);
+    assert(!io_work&&io_slots[WAKE_DISK]==&first&&io_slots[WAKE_PEER]==&second);
     post(0,nv_peer.cid);
     io_advance(&(Engine){now+1,100});
     assert(!second.result&&nv_peer.pending);
-    nv_irqs++;
+    nv_irqs++;io_post(WAKE_STORAGE);
     io_advance(&(Engine){now+2,100});
-    assert(second.result==IO_DONE&&!first.result&&!nv_peer.edge.wake);
+    assert(second.result==IO_DONE&&!first.result&&!io_slots[WAKE_PEER]);
     io_advance(&(Engine){now+3,100});
-    assert(nv_io.edge.wake==&first);
+    assert(io_slots[WAKE_DISK]==&first);
     post(0,nv_io.cid);
     io_advance(&(Engine){nv_io.lease.end,100});
-    assert(first.result==IO_DONE&&!io_live()&&!io_edges&&nv_queue_idle());
+    assert(first.result==IO_DONE&&!io_live()&&!io_slots[WAKE_DISK]&&nv_queue_idle());
     nv_irq_mode=0;
     puts("PASS NVMe shared IRQ, out-of-order peer and deadline completion");
 }
@@ -157,6 +157,28 @@ static void error_wake(void){
     assert(nv_step(&id,&e)==IO_FAILED&&nv_power_idle()&&!nv.late&&!parks);
     puts("PASS failed NVMe read wakes queued writers before sibling completion");
 }
+static void admission_wake(void){
+    fixture();
+    NvWait held={.shared=1},writer={0},reader={.shared=1};
+    assert(nv_admit(&held)==IO_DONE);
+    nv.first=&writer;writer.next=nv.last=&reader;reader.prev=&writer;
+    ProbeWait a={nv_admit,&writer,500,&writer.wake},b={nv_admit,&reader,500,&reader.wake};
+    IoWork x={0},y={0};
+    assert(io_submit(&x,probe_step,&a,&writer)&&io_submit(&y,probe_step,&b,&reader));
+    io_advance(&(Engine){1,1000});
+    assert(!io_work&&writer.wake==&x&&reader.wake==&y);
+    nv_release(&held,1);
+    assert(io_work==&x&&reader.wake==&y);
+    io_advance(&(Engine){2,1000});
+    assert(x.result==IO_DONE&&nv.reserved==NV_EXCLUSIVE&&reader.wake==&y);
+    nv.first=&reader;reader.prev=NULL;
+    nv_release(&writer,1);
+    io_advance(&(Engine){3,1000});
+    assert(y.result==IO_DONE&&!reader.wake&&!io_live());
+    nv.first=nv.last=NULL;
+    nv_release(&reader,1);
+    puts("PASS reservation wakes the writer first and keeps the later reader parked");
+}
 static void reader_fairness(void){
     fixture();
     NvWait slow={.core=1,.shared=1},queued=slow,peer={.core=2,.shared=1};
@@ -183,6 +205,7 @@ int main(void){
     Engine turn={ticks(),hz};
     assert(nv_step(&id,&turn)==IO_FAILED&&channel_draining(&nv_io.lease));
     assert(!nv_power_idle()&&!nv_begin(LAB_READ,0,1,NULL));
+    admission_wake();
     reader_fairness();
     rejected_write();
     routed_completion();

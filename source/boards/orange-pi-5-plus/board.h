@@ -81,3 +81,5 @@ int rga_result(void);
 void rga_reset(void);
 int rga_idle(void);
 int board_usb_irq(unsigned index,volatile uint32_t *iman);
+
+void arm_mali_wake(void);

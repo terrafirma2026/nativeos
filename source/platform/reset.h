@@ -16,6 +16,7 @@ static int power_request(unsigned request){
     if(request==1?!lab_can_reboot():!can_shutdown())return 0;
     power_deadline=ticks()+10*hz;
     power_pending=request;
+    if(io_slots[WAKE_WIFI])io_signal(&io_slots[WAKE_WIFI]);
     return 1;
 }
 void lab_reboot(void){power_request(1);}

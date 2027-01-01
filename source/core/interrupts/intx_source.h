@@ -36,7 +36,8 @@ int intx_dispatch(IntxSource *first){
                 if(s->events){
                     if(s->route)++*s->route;
                     ++*s->events;
-                }else *s->pending|=s->bit;
+                }
+                if(s->pending)*s->pending|=s->bit;
                 fired=1;
             }
         }

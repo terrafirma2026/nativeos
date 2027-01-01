@@ -1,28 +1,28 @@
 // Driver-owned records. An owner is the resource with exclusive completion
 // rights (for instance a controller ring), not the calling application.
-// A live owner is runnable or parked. Only the foreground changes either list.
+// Zero-initialize before first use. A non-null owner means submitted.
+#include "interrupts/wake.h"
 typedef struct IoWork {
-    struct IoWork *next;
+    struct IoWork *next,*link;
     IoStep step;
     void *ctx,*owner;
     int result;
     UINT64 due;
-    struct IoWork **prev,**signal;
+    struct IoWork **prev,**signal,**slot;
 } IoWork;
 static IoWork *io_work;
-static IoWork *io_incoming,*io_sleep,*io_running;
+static IoWork *io_incoming,*io_sleep,**io_listener;
+static IoWork *io_slots[WAKE_COUNT];
+volatile uint32_t io_notices;
 static UINT64 io_due;
 static void *io_granted;
 static int io_in_task,io_again;
 // A step may sleep until its deadline or an exclusive completion. A task
 // may probe before it yields, so only the parked step can arm a signal.
 static inline int io_listen(IoWork **signal){
-    if(io_running&&!io_in_task&&(!signal||!*signal)){
-        io_running->signal=signal;
-        io_running->prev=&io_sleep;
-        return 1;
-    }
-    return 0;
+    if(!io_granted||io_in_task||(signal&&*signal))return 0;
+    io_listener=signal?signal:&io_sleep;
+    return 1;
 }
 static inline int io_live(void){return io_work||io_sleep;}
 static void io_insert(IoWork *w,UINT64 due){
@@ -33,9 +33,12 @@ static void io_insert(IoWork *w,UINT64 due){
     w->next=*p;
     if(*p)(*p)->prev=&w->next;
     *p=w;
-    if(w->signal)*w->signal=w;
+    if(io_listener!=&io_sleep){
+        w->signal=io_listener;
+        *io_listener=w;
+    }
 }
-static void io_ready(IoWork *w){
+static __attribute__((noinline)) void io_ready(IoWork *w){
     if(w->signal){*w->signal=NULL;w->signal=NULL;}
     *w->prev=w->next;
     if(w->next)w->next->prev=w->prev;
@@ -48,32 +51,25 @@ static inline void io_signal(IoWork **slot){
     if(*slot)io_ready(*slot);
     io_again=1;
 }
-// Only outstanding interrupt waits have a counter here. The ISR owns the
-// sequence. Unlink before resuming any stack that holds an edge record.
-typedef struct IoEdge {
-    struct IoEdge *next;
-    volatile uintptr_t *seq;
-    uintptr_t seen;
-    IoWork *wake;
-} IoEdge;
-static IoEdge *io_edges,*io_arming;
-static inline void io_watch(IoEdge *edge,volatile uintptr_t *seq,uintptr_t seen){
-    if(io_listen(&edge->wake)){
-        edge->seq=seq;edge->seen=seen;
-        io_arming=edge;
-    }
-}
-static void io_collect(UINT64 now){
-    IoEdge **at=&io_edges;
-    while(*at){
-        IoEdge *edge=*at;
-        IoWork *w=edge->wake;
-        if(w&&*edge->seq==edge->seen&&(int64_t)(w->due-now)>0){
-            at=&edge->next;continue;
-        }
-        *at=edge->next;
+// Consume only signalled lanes. A notice is a hint, never proof of a
+// completion. The driver rechecks its sequence and hardware on resume.
+static void io_collect(void){
+    uint32_t bits=__atomic_exchange_n(&io_notices,0,__ATOMIC_RELAXED);
+    for(;bits;bits&=bits-1){
+        IoWork *w=io_slots[__builtin_ctz(bits)];
         if(w)io_ready(w);
     }
+}
+
+// One intrusive index spans ready, incoming, running and parked work.
+// Compare full keys on collision. The back link retires the claim without
+// repeating the lookup, even if a sibling left the chain first.
+static IoWork *io_owners[64];
+static inline IoWork **io_owner(void *owner){
+    uint32_t key=(uint32_t)((uintptr_t)owner>>3)*0x9e3779b9u;
+    IoWork **at=&io_owners[key>>26];
+    while(*at&&(*at)->owner!=owner)at=&(*at)->link;
+    return at;
 }
 // Test before a doorbell or destructive probe. A running task may use
 // its own ring and any unclaimed resource. Only a resumable task can
@@ -81,27 +77,24 @@ static void io_collect(UINT64 now){
 static __attribute__((noinline)) int io_conflict(void *owner){
     if(pending_io&&pending_io->owner==owner)return 1;
     if(io_granted&&(!io_in_task||owner==io_granted))return owner!=io_granted;
-    for(IoWork *p=io_work;p;p=p->next)if(p->owner==owner)return 1;
-    for(IoWork *p=io_incoming;p;p=p->next)if(p->owner==owner)return 1;
-    for(IoWork *p=io_sleep;p;p=p->next)if(p->owner==owner)return 1;
-    return 0;
+    return *io_owner(owner)!=NULL;
 }
 static inline int io_busy(void *owner){
-    // Keep the list walk out of the common single-caller path.
-    if(!owner||!((uintptr_t)io_work|(uintptr_t)io_sleep|(uintptr_t)pending_io))return 0;
-    return io_conflict(owner);
+    return owner&&(io_live()||pending_io)&&io_conflict(owner);
 }
-static int io_submit(IoWork *w,IoStep step,void *ctx,void *owner){
-    if(!owner||!step||(io_granted&&!io_in_task)||(pending_io&&pending_io->owner==owner))return 0;
-    for(IoWork *p=io_work;p;p=p->next)
-        if(p==w||p->owner==owner)return 0;
+static __attribute__((noinline)) int io_submit(IoWork *w,IoStep step,void *ctx,void *owner){
+    if(!owner||!step||w->owner||(io_granted&&!io_in_task)||(pending_io&&pending_io->owner==owner))return 0;
+    IoWork **slot=io_owner(owner);
+    if(*slot)return 0;
     IoWork **queue=io_granted?&io_incoming:&io_work;
-    if(io_granted)for(IoWork *p=io_incoming;p;p=p->next)
-        if(p==w||p->owner==owner)return 0;
-    for(IoWork *p=io_sleep;p;p=p->next)
-        if(p==w||p->owner==owner)return 0;
-    *w=(IoWork){.next=*queue,.step=step,.ctx=ctx,.owner=owner};
-    io_due=0;
+    w->next=*queue;
+    w->step=step;
+    w->ctx=ctx;
+    w->owner=owner;
+    w->result=IO_PENDING;
+    w->slot=slot;
+    *slot=w;
+    io_again=1;
     *queue=w;
     return 1;
 }
@@ -110,41 +103,43 @@ static int io_submit(IoWork *w,IoStep step,void *ctx,void *owner){
 static inline UINT64 io_window(UINT64 now,UINT64 delay){
     if(io_again&&io_live())return 0;
     if(io_sleep){
-        UINT64 left=io_sleep->due-now;
-        if((int64_t)left<=0)return 0;
-        if(left<delay)delay=left;
+        if(io_notices)return 0;
+        delay=engine_limit(now,delay,io_sleep->due);
     }
     if(!io_work)return delay;
-    return io_due?remaining(now,delay,io_due):0;
+    return engine_limit(now,delay,io_due);
 }
 static void io_advance(Engine *e){
     io_again=0;
-    if(io_edges)io_collect(e->now);
+    if(io_notices)io_collect();
     while(io_sleep&&(int64_t)(io_sleep->due-e->now)<=0)io_ready(io_sleep);
-    if(!io_work){e->delay=io_window(e->now,e->delay);return;}
+    if(!io_work){
+        if(io_sleep)e->delay=engine_limit(e->now,e->delay,io_sleep->due);
+        return;
+    }
     IoWork **at=&io_work;
     int finished=0;
     UINT64 next=INT64_MAX;
     while(*at){
         IoWork *w=*at;
         Engine turn={e->now,INT64_MAX};
-        io_arming=NULL;
-        io_running=w;
+        io_listener=NULL;
         io_granted=w->owner;
         int rc=w->step(w->ctx,&turn);
         io_granted=NULL;
-        io_running=NULL;
         if(rc){
+            *w->slot=w->link;
+            if(w->link)w->link->slot=w->slot;
+            w->owner=NULL;
+            w->link=NULL;
             *at=w->next;
             w->next=NULL;
             w->result=rc;
             finished=1;
-        }else if(w->prev&&turn.delay){
+        }else if(io_listener&&turn.delay){
             *at=w->next;
             io_insert(w,e->now+turn.delay);
-            if(io_arming){io_arming->next=io_edges;io_edges=io_arming;}
         }else{
-            w->prev=w->signal=NULL;
             if(turn.delay<next)next=turn.delay;
             at=&w->next;
         }
@@ -159,6 +154,6 @@ static void io_advance(Engine *e){
         io_again=1;
     }
     if(finished||io_again)next=0;
-    io_due=next?e->now+next:0;
+    io_due=e->now+next;
     e->delay=finished?0:io_window(e->now,e->delay);
 }

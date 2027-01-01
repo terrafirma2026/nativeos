@@ -62,7 +62,7 @@ static unsigned surface_for(int pipe){
     }
     return DISPLAY_MAX;
 }
-static void gpu_inventory(void){
+static __attribute__((cold)) void gpu_inventory(void){
     MonitorList list={0};
     gpu.pipe=-1;
     if(gpu.regs){
@@ -254,7 +254,7 @@ static void gpu_shutdown(void){
     }
     screen=gpu_fb[0].mode;outputs.count=0;surface->valid=0;raster_origin=0;
 }
-static void gpu_start(void){
+static __attribute__((cold)) void gpu_start(void){
     gpu.boot_height=screen.height;
     gpu.confirm.fire=gpu_recheck;gpu.latch.fire=gpu_latched;
     gpu.pipe=-1;

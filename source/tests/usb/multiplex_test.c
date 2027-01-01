@@ -693,7 +693,7 @@ static void inventory_hosts(void){
 }
 static void parked_rings(void){
     setup();
-    IoWork a,b;
+    IoWork a={0},b={0};
     assert(channel_begin(&disk.rx.channel,500)&&channel_begin(&disk.tx.channel,600));
     XCompletion rx=xcompletion(&hc,&disk.rx,0x120,NULL),tx=xcompletion(&hc,&disk.tx,0x220,NULL);
     rx.device=tx.device=&disk;

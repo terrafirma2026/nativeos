@@ -621,7 +621,7 @@ static int usb_flush_all(void){
     }
     return 1;
 }
-static int usb_halt_probe(void *ctx){
+static __attribute__((cold)) int usb_halt_probe(void *ctx){
     (void)ctx;
     int result=IO_DONE;
     for(unsigned i=0;i<xhost_count;i++){

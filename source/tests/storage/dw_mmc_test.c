@@ -5,6 +5,8 @@
 #include "core/dma.h"
 #include "drivers/storage/sd/platform.h"
 #define BOARD_DW_MMC
+#include "core/interrupts/wake.h"
+volatile uint32_t io_notices;
 static uint32_t regs[0x100/4];
 static _Alignas(4096) uint8_t pool[8192];
 static uint8_t disk[512*32];
@@ -19,10 +21,11 @@ static void io_delay(uint64_t n){
     assert(n==1&&regs[0]==6&&regs[0x80/4]==1);
     if(fail!=10)regs[0]=regs[0x80/4]=0;
 }
-static int park_probe(int (*fn)(void *),void *ctx,void *owner,uint64_t end,uint64_t interval){
+static void *io_slots[WAKE_COUNT];
+static int park_on(int (*fn)(void *),void *ctx,void *owner,uint64_t end,uint64_t interval,void **signal){
     assert(0);return 0;
 }
-static int io_irq_probe(int (*fn)(void *),void *,void *,volatile uintptr_t *,uint64_t);
+static int io_irq_probe(int (*fn)(void *),void *,void *,volatile uintptr_t *,unsigned,uint64_t);
 CardHost card;
 int card_route(void){return fail!=11;}
 #include "drivers/storage/sd/card.h"
@@ -32,12 +35,14 @@ static void signal(unsigned ctrl,unsigned dma){
     regs[dw.status/4]=dma;
     uintptr_t before=dw.irq;
     card_interrupt();
-    assert(dw.irq==before+1);
+    assert(dw.irq==before+1&&io_notices==(1u<<WAKE_CARD));
+    io_notices=0;
     if(ctrl)assert(regs[0x44/4]==ctrl);
     regs[0x44/4]=0;
     if(dma)assert(regs[dw.status/4]==dma);
 }
-static int io_irq_probe(int (*probe)(void *),void *ctx,void *owner,volatile uintptr_t *irq,uint64_t end){
+static int io_irq_probe(int (*probe)(void *),void *ctx,void *owner,volatile uintptr_t *irq,unsigned lane,uint64_t end){
+    assert(lane==WAKE_CARD);
     unsigned op=regs[0x2c/4],bytes=regs[8],lba=regs[10],wr=!!(op&1024);
     unsigned multi=bytes>512,stride=wide+1;
     assert(irq==&dw.irq&&end==1001&&probe(ctx)==IO_PENDING);

@@ -59,6 +59,7 @@ static int rga_done(void *ctx,Engine *turn){
     if(rc)return rc;
     if(channel_expired(ch,turn->now))return IO_TIMEOUT;
     channel_due(ch,turn);
+    io_listen(&io_slots[WAKE_GPU]);
     return IO_PENDING;
 }
 // Output order and origins can change. Only the originally admitted

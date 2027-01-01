@@ -19,6 +19,7 @@ static void dw_irq(void){
     if(flags&1)dw.removed=1;
     dw.seen|=flags|(id<<16);
     dw.irq++;
+    io_post(1u<<WAKE_CARD);
 }
 static int dw_start(void){
     unsigned caps=sd_get(0x70),ctrl=sd_get(0);
@@ -69,7 +70,7 @@ static int dw_data(unsigned cmd,uint32_t lba,int wr,unsigned count){
     sd_set(0x80,0x82);
     sd_set(0x28,lba);
     sd_set(0x2c,op);
-    int rc=io_irq_probe(dw_result,&want,&sd,&dw.irq,card_dma.end);
+    int rc=io_irq_probe(dw_result,&want,&sd,&dw.irq,WAKE_CARD,card_dma.end);
     sd_set(0x80,0);
     dma_acquire();
     if(rc==IO_DONE&&!dw.removed&&!(desc[0]&0xc0000000)&&

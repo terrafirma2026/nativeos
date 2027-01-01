@@ -28,15 +28,20 @@ static int io_await(IoStep step,void *ctx,void *owner){
     IoRequest request={step,ctx,owner,INT64_MAX,IO_PENDING};
     return io_park?io_park(&request):IO_FAILED;
 }
-typedef struct {Probe probe;void *ctx;UINT64 end;} ProbeWait;
+typedef struct {Probe probe;void *ctx;UINT64 end;IoWork **signal;} ProbeWait;
 static int probe_step(void *ctx,Engine *e){
     ProbeWait *w=ctx;
-    return engine_poll(e,w->probe,w->ctx,w->end);
+    int rc=engine_poll(e,w->probe,w->ctx,w->end);
+    if(!rc)io_listen(w->signal);
+    return rc;
 }
-static int park_probe(Probe probe,void *ctx,void *owner,UINT64 end,UINT64 interval){
-    ProbeWait w={probe,ctx,end};
+static int park_on(Probe probe,void *ctx,void *owner,UINT64 end,UINT64 interval,IoWork **signal){
+    ProbeWait w={probe,ctx,end,signal};
     IoRequest request={probe_step,&w,owner,interval,IO_PENDING};
     return io_park?io_park(&request):IO_FAILED;
+}
+static inline int park_probe(Probe probe,void *ctx,void *owner,UINT64 end,UINT64 interval){
+    return park_on(probe,ctx,owner,end,interval,NULL);
 }
 static inline int io_probe(Probe probe,void *ctx,void *owner,UINT64 end,UINT64 interval){
     if(io_busy(owner))return IO_FAILED;
@@ -47,32 +52,26 @@ static inline int io_probe(Probe probe,void *ctx,void *owner,UINT64 end,UINT64 i
 // A shared vector can wake us spuriously. Only the device proves completion.
 typedef struct {
     ProbeWait wait;
-    IoEdge edge;
     volatile uintptr_t *irq;
     uint64_t seen;
 } IrqWait;
 static int irq_probe_step(void *ctx,Engine *e){
     IrqWait *w=ctx;
-    if(engine_event(e,&w->seen,*w->irq,w->wait.end)){
-        int rc=probe_step(&w->wait,e);
-        if(rc)return rc;
-    }
-    io_watch(&w->edge,w->irq,w->seen);
+    if(engine_event(e,&w->seen,*w->irq,w->wait.end))return probe_step(&w->wait,e);
+    io_listen(w->wait.signal);
     return IO_PENDING;
 }
-static inline int io_irq_probe(Probe probe,void *ctx,void *owner,volatile uintptr_t *irq,UINT64 end){
+static inline int io_irq_probe(Probe probe,void *ctx,void *owner,volatile uintptr_t *irq,unsigned lane,UINT64 end){
     if(io_busy(owner))return IO_FAILED;
-    IrqWait w={.wait={probe,ctx,end},.irq=irq,.seen=*irq};
+    IrqWait w={.wait={probe,ctx,end,&io_slots[lane]},.irq=irq,.seen=*irq};
     int rc=probe(ctx);
     if(rc)return rc;
     IoRequest r={irq_probe_step,&w,owner,INT64_MAX,IO_PENDING};
     return io_park?io_park(&r):IO_FAILED;
 }
 static int delay_step(void *ctx,Engine *e){
-    UINT64 left=*(UINT64 *)ctx-e->now;
-    if((INT64)left<=0)return IO_DONE;
+    if(!engine_until(e,*(UINT64 *)ctx))return IO_DONE;
     io_listen(NULL);
-    if(left<e->delay)e->delay=left;
     return IO_PENDING;
 }
 static void io_settle(void *owner,UINT64 delta){

@@ -1,6 +1,7 @@
 // Inventory the firmware endpoint even on Live. Only the selected boot
 // transport may reset the controller, submit DMA or claim the interrupt.
 #include "drivers/storage/nvme/platform.h"
+#include "core/interrupts/wake.h"
 ArmNvme board_nvme;
 volatile uint64_t nv_irqs;
 static void arm_nvme_discover(const void *dt,int selected){
@@ -19,6 +20,7 @@ static int arm_nvme_irq(unsigned id){
     // Level interrupt. The consumer unmasks only after draining the CQ.
     write32(board_nvme.mmio+0x0c,1);
     nv_irqs++;
+    io_post(WAKE_STORAGE);
     return 1;
 }
 int board_nvme_start(void){

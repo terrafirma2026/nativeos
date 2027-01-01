@@ -56,7 +56,10 @@ static inline void board_dispatch(void){
     if(ir_pending())ir_dispatch();
     rtl_step(now);
     if(thermal.pending)thermal_dispatch();
-    if(mali.event||expired(mali.due,now))mali_service();
+    if(mali.event||expired(mali.due,now)){
+        mali_service();
+        if(mali_frames!=2)arm_mali_wake();
+    }
     if(expired(sar.due,now))sar_start();
     if(expired(sense_due,now))rk_sense_step();
     // Cable loss can cancel scanout and HDMI audio before debounce expires.
@@ -86,7 +89,8 @@ static inline void virt_irq_trace(unsigned id){
 #endif
 static inline void board_irq(unsigned id){
     if(d3_irq(id)||ir_irq(id)||rk_sense_irq(id)||audio_irq(id)||card_irq(id)||arm_nvme_irq(id)||hdmi_irq(id)||thermal_irq(id)||sar_irq(id)||mali_irq(id)||rk_rng_irq(id))return;
-    if(!rk_i2c_irq(&rtc_bus,id)&&!rtl_irq(id)&&!rga_irq(id)&&!ehci_irq(id)&&!ohci_irq(id))usb_host_irq(id);
+    if(rk_i2c_irq(&rtc_bus,id)){io_post(1u<<WAKE_BOARD);return;}
+    if(!rtl_irq(id)&&!rga_irq(id)&&!ehci_irq(id)&&!ohci_irq(id))usb_host_irq(id);
 }
 #include "../../boot/arm64/events.h"
 static void board_start(const void *dt){

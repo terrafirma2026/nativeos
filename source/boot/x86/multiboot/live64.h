@@ -52,7 +52,7 @@ static void mb_processors(void){
     }
 }
 static void mb_exception(void){mb_fail("CPU exception");}
-void multiboot_main(uint8_t *mb){
+__attribute__((cold)) void multiboot_main(uint8_t *mb){
     mb_log("NativeOS x86-64\n");
     mb_parse(mb,cpu_physical_bits());
     acpi_root(info.root);

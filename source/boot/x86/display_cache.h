@@ -90,7 +90,7 @@ static int display_aperture(uint64_t fb,uint64_t bytes){
     }
     return 0;
 }
-static void display_cache_start(void){
+static __attribute__((cold)) void display_cache_start(void){
     uint64_t fb=(uintptr_t)screen.pixels,bytes=frame_bytes();
     // The Multiboot framebuffer may only have become addressable after boot_ram.
     if(mapping_types->root)frame_type=span_type(mapping_types,fb,bytes);

@@ -100,7 +100,7 @@ int main(void){
         assert(!__builtin_memcmp(&wired,&previous,sizeof wired));
     }
     wifi.scanning=1;radio_task.run=pending_scan;
-    IoWork jobs[3];
+    IoWork jobs[3]={0};
     assert(io_submit(jobs,progress,&paint,&paint));
     assert(io_submit(jobs+1,progress,&timers_due,&timers_due));
     assert(io_submit(jobs+2,progress,&ethernet,&ethernet));
@@ -109,8 +109,14 @@ int main(void){
     assert(paint==100&&timers_due==100&&ethernet==100&&!io_work);
     quz.deadline=ticks()-1;
     assert(quz_event(ticks()+hz)==IO_TIMEOUT&&turns==100);
-    quz.deadline=ticks()+hz;
+    UINT64 now=ticks(),until=now+hz;
+    quz.deadline=until;
+    assert(io_submit(jobs,quz_step,&until,&wifi));
+    io_advance(&(Engine){now,hz});
+    assert(io_slots[WAKE_WIFI]==jobs&&!io_work);
     radio_disconnect();
+    io_advance(&(Engine){now+1,hz});
+    assert(jobs->result==IO_FAILED&&!io_slots[WAKE_WIFI]&&!io_live());
     assert(radio_cancel&&quz_event(ticks()+hz)==IO_FAILED&&turns==100&&!radio_idle(NULL)&&!stopped);
     radio_task.run=NULL;
     radio_disconnect();

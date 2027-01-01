@@ -390,10 +390,12 @@ For a driver running on the boot core, follow the shared wait protocol below.
    once. Return `IO_PENDING` after shortening the delay to any earlier timeout
    or retry. Return `IO_DONE`, `IO_TIMEOUT` or `IO_FAILED` for a final result.
 3. Call `io_await` after submission. The step supplies the channel deadline.
-   Use [`io_irq_probe`](io.h) for a single completion probe. For a shared
-   interrupt counter, snapshot it before reading device state and use
-   [`io_watch`](work.h) when the step returns pending. Only active watches
-   check counters. Keep the context alive until the final result.
+   Use [`io_irq_probe`](io.h) for a single interrupt-driven probe. Pass the
+   device counter and its [wake lane](interrupts/wake.h). The interrupt
+   handler increments the counter and posts the lane bit. A shared vector
+   posts every affected lane. The foreground takes the pending bits in one
+   exchange, then resumes only their listeners. Keep the context alive
+   through the final probe, including at the timeout boundary.
 4. Use the same step for normal completion, missed-interrupt recovery and
    timeout. Never reissue an operation to check progress. Keep driver probes
    free of recursive calls to the desktop, transport client or filesystem.
@@ -529,13 +531,22 @@ keeps the core runnable. Only the active owner consumes its completion ring.
 The bridge accepts one non-reentrant foreground caller. Command waits inside
 independent control tasks yield to their own task record.
 
+Zero-initialize each [`IoWork`](work.h) before its first submission. A single
+64-bucket index tracks exclusive owners across submission, dispatch and
+sleep. A collision compares the complete owner addresses within one bucket.
+Moving a record between queues preserves its claim. Completion unlinks the
+claim directly, so a finished record can be submitted again.
+
 A step with an exclusive completion calls [`io_listen(&wake)`](work.h)
 before returning pending. The foreground calls `io_signal(&wake)` on
 completion or cancellation. The engine unlinks that owner in constant
 time. A deadline also unlinks the owner and gives it a final probe.
 A time-only wait uses `io_listen(NULL)`. Insertion walks the ordered
-deadline list. An unrelated wake checks its head. Steps with no explicit
-wake source remain eligible on each turn.
+deadline list. An unrelated wake checks its head. Use `engine_until` for
+an absolute deadline, including one that wraps to zero. Only optional
+timers passed to `engine_due` treat zero as disabled. A step without an
+exclusive wake source remains eligible on each turn. This also applies if
+a second caller tries to listen on an occupied lane.
 
 On PCs, the first two xHCI hosts have separate boot CPU vectors. Further
 hosts share a third vector. The worker NVMe vector uses a separate CPU

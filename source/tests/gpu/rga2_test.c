@@ -15,6 +15,10 @@ static unsigned gpu_count;
 #include "boards/orange-pi-5-plus/board.h"
 #include "boot/arm64/tree.h"
 #include "core/dma.h"
+typedef uint64_t UINT64;
+typedef int (*IoStep)(void *,Engine *);
+static struct {void *owner;} *pending_io;
+#include "core/work.h"
 #ifdef RGA_TEST_4K
 enum { W=3840,H=2160 };
 #else
@@ -86,7 +90,6 @@ static void write32(uintptr_t p,uint32_t v){
 #include "drivers/gpu/rk3588_planes.h"
 #include "drivers/gpu/rk3588_rga.h"
 static int desktop_job,*executing=&desktop_job;
-static int io_busy(void *owner){return 0;}
 static uint64_t ticks(void){return 10;}
 static uint64_t ticks_ms(unsigned n){return n;}
 static uint64_t ticks_us(unsigned n){return n;}
@@ -169,7 +172,8 @@ static int io_await(int (*fn)(void *,Engine *),void *ctx,void *owner){
     regs[3]=((count-1)<<20)|((count-(fail==2))<<8);
     regs[4]|=4|(fail==3||fail==8?2:0);
     regs[7]=fail==4?2:0;
-    assert(rga_irq(148)&&!regs[4]);
+    assert(rga_irq(148)&&!regs[4]&&(io_notices&(1u<<WAKE_GPU)));
+    io_notices=0;
     return fn(ctx,&e);
 }
 static void attach(const void *dt){

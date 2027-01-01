@@ -1,3 +1,4 @@
+#include "core/interrupts/wake.h"
 #include "drivers/input/i8042.h"
 #include "drivers/board/rtc_cmos.h"
 static volatile uint8_t calibrated,refresh;
@@ -17,10 +18,10 @@ void pc_irq(unsigned line){
     foreground_irqs++;
     if(line>=16){
         if(line==16||line>=21){usb_notices[line==16?0:line-20]++;usb_irqs++;}
-        else if(line==17)nv_irqs++;
+        else if(line==17){nv_irqs++;io_post(WAKE_STORAGE);}
         else if(line==18)audio_irqs++;
         else if(line==19)ether_irqs++;
-        else wifi_irqs++;
+        else{wifi_irqs++;io_post(1u<<WAKE_WIFI);}
         local_apic[0xb0/4]=0;
         return;
     }

@@ -92,6 +92,7 @@ static const char *ui_power(int off){
     if(!usb_flush_all())return "USB storage is busy.";
     if(!module_shutdown())return "Driver service busy.";
     power_pending=1;
+    if(io_slots[WAKE_WIFI])io_signal(&io_slots[WAKE_WIFI]);
     const char *error=drivers_stop();
     if(!error){
         if(off)acpi_power_off();
@@ -128,7 +129,7 @@ static void start_link(void){
         if(net.starting&&tick_before(now,due))io_delay(due-now);
     }
 }
-static void open_desktop(void){
+static __attribute__((cold)) void open_desktop(void){
     storage_start();
     driver_restore();
     if(!lab_enabled)mb_fail("Workspace unavailable");
@@ -137,7 +138,7 @@ static void open_desktop(void){
     else if(nic_key&&!task_start(&phy_job,&phy_job,start_link))mb_fail("Ethernet stack");
     mb_log("Desktop ready\n");
 }
-void multiboot_main(uint8_t *mb){
+static __attribute__((cold)) void mb_setup(uint8_t *mb){
     mb_log("NativeOS i686\n");
     mb_parse(mb,32);
     acpi_root(info.root);
@@ -165,6 +166,9 @@ void multiboot_main(uint8_t *mb){
     canvas_init((uint32_t*)&canvas);
     if(info.wall){outputs.wall_w=1920;outputs.wall_h=1080;canvas_background(info.wall);}
     if(!task_start_pages(&desktop_job,&desktop_job,open_desktop,32))mb_fail("Desktop stack");
+}
+void multiboot_main(uint8_t *mb){
+    mb_setup(mb);
     uint64_t last=ticks(),idle=0;
     for(;;){
         __asm__ volatile("sti":::"memory");

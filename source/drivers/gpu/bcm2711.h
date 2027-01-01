@@ -54,12 +54,14 @@ void pi_display_irq(void){
     if(cs&BCM_IRQ){
         r[0]=BCM_IRQ|(cs&(BCM_ACTIVE|BCM_WAIT));
         blitter.event=cs;
+        io_post(1u<<WAKE_GPU);
     }
 }
 static int bcm_done(void *ctx,Engine *e){
     EngineChannel *ch=ctx;
     if(!blitter.event&&!channel_expired(ch,e->now)){
         channel_due(ch,e);
+        io_listen(&io_slots[WAKE_GPU]);
         return IO_PENDING;
     }
     unsigned cs=blitter.reg[0];

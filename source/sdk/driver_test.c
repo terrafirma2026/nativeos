@@ -16,7 +16,7 @@ static int retire(void *ctx,Engine *e){
     return IO_FAILED;
 }
 int main(void){
-    IoWork wa,wb,duplicate;
+    IoWork wa={0},wb={0},duplicate={0};
     Channel a={0},b={0};
     assert(io_submit(&wa,retire,&a,&a));
     assert(!io_submit(&duplicate,retire,&a,&a));

@@ -1,3 +1,4 @@
+#include "core/interrupts/wake.h"
 // RK3588 RGA2E, revision 3.2.63318. This engine has a private command
 // processor and one interrupt. The Mali GPU and VOP2 remain independent.
 #include "core/dma.h"
@@ -93,6 +94,7 @@ static int rga_irq(unsigned id){
         unsigned done=(state>>8)&4095;
         rga.result=!(flags&RGA_ERRORS)&&!(errors&3)&&!(state&1)&&
                    done==rga.count&&(state>>20)+1==done?1:-1;
+        io_post(1u<<WAKE_GPU);
     }
     return 1;
 }

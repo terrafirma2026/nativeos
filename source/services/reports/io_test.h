@@ -20,13 +20,18 @@ static void io_test_cancel(void){
     irq_wait_mode=IRQ_IDLE;
 }
 // Validate before releasing the DMA lease to a different reader.
+typedef struct {IoWork read,*waiter;UINT32 ticket;} IoPair;
 static int paired_sector(void *ctx,Engine *e){
-    int rc=nv_step(ctx,e);
+    IoPair *pair=ctx;
+    int rc=nv_step(&pair->ticket,e);
+    if(rc&&pair->waiter)io_signal(&pair->waiter);
     return rc==IO_DONE&&u16le(nv.dma->data+510)!=0xaa55?IO_FAILED:rc;
 }
 static int paired_join(void *ctx,Engine *e){
     (void)e;
-    return ((IoWork *)ctx)->result;
+    IoPair *pair=ctx;
+    if(!pair->read.result)io_listen(&pair->waiter);
+    return pair->read.result;
 }
 // Return zero between pairs, a signed report length on completion or error.
 static int io_test_report(Report *r){
@@ -55,10 +60,10 @@ static int io_test_report(Report *r){
         if(ticket){
             // Match the NVMe completion even when USB is the slower drive.
             // This frame owns both records until the join, including on unplug.
-            IoWork read;
-            int queued=io_submit(&read,paired_sector,&ticket,&nv);
+            IoPair pair={.ticket=ticket};
+            int queued=io_submit(&pair.read,paired_sector,&pair,&nv);
             int usb_ok=usb_blocks(0,0,1,sector);
-            int rc=queued?io_await(paired_join,&read,NULL):io_await(paired_sector,&ticket,&nv);
+            int rc=queued?io_await(paired_join,&pair,NULL):io_await(paired_sector,&pair,&nv);
             if(rc==IO_DONE&&usb_ok&&eq(io_test.ref,sector,sizeof sector)){
                 io_test.good++;
                 return 0;

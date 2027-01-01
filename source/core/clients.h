@@ -18,7 +18,7 @@ static void power_cancel(const char *reason){
 }
 // Borrow the idle desktop stack for the driver drain only. The foreground
 // takes over once task_step has returned and io_advance has unlinked us.
-static void power_action(void){
+static __attribute__((cold)) void power_action(void){
     if(!usb_flush_all()){
         power_cancel("USB flush failed. Power action cancelled.");
         return;

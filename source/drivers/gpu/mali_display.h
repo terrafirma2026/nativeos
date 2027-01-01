@@ -75,15 +75,19 @@ static unsigned mali_layers(const SceneList *s,Damage r,const GpuHead *head,unsi
     }
     return n;
 }
+static IoWork *mali_waiter;
+void arm_mali_wake(void){io_signal(&mali_waiter);}
 static int mali_frame_done(void *ctx,Engine *turn){
     (void)ctx;(void)turn;
     // Board IRQ dispatch and its one-shot deadline own completion.
-    if(mali_frames==2)return IO_PENDING;
+    if(mali_frames==2){io_listen(&mali_waiter);return IO_PENDING;}
     return mali_frames<0?IO_FAILED:IO_DONE;
 }
 static int mali_stopped(void *ctx,Engine *turn){
     (void)ctx;(void)turn;
-    return board_mali_active()?IO_PENDING:IO_DONE;
+    if(!board_mali_active())return IO_DONE;
+    io_listen(&mali_waiter);
+    return IO_PENDING;
 }
 static void rk_graphics_close(void){
     if(board_mali_active()){

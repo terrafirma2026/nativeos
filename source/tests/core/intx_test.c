@@ -56,7 +56,8 @@ static volatile UINT32 usb_notices[3];
 #include "drivers/usb/xhci/irq.h"
 
 static void shared(UINT8 *table){
-    IntxSource a={0},b={0};
+    volatile UINT32 notices=0;
+    IntxSource a={.pending=&notices,.bit=2},b={0};
     volatile UINT64 rx=0,usb=0;
     volatile UINT32 cause=1,mask=1,iman=2;
     mp_table=table;
@@ -79,9 +80,10 @@ static void shared(UINT8 *table){
     unsigned host=irq_prepare(devices+1,VECTOR_USB,1,&b,&usb,&iman,&iman);
     assert(host==IRQ_INTX&&irq_arm(devices+1,&host,1,&b));
     assert(intx_dispatch(intx_bsp)&&rx==1&&!usb&&!mask&&iman==2);
-    assert(!intx_dispatch(intx_bsp)); // already masked
+    assert(notices==2&&!intx_dispatch(intx_bsp)); // already masked
+    notices=0;
     mask=1;iman=3;
-    assert(intx_dispatch(intx_bsp)&&rx==2&&usb==1&&!mask&&!iman);
+    assert(intx_dispatch(intx_bsp)&&notices==2&&rx==2&&usb==1&&!mask&&!iman);
     // An installed driver and xHCI share the pin with different sinks.
     assert(irq_stop(devices,&wifi,&a));
     volatile UINT32 bits=0;

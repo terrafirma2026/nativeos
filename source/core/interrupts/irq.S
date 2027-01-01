@@ -1,5 +1,6 @@
 # 64-bit interrupt stubs. Network, screen and storage stay in the foreground.
 #include "vectors.h"
+#include "wake.h"
 .text
 .globl gpu_vector,wifi_vector,audio_vector,usb_vector,nv_vector,clock_vector,ether_vector,other_vector,spurious_vector
 clock_vector:
@@ -24,16 +25,19 @@ clock_vector:
     jmp .Lack
 # Device vectors share one priority class. Keep their in-service bit
 # until IF is clear again. Only the higher clock class may nest here.
-.macro device name
+.macro device name, mask=0
 \name\()_vector:
     sti
     incq \name\()_irqs(%rip)
+    .if \mask
+    orl $\mask,io_notices(%rip)
+    .endif
     jmp .Ldefer
 .endm
 .globl worker_vector
-device worker
-device wifi
-device gpu
+device worker,WAKE_REPLIES
+device wifi,(1<<WAKE_WIFI)
+device gpu,(1<<WAKE_GPU)
 device audio
 .macro xhost name, route
 .globl \name
@@ -46,7 +50,7 @@ device audio
 xhost usb_vector,0
 xhost usb_second_vector,1
 xhost usb_shared_vector,2
-device nv
+device nv,WAKE_STORAGE
 .globl module_vectors
 # One bit per dedicated BSP vector. Equal priority prevents nested writers.
 .balign 16

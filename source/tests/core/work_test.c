@@ -53,33 +53,72 @@ static void directed(void){
     for(unsigned i=0;i<128;i++)assert(!w[i].wake&&w[i].called==2);
     puts("PASS 128 parked owners, unrelated wakes, duplicate signal, expiry and reuse");
 }
-typedef struct {IoWork job;IoEdge edge;uintptr_t irq;unsigned calls;} DeviceWait;
+typedef struct {IoWork job;unsigned lane;uintptr_t irq;unsigned calls;} DeviceWait;
 static int wait_edge(void *ctx,Engine *e){
     DeviceWait *d=ctx;
     d->calls++;
     if(d->irq)return IO_DONE;
     if((int64_t)(e->now-5)>=0)return IO_TIMEOUT;
     e->delay=5-e->now;
-    io_watch(&d->edge,&d->irq,0);
+    io_listen(&io_slots[d->lane]);
     return IO_PENDING;
 }
 static void edges(void){
-    DeviceWait a={0},b={0};
+    DeviceWait a={.lane=WAKE_DISK},b={.lane=WAKE_GPU};
     assert(io_submit(&a.job,wait_edge,&a,&a)&&io_submit(&b.job,wait_edge,&b,&b));
     assert(pump(UINT64_MAX-1,10)==7);
     assert(pump(1,10)==4&&a.calls==1&&b.calls==1);
     a.irq+=2;
-    assert(!pump(2,10)&&a.job.result==IO_DONE&&b.calls==1&&!a.edge.wake);
-    assert(!pump(5,10)&&b.job.result==IO_TIMEOUT&&!io_edges&&!io_live());
+    io_post(1u<<a.lane);io_post(1u<<a.lane);
+    assert(!io_window(2,10));
+    assert(!pump(2,10)&&a.job.result==IO_DONE&&b.calls==1&&!io_slots[a.lane]);
+    assert(!pump(5,10)&&b.job.result==IO_TIMEOUT&&!io_slots[b.lane]&&!io_live());
     assert(io_submit(&b.job,wait_edge,&b,&b)&&pump(1,10)==4);
-    b.irq++;
-    assert(!pump(5,10)&&b.job.result==IO_DONE&&!io_edges&&!io_live());
+    b.irq++;io_post(1u<<b.lane);
+    assert(!pump(5,10)&&b.job.result==IO_DONE&&!io_slots[b.lane]&&!io_live());
     puts("PASS selective IRQ wake, TSC wrap, coalescing, timeout and boundary completion");
 }
+static void collisions(void){
+    Waiting a[3]={0};
+    unsigned char keys[3];
+    // All three byte addresses share one owner bucket.
+    _Alignas(8) unsigned char owner[3];
+    for(unsigned i=0;i<3;i++){
+        a[i].end=100;
+        assert(io_submit(&a[i].work,await_signal,a+i,owner+i));
+    }
+    assert(pump(1,100)==99);
+    for(unsigned i=0;i<3;i++){
+        unsigned k=(i+1)%3;
+        assert(io_busy(owner+k)&&!io_submit(&a[k].work,await_signal,a+k,keys+k));
+        a[k].done=1;
+        io_signal(&a[k].wake);
+        assert(!pump(2,100)&&!io_busy(owner+k));
+    }
+    assert(!io_live()&&io_submit(&a[0].work,await_signal,a,owner+2));
+    assert(!pump(3,100)&&!io_busy(owner+2));
+    puts("PASS colliding owner pointers, out-of-order release and reuse");
+}
+static int wrap_wait(void *p,Engine *e){
+    if(!engine_until(e,0))return IO_DONE;
+    if(p)io_listen(NULL);
+    return IO_PENDING;
+}
+static void wrap(void){
+    IoWork w={0};
+    for(unsigned parked=0;parked<=1;parked++){
+        assert(io_submit(&w,wrap_wait,parked?&w:NULL,&w));
+        assert(pump(UINT64_MAX-1,20)==2&&io_window(UINT64_MAX,20)==1);
+        assert(!pump(0,20)&&w.result==IO_DONE&&!io_live());
+    }
+    puts("PASS exact zero deadline for runnable and parked work");
+}
 int main(void){
+    collisions();
+    wrap();
     edges();
     directed();
-    IoWork a,b,c;
+    IoWork a={0},b={0},c={0};
     Mock disk={.due=90},usb={.due=72},radio={.due=81};
     caller.owner=&disk;pending_io=&caller;
     assert(!io_submit(&a,check,&disk,&disk));
@@ -105,7 +144,7 @@ int main(void){
     disk.ready=1;
     assert(!pump(6,100)&&a.result==IO_DONE&&!io_work);
     puts("PASS independent pending work across TSC wrap and completion on the timeout boundary");
-    IoWork jobs[32];
+    IoWork jobs[32]={0};
     Mock devices[32]={0};
     for(unsigned i=0;i<32;i++){
         devices[i].due=110+i;

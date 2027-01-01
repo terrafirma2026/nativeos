@@ -159,7 +159,7 @@ uint64_t arm_io_deadline(uint64_t now){
     uint64_t delay=foreground_delay(now,remaining(now,INT64_MAX,keyboard.due));
     return delay?now+delay:0;
 }
-static void start_ui(void){
+static __attribute__((cold)) void start_ui(void){
     open_workspace(&boot_board->storage);
     driver_restore();
     canvas_init((uint32_t *)&canvas);

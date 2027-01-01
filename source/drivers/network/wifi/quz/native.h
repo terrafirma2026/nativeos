@@ -37,9 +37,8 @@ static int quz_step(void *ctx,Engine *e){
     if(power_pending||radio_cancel)return IO_FAILED;
     UINT64 seq=wifi_irqs;
     if(wifi.seen!=seq){wifi.seen=seq;return IO_DONE;}
-    if(!tick_before(e->now,*(UINT64 *)ctx)||!tick_before(e->now,quz.deadline))return IO_TIMEOUT;
-    engine_due(e,*(UINT64 *)ctx);
-    engine_due(e,quz.deadline);
+    if(!engine_until(e,*(UINT64 *)ctx)||!engine_until(e,quz.deadline))return IO_TIMEOUT;
+    io_listen(&io_slots[WAKE_WIFI]);
     return IO_PENDING;
 }
 int quz_continue(UINT64 end){

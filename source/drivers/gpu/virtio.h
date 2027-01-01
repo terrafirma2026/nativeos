@@ -17,7 +17,6 @@ static struct {
     VgControl *ctl;
     GpuSurface boot;
     IoWork work;
-    IoEdge edge;
     unsigned irq,command;
     uint64_t fence,seen;
     Damage rect;
@@ -41,14 +40,14 @@ static int vg_response(void *ctx,Engine *e){
     (void)ctx;
     VgControl *m=vg.ctl;
     if(!engine_event(e,&vg.seen,gpu_irqs,gpu.flip.end)){
-        io_watch(&vg.edge,&gpu_irqs,vg.seen);
+        io_listen(&io_slots[WAKE_GPU]);
         return IO_PENDING;
     }
     uint16_t ready=m->ring.used-vg.q.head;
     if(!ready){
         if(channel_expired(&gpu.flip,e->now))return IO_FAILED;
         channel_due(&gpu.flip,e);
-        io_watch(&vg.edge,&gpu_irqs,vg.seen);
+        io_listen(&io_slots[WAKE_GPU]);
         return IO_PENDING;
     }
     dma_acquire();
@@ -110,7 +109,7 @@ static int vg_next(void *ctx,Engine *e){
         vg.visible=1;
     }else vg_send(VG_FLUSH,&cmd,sizeof cmd);
     channel_due(&gpu.flip,e);
-    io_watch(&vg.edge,&gpu_irqs,vg.seen);
+    io_listen(&io_slots[WAKE_GPU]);
     return IO_PENDING;
 }
 static void vg_present(void){

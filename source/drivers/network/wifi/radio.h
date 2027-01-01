@@ -11,7 +11,11 @@ typedef struct {
 } RadioDriver;
 static const RadioDriver *radio;
 static Device *radio_device;
+#ifdef __i386__
 static IntxSource radio_pin;
+#else
+static IntxSource radio_pin={.pending=&io_notices,.bit=1u<<WAKE_WIFI};
+#endif
 static int radio_cancel;
 #include "networks.h"
 #include "../../../core/dma.h"
@@ -87,7 +91,7 @@ int lab_wifi_join(const UINT8 *name,UINTN size,const UINT8 *pmk){
 int lab_wifi_select(const UINT8 *name,UINTN size){return lab_wifi_join(name,size,NULL);}
 static void radio_disconnect(void){
     if(!radio||radio_closing)return;
-    if(!radio_idle(NULL)){radio_cancel=1;return;}
+    if(!radio_idle(NULL)){radio_cancel=1;io_signal(&io_slots[WAKE_WIFI]);return;}
     radio_cancel=0;
     sta_stop("Disconnected");
 }

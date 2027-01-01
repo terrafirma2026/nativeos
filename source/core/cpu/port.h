@@ -39,9 +39,6 @@ static int owner_join(void *ctx,Engine *turn){
     const OwnerReply *r=ctx;
     if(owner_word(&r->owner->request)!=r->ticket)return IO_FAILED;
     if(owner_replied(r))return r->owner->result;
-    int64_t left=(int64_t)(r->end-turn->now);
-    if(left<=0)return IO_TIMEOUT;
-    if((uint64_t)left<turn->delay)turn->delay=left;
-    return IO_PENDING;
+    return engine_until(turn,r->end)?IO_PENDING:IO_TIMEOUT;
 }
 #endif

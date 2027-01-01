@@ -38,6 +38,7 @@ typedef struct {UINT16 tail, head, phase, cid;} Cursor;
 enum { NV_BSP_READERS=3, NV_EXCLUSIVE=(1u<<(2+NV_PAIR_WORKERS))-1 };
 typedef struct NvWait {
     struct NvWait *next,*prev;
+    IoWork *wake;
     unsigned shared,mask,core;
     UINT32 id;
 } NvWait;
@@ -89,14 +90,24 @@ enum Operation {IDENTIFY_CTRL,IDENTIFY_NS,SET_QUEUES,CREATE_CQ,CREATE_SQ,READ_SE
 typedef struct {
     EngineChannel lease;
     UINT64 seen;
-    IoEdge edge;
     UINT16 cid;
     unsigned q,pending;
 } NvGroup;
 static NvGroup nv_io,nv_peer;
+static inline IoWork **nv_slot(NvGroup *g){return &io_slots[g==&nv_io?WAKE_DISK:WAKE_PEER];}
 static inline NvGroup *nv_other(NvGroup *g){return g==&nv_io?&nv_peer:&nv_io;}
 static inline UINT8 *nv_data(NvGroup *g){
     return nv.dma->data+(g==&nv_io?0:NV_GROUP_BYTES);
+}
+// Wake the head writer or the leading read cohort. An error releases
+// every waiter, including those beyond a writer fence.
+static __attribute__((cold)) void nv_notify(void){
+    NvWait *w=nv.first;
+    do{
+        io_signal(&w->wake);
+        if(!nv.err&&!w->shared)break;
+        w=w->next;
+    }while(w&&(nv.err||w->shared));
 }
 static int nv_queue_idle(void){
     return !nv.reserved&&!nv.first&&!channel_busy(&nv_io.lease)&&!channel_busy(&nv_peer.lease);
@@ -208,7 +219,7 @@ static int nv_collect(NvGroup *g,Engine *e){
             nv.err=0x10001;rc=IO_FAILED;break;
         }
         to->pending&=~bit;
-        if(to==peer&&!peer->pending){e->delay=0;io_signal(&peer->edge.wake);}
+        if(to==peer&&!peer->pending){e->delay=0;io_signal(nv_slot(peer));}
         // Keep the first command error and drain its siblings before
         // releasing any page. An untrusted or missing CQE quarantines all.
         if(!q){
@@ -219,7 +230,7 @@ static int nv_collect(NvGroup *g,Engine *e){
             if(!nv_admin.optional)nv.err=nv_admin.status;
         }else if(!nv.err){
             nv.err=info>>17;
-            if(nv.err&&nv.first)io_again=1;
+            if(nv.err&&nv.first)nv_notify();
         }
         if(++c->head==QDEPTH){c->head=0;c->phase^=1;}
     }
@@ -236,9 +247,10 @@ static int nv_collect(NvGroup *g,Engine *e){
 static void nv_quarantine(NvGroup *g,UINT32 id,int late){
     if(!channel_cancel(&g->lease,id))return;
     EngineChannel *other=&nv_other(g)->lease;
-    if(channel_cancel(other,channel_ticket(other))||nv.first)io_signal(&nv_other(g)->edge.wake);
+    if(channel_cancel(other,channel_ticket(other)))io_signal(nv_slot(nv_other(g)));
     if(!nv.err)nv.err=0x10000;
     nv.late=late&&g->q&&nv.stage==20;
+    if(nv.first)nv_notify();
 }
 // Shutdown only. A timeout or rejected park can leave valid completions
 // behind. Consume only the CQEs already present (at most two groups).
@@ -276,7 +288,7 @@ static int nv_poll(NvGroup *g,UINT32 id,Engine *e){
         if(rc>=IO_PENDING)nv_rearm_irq();
     }
     if(rc==IO_PENDING){
-        if(nv_irq_mode&&e->delay)io_watch(&g->edge,&nv_irqs,g->seen);
+        if(nv_irq_mode&&e->delay)io_listen(nv_slot(g));
         return rc;
     }
     if(rc!=IO_DONE){
@@ -289,7 +301,7 @@ static int nv_poll(NvGroup *g,UINT32 id,Engine *e){
 }
 static int nv_step(void *ctx,Engine *e){
     int rc=nv_poll(&nv_io,*(const UINT32 *)ctx,e);
-    if(rc&&nv.first)io_again=1;
+    if(rc&&nv.first)nv_notify();
     return rc;
 }
 // Two clients may be parked over the same idle interval. Charge it once.
@@ -352,17 +364,17 @@ static int nv_reserve(NvWait *w){
     if(nv.last)nv.last->next=w;
     else nv.first=w;
     nv.last=w;
-    rc=io_probe(nv_admit,w,w,ticks()+8*hz,INT64_MAX);
+    rc=park_on(nv_admit,w,w,ticks()+8*hz,INT64_MAX,&w->wake);
     // Independent readers can leave out of order. Unlink in constant time.
     if(nv.first==w)nv.first=w->next;
     else w->prev->next=w->next;
     if(nv.last==w)nv.last=w->prev;
-    else{w->next->prev=w->prev;io_again=1;}
+    else{w->next->prev=w->prev;nv_notify();}
     return rc==IO_DONE;
 }
 static int nv_release(NvWait *w,int ok){
     nv.reserved&=~w->mask;
-    if(nv.first)io_again=1;
+    if(nv.first)nv_notify();
     return ok;
 }
 static int nv_client_step(void *ctx,Engine *e){

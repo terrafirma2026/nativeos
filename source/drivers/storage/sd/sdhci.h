@@ -6,6 +6,7 @@ static void sdhci_irq(void){
     uint32_t flags=*status;
     *status=flags;
     sd_events|=flags;
+    io_post(1u<<WAKE_CARD);
 }
 static int sd_result(void *ctx){
     unsigned flags=sd_events;
@@ -14,7 +15,7 @@ static int sd_result(void *ctx){
 }
 static int sd_wait(unsigned mask){
     int rc=sd_result(&mask);
-    if(!rc)rc=park_probe(sd_result,&mask,&sd,ticks()+hz/2,hz/2);
+    if(!rc)rc=park_on(sd_result,&mask,&sd,ticks()+hz/2,INT64_MAX,&io_slots[WAKE_CARD]);
     return rc==IO_DONE;
 }
 enum { R1=26,R1B=27,R2=9,R3=2,DATA=32 };

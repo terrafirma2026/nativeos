@@ -86,6 +86,17 @@ static int reader_post(unsigned i,uint32_t rel,unsigned n,OwnerReply *reply){
     r->relative=rel;r->count=n;
     return owner_post(&r->owner,reply,ticks()+3*hz);
 }
+// Replies share the worker IPI. A missed notification still leaves
+// the ticket check at the original timeout.
+_Static_assert(NV_PAIR_WORKERS<=WAKE_READERS,"worker wake lanes");
+static int nv_worker_join(void *ctx,Engine *turn){
+    int rc=owner_join(ctx,turn);
+    if(!rc){
+        NvReader *r=((OwnerReply *)ctx)->owner->context;
+        io_listen(&io_slots[WAKE_READER+(r-nv_readers)]);
+    }
+    return rc;
+}
 static int nv_worker_read(unsigned core,uint32_t rel,unsigned count,uint8_t *dst){
     if(!core||core>NV_PAIR_WORKERS||!lab_range(rel,count))return 0;
     NvReader *r=nv_readers+core-1;
@@ -94,7 +105,7 @@ static int nv_worker_read(unsigned core,uint32_t rel,unsigned count,uint8_t *dst
         unsigned n=count>limit?limit:count;
         OwnerReply reply;
         if(!reader_post(core-1,rel,n,&reply))return 0;
-        int rc=io_await(owner_join,&reply,&reply);
+        int rc=io_await(nv_worker_join,&reply,&reply);
         if(rc!=IO_DONE){
             // No client pointer was ever exported. A late DMA cannot touch
             // the retired caller. Fence writes if retirement is uncertain.
