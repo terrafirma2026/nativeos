@@ -3,6 +3,17 @@
 _Static_assert(MOUNTS==X_MOUNTS+2,"USB mount paths");
 static unsigned mount_revision;
 static int ui_media(void){return usb_revision+mount_revision;}
+static unsigned drive_summary(const XSlot *s,unsigned page,unsigned count){
+    if(!s||s->cls!=USB_STORAGE||s->retiring)return count;
+    unsigned row=2+count%2;
+    if(count++/2!=page)return count;
+    panel.drive[row]=s->port;
+    panel.state[row]=s->ejected?4:s->ready?2:1;
+    for(unsigned k=0;k<X_MOUNTS;k++)if(usb_disk[k]==s){
+        panel.drive[row]=k+1;panel.state[row]=0;break;
+    }
+    return count;
+}
 static void refresh_devices(void){
     static unsigned revision,page,pages;
     for(unsigned i=0;i<2;i++){
@@ -28,16 +39,11 @@ static void refresh_devices(void){
         panel.drive[2]=panel.drive[3]=panel.state[2]=panel.state[3]=0;
         unsigned count=0;
         for(unsigned j=0;j<xhost_count;j++)for(unsigned i=0;i<xhosts[j].used;i++){
-            const XSlot *s=xhosts[j].slots_used[i];
-            if(!s||s->cls!=USB_STORAGE||s->retiring)continue;
-            unsigned row=2+count%2;
-            if(count++/2!=page)continue;
-            panel.drive[row]=s->port;
-            panel.state[row]=s->ejected?4:s->ready?2:1;
-            for(unsigned k=0;k<X_MOUNTS;k++)if(usb_disk[k]==s){
-                panel.drive[row]=k+1;panel.state[row]=0;break;
-            }
+            count=drive_summary(xhosts[j].slots_used[i],page,count);
         }
+#ifdef BOARD_EHCI
+        for(unsigned j=0;j<ehci_count;j++)count=drive_summary(eh_device(j),page,count);
+#endif
         pages=count?(count+1)/2:1;
     }
     for(unsigned row=2;row<4;row++){

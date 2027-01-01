@@ -44,6 +44,9 @@ static int driver_bind_usb(XSlot *s,const UsbConfig *cfg,unsigned value){
 
 static __attribute__((cold)) void usb_online(Device *base,Device *head,unsigned first){
     if(xhosts||usb_closing)return;
+#ifdef BOARD_EHCI
+    eh_start();
+#endif
 #ifdef BOARD_OHCI
     ohci_start();
 #endif

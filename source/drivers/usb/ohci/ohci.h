@@ -42,7 +42,7 @@ typedef struct {
     unsigned ports,slot,irq,running,changed,current,retiring,ep0;
     int status;
 } OhHost;
-static OhHost ohci[OHCI_BUSES];
+static OhHost ohci[USB2_BUSES];
 static volatile unsigned ohci_pending;
 static uint32_t oh_addr(const void *p){return (uintptr_t)p;}
 static void oh_wake(OhHost *h){
@@ -101,7 +101,7 @@ static void oh_halt(OhHost *h){
     h->reg[5]=~0u;
     h->reg[1]=0;
     h->reg[2]=1;
-    ohci_route(h->irq,0);
+    usb2_route(h->irq,0);
     h->running=0;
     h->retiring=1;
     h->status=IO_FAILED;
@@ -457,7 +457,7 @@ static void ohci_service(void){
 }
 static void ohci_start(void){
     for(unsigned i=0;i<ohci_count;i++){
-        OhciBus bus=ohci_bus[i];
+        Usb2Bus bus=ohci_bus[i];
         OhHost *h=ohci+i;
         if(h->dma)continue;
         h->reg=(volatile uint32_t *)bus.base;
@@ -468,7 +468,7 @@ static void ohci_start(void){
         zero((void *)h->dma,8192);
         h->data=(uint8_t *)h->dma+4096;
         h->reg[5]=~0u;
-        if(!ohci_route(h->irq,1)){pages_put((uintptr_t)h->dma);h->dma=NULL;continue;}
+        if(!usb2_route(h->irq,1)){pages_put((uintptr_t)h->dma);h->dma=NULL;continue;}
         h->running=1;
         if(!task_start(&h->task,h,oh_work))oh_halt(h);
     }

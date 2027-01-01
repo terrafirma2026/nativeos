@@ -1,7 +1,7 @@
 #include "../rk3588.h"
 // RK3588 pairs each OHCI host with one EHCI sharing its clock and PHY.
 // Never take a port away from a running high-speed schedule.
-static int rk_ohci_ready(const void *dt,int node,uintptr_t base,unsigned irq){
+static int rk_usb2_ready(const void *dt,int node,uintptr_t base,unsigned irq){
     unsigned i=base==0xfc840000?0:base==0xfc8c0000?1:2;
     if(i>1||irq!=248+3*i||!rk_window(dt,node,0,base,0x90)||
        !rk_usb_power(dt,node)||fdt_getprop(dt,node,"iommus",NULL))return 0;
@@ -28,12 +28,23 @@ static int rk_ohci_ready(const void *dt,int node,uintptr_t base,unsigned irq){
     if(len<0x10||len>0x80||(len&3)||(read32(cap+4)&15)!=1||
        (read32(base)&255)!=0x10||(read32(base+4)&0x100))return 0;
     uintptr_t op=cap+len;
+    // Admit only an idle companion. Firmware can leave an active schedule
+    // behind even when the port is currently routed to OHCI.
+    unsigned line=spi(dt,eh);
+    if(ehci_count<USB2_BUSES&&line==247+3*i&&enabled_node(dt,eh)&&
+       rk_usb_power(dt,eh)&&!fdt_getprop(dt,eh,"iommus",NULL)&&
+       !(read32(op)&0x33)&&(read32(op+4)&0xf000)==0x1000){
+        for(unsigned j=0;j<arm_count;j++)if(arm_device[j].base==cap){
+            ehci_bus[ehci_count++]=(Usb2Bus){cap,j,line};
+            return 1;
+        }
+    }
     if(!(read32(op+0x40)&1)||(read32(op+0x44)&0x2000))return 1;
     if((read32(op)&3)||!(read32(op+4)&0x1000))return 0;
     write32(op+0x40,0);
     return !(read32(op+0x40)&1);
 }
-static void ohci_discover(const void *dt){
+static void usb2_discover(const void *dt){
     int n=-1;
     while(arm_count<ARM_DEVICES&&(n=fdt_node_offset_by_compatible(dt,n,"rockchip,rk3588-ohci"))>=0){
         if(!enabled_node(dt,n))continue;
@@ -42,8 +53,8 @@ static void ohci_discover(const void *dt){
         unsigned i=0;
         while(i<ohci_count&&ohci_bus[i].base!=b)i++;
         if(i!=ohci_count)continue;
-        if(ohci_count<OHCI_BUSES&&rk_ohci_ready(dt,n,b,irq))
-            ohci_bus[ohci_count++]=(OhciBus){b,arm_count,irq};
+        if(ohci_count<USB2_BUSES&&rk_usb2_ready(dt,n,b,irq))
+            ohci_bus[ohci_count++]=(Usb2Bus){b,arm_count,irq};
         device("USB OHCI",b,0x0c0310,irq,NULL);
     }
 }

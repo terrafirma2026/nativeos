@@ -19,10 +19,19 @@ static int host_ready(const void *dt,int n,uintptr_t base,unsigned irq){
            base==0x10000000+(irq-36)*0x1000000&&match(dt,n,"dr_mode","host");
 }
 // PCI slot 3 routes to SPI 6. Its class selects OHCI or SDHCI.
-static void ohci_discover(const void *dt){
+static void usb2_discover(const void *dt){
     (void)dt;
+    // QEMU usb-ehci uses INTD. Derive the swizzled line from PCI config.
+    if(virt_pci(5,0x0c0320,0x14000000)){
+        unsigned pin=(read32(0x3f000000+5*0x8000+0x3c)>>8)&255;
+        if(pin>=1&&pin<=4){
+            unsigned irq=35+((5+pin-1)&3);
+            ehci_bus[ehci_count++]=(Usb2Bus){0x14000000,arm_count,irq};
+            device("USB EHCI",0x14000000,0x0c0320,irq,NULL);
+        }
+    }
     if(virt_pci(3,0x0c0310,0x12000000)){
-        ohci_bus[ohci_count++]=(OhciBus){0x12000000,arm_count,38};
+        ohci_bus[ohci_count++]=(Usb2Bus){0x12000000,arm_count,38};
         device("USB OHCI",0x12000000,0x0c0310,38,NULL);
     }
 }
@@ -52,5 +61,6 @@ static void virt_status(void){
     state[19]=timer_seen?'1':'0';
     state[25]='0'+usb_seen_irq;
     arm_log(state);
+    if(usb_seen_irq&8)arm_log("EHCI interrupt received\n");
     if(nv_irqs)arm_log("NVMe interrupt received\n");
 }

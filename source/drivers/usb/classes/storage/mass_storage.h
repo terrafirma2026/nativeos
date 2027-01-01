@@ -10,7 +10,7 @@ static XSlot *xmedia(unsigned i){
     XSlot *s=usb_disk[i];
     if(!s){
         s=usb_mounting[i];
-        if(!s||(io_park&&executing!=&s->host->task))return NULL;
+        if(!s||(io_park&&executing!=usb_slot_task(s)))return NULL;
     }
     return s->retiring?NULL:s;
 }
@@ -125,4 +125,12 @@ static void xmount(XSlot *s){
         }
     }
     usb_mounting[i]=NULL;
+}
+static void usb_unmount(XSlot *s){
+    for(unsigned i=0;i<X_MOUNTS;i++)if(s==usb_disk[i]){
+#ifdef USB_WORKSPACE
+        lost_workspace(i);
+#endif
+        ws_usb_remove(i);usb_disk[i]=NULL;
+    }
 }

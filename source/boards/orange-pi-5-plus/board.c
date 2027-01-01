@@ -45,23 +45,26 @@ static inline void board_dispatch(void){
 
 #include "drivers/usb/xhci/dwc3.h"
 #include "drivers/pci/arm_nvme.h"
-OhciBus ohci_bus[OHCI_BUSES];
+Usb2Bus ehci_bus[USB2_BUSES];
+unsigned ehci_count;
+Usb2Bus ohci_bus[USB2_BUSES];
 unsigned ohci_count;
-int ohci_route(unsigned irq,int on){return gic_route(irq,on);}
+int usb2_route(unsigned irq,int on){return gic_route(irq,on);}
 #ifndef ARM_VIRT_TEST
-#include "drivers/usb/ohci/rk3588.h"
+#include "drivers/usb/host/rk3588_usb2.h"
 #endif
 #ifdef ARM_VIRT_TEST
 #define ARM_IRQ_TRACE virt_irq_trace
 static inline void virt_irq_trace(unsigned id){
     if(id==30)timer_seen=1;
     for(unsigned i=0;i<2;i++)if(id==36+i&&(virt_hosts&(1u<<i)))usb_seen_irq|=1u<<i;
+    if(ehci_count&&id==ehci_bus[0].irq)usb_seen_irq|=8;
     if(ohci_count&&id==ohci_bus[0].irq)usb_seen_irq|=4;
 }
 #endif
 static inline void board_irq(unsigned id){
     if(card_irq(id)||arm_nvme_irq(id)||hdmi_irq(id)||thermal_irq(id))return;
-    if(!rk_i2c_irq(&rtc_bus,id)&&!rtl_irq(id)&&!rga_irq(id)&&!ohci_irq(id))usb_host_irq(id);
+    if(!rk_i2c_irq(&rtc_bus,id)&&!rtl_irq(id)&&!rga_irq(id)&&!ehci_irq(id)&&!ohci_irq(id))usb_host_irq(id);
 }
 #include "../../boot/arm64/events.h"
 static void board_start(const void *dt){
@@ -84,7 +87,7 @@ static void board_start(const void *dt){
     rga_discover(dt,&hw.fb);
     inventory(dt);
     usb_hosts(dt);
-    ohci_discover(dt);
+    usb2_discover(dt);
     memory();
     if(!gic_start()||!gic_route(hw.uart_irq,1)){arm_log("GIC unavailable\n");return;}
     uart_start();

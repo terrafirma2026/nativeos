@@ -12,14 +12,14 @@ static void check_companions(const void *dt){
     for(unsigned i=0;i<4;i++){
         cru[0x8a8/4]=bad[i];
         ohci_count=usb2_access=0;
-        ohci_discover(dt);
+        usb2_discover(dt);
         assert(ohci_count==(i<2)&&usb2_access==(i==0?2:i==1?1:0));
         arm_count=count;
     }
     cru[0x8a8/4]=0;
     cru[0xaac/4]=2;usb2_grf[1][2]=4;
     usb2_access=ohci_count=0;
-    ohci_discover(dt);
+    usb2_discover(dt);
     assert(!usb2_access&&!ohci_count);
     arm_count=count;
     cru[0xaac/4]=usb2_grf[1][2]=0;
@@ -27,16 +27,29 @@ static void check_companions(const void *dt){
     ehci_cap[0][8]=1;
     ehci_cap[1][9]=4096;
     companion_writes=0;
-    ohci_discover(dt);
+    usb2_discover(dt);
     assert(ohci_count==1&&ohci_bus[0].irq==251&&arm_count==count+2&&companion_writes==1);
     assert(ehci_cap[0][24]&&!ehci_cap[1][24]);
     arm_count=count;ohci_count=0;
     ehci_cap[0][25]=0x2000;
-    ohci_discover(dt);
+    usb2_discover(dt);
     assert(ohci_count==2&&ohci_bus[0].irq==248&&ohci_bus[1].irq==251&&companion_writes==1);
     arm_count=count;ohci_count=0;
     ehci_cap[0][8]=ehci_cap[0][25]=0;
-    puts("PASS both OHCI buses, gated clocks, PHY suspend, EHCI ownership and halted handoff");
+    // The board inventory supplies the matching high-speed controller.
+    // A live firmware schedule or absent power cannot be claimed.
+    device("USB EHCI",0xfc800000,0x0c0320,247,NULL);
+    device("USB EHCI",0xfc880000,0x0c0320,250,NULL);
+    ehci_cap[0][9]=4096;ehci_cap[1][8]=1;
+    usb2_discover(dt);
+    assert(ehci_count==1&&ehci_bus[0].slot==count&&ehci_bus[0].irq==247);
+    arm_count=count+2;ohci_count=ehci_count=0;
+    ehci_cap[1][8]=0;
+    usb2_discover(dt);
+    assert(ehci_count==2&&ohci_count==2);
+    assert(ehci_bus[1].slot==count+1&&ehci_bus[1].irq==250);
+    arm_count=count;ohci_count=ehci_count=0;
+    puts("PASS both EHCI and OHCI pairs, gated clocks, PHY suspend, IRQs, ownership and halted handoff");
 }
 static void scan_usb(const void *dt,unsigned expected,unsigned accessed){
     unsigned first=arm_count;

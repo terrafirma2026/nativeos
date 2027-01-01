@@ -134,21 +134,34 @@ with tempfile.TemporaryDirectory() as folder:
             print(f"PASS Live discovers {label} without claiming it, unrelated workspace rejected")
         trace=tmp/"sdhci.log"
         if card:native+=["-trace",f"enable=sdhci_adma*,file={trace}"]
-        for first in (True,False):
+        for run in (("ehci","moved","xhci") if transport=="usb" else ("write","read")):
+            first=run in ("ehci","write")
+            boot=native
+
             devices=endpoint
-            if transport=="usb" and not first:
+            if run=="ehci":
+                # No other controller can satisfy the mount, writes or flush.
+                boot=native.copy()
+                boot[boot.index("qemu-xhci,addr=1,id=x")]="usb-ehci,addr=5,id=eh"
+                devices=["-device","usb-storage,bus=eh.0,port=1,drive=disk"]
+            if run=="moved":
                 # Move the target to the other controller and leave unrelated media on the first.
                 devices=["-device","qemu-xhci,addr=2,id=y",
                             "-drive",f"if=none,file={source},format=raw,id=other,readonly=on",
                             "-device","usb-storage,bus=x.0,drive=other",
                             "-device","usb-storage,bus=y.0,drive=disk"]
-            with log.open("wb") as out,subprocess.Popen(native+devices,stdin=subprocess.PIPE,stdout=out) as vm:
+            with log.open("wb") as out,subprocess.Popen(boot+devices,stdin=subprocess.PIPE,stdout=out) as vm:
                 try:
                     wait("Desktop ready",24)
                     if card:assert "SDHCI ADMA2 ready" in log.read_text()
                     if firmware and (nvme or card):
                         assert "Starting kernel" in log.read_text()
                     assert label+" workspace ready" in log.read_text(),log.read_text()
+                    if run=="ehci":
+                        assert "EHCI disk ready" in log.read_text()
+                        vm.stdin.write(b"\x14")
+                        vm.stdin.flush()
+                        wait("EHCI interrupt received",6)
                     if nvme:
                         vm.stdin.write(b"\x14")
                         vm.stdin.flush()
@@ -174,7 +187,7 @@ with tempfile.TemporaryDirectory() as folder:
                 events=trace.read_text()
                 assert "sdhci_adma_loop" in events and "sdhci_adma_transfer_completed" in events
         assert subprocess.check_output(read_file)==b"hello"
-        if transport=="usb":print("PASS USB workspace followed the drive to a second host")
+        if transport=="usb":print("PASS EHCI interrupt, USB workspace write and remount on both xHCI hosts")
         elif firmware:print(f"PASS U-Boot {label} startup")
         if nvme:print("PASS NVMe IRQ")
         print("PASS NativeOS saved from Notepad and remounted the installed disk after restart")

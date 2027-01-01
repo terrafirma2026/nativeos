@@ -19,8 +19,9 @@ const char *board_grab(void *(*allocate)(uint32_t,unsigned));
 uint8_t *board_frame(unsigned *width,unsigned *height,int consume);
 const char *board_snapshot(int save);
 const char *board_media(void);
+#define BOARD_EHCI
 #define BOARD_OHCI
-#include "drivers/usb/ohci/platform.h"
+#include "drivers/usb/host/usb2.h"
 enum { USB_PORTS=3 };
 void board_video(Display *out,void *(*allocate)(uint32_t,unsigned));
 extern Device hosts[USB_PORTS];

@@ -1,6 +1,17 @@
 // Shared host lifecycle. Only the enabled controller types participate.
+#ifdef BOARD_EHCI
+#include "../ehci/ehci.h"
+#endif
 #ifdef BOARD_OHCI
 #include "../ohci/ohci.h"
+#endif
+#ifdef USB_WORKSPACE
+static int usb_storage_host(void){
+#ifdef BOARD_EHCI
+    if(ehci_count)return 1;
+#endif
+    return xhost_count!=0;
+}
 #endif
 static void mouse_rates(UINT64 now){
 #ifdef BOARD_OHCI
@@ -41,6 +52,9 @@ static void usb_repeats(UINT64 now){
 // A checkpoint may borrow every ring except its caller's. Remember the
 // skipped ring for the foreground without making the parked caller spin.
 static inline UINT64 usb_window(UINT64 now,UINT64 delay,int reserve){
+#ifdef BOARD_EHCI
+    if(eh_pending)return 0;
+#endif
 #ifdef BOARD_OHCI
     if(ohci_pending)return 0;
 #endif
@@ -49,6 +63,9 @@ static inline UINT64 usb_window(UINT64 now,UINT64 delay,int reserve){
     return usb_closing?delay:remaining(now,delay,usb_deadline());
 }
 static void usb_service(void){
+#ifdef BOARD_EHCI
+    if(eh_pending)eh_service();
+#endif
 #ifdef BOARD_OHCI
     if(ohci_pending)ohci_service();
 #endif
@@ -70,6 +87,9 @@ static void usb_service(void){
 }
 static void usb_quiesce(void){
     usb_closing=1;
+#ifdef BOARD_EHCI
+    eh_stop();
+#endif
 #ifdef BOARD_OHCI
     ohci_stop();
 #endif

@@ -35,6 +35,9 @@ enum { X_MOUNTS=8 }; // Filesystem volume names are independent of controller sl
 typedef struct XHost XHost;
 typedef struct XSlot {
     XHost *host;
+#ifdef BOARD_EHCI
+    struct EhHost *eh;
+#endif
     struct UsbAudio *audio;
     struct UsbBinding *external;
     unsigned diag,slot,port,speed,vid,pid,cls,protocol,in,ready,keys;
@@ -117,6 +120,18 @@ static inline UINT64 usb_deadline(void){
 }
 // A sleeping caller or lock waiter still has a live reference. Retirement
 // blocks new users immediately. The last release wakes the topology task.
+#ifdef BOARD_EHCI
+static IoTask *eh_task(struct EhHost *);
+static void eh_wake(struct EhHost *);
+static int eh_bulk(XSlot *,int,UINT8 *,unsigned);
+static int eh_busy(void);
+#endif
+static IoTask *usb_slot_task(XSlot *s){
+#ifdef BOARD_EHCI
+    if(s->eh)return eh_task(s->eh);
+#endif
+    return &s->host->task;
+}
 static int xpin(XSlot *s){
     if(!s||s->retiring)return 0;
     s->users++;usb_pins++;
@@ -124,7 +139,11 @@ static int xpin(XSlot *s){
 }
 static void xunpin(XSlot *s){
     usb_pins--;
-    if(!--s->users&&s->retiring)xdeadline(s->host,1);
+    if(--s->users||!s->retiring)return;
+#ifdef BOARD_EHCI
+    if(s->eh){eh_wake(s->eh);return;}
+#endif
+    xdeadline(s->host,1);
 }
 static void xled(XSlot *s);
 static void xunlock(XSlot *s){
@@ -142,6 +161,9 @@ static int xlock(XSlot *s){
 }
 static inline int usb_idle(void){
     if(usb_starting||usb_pins||host_returns.first)return 0;
+#ifdef BOARD_EHCI
+    if(eh_busy())return 0;
+#endif
     for(unsigned i=0;i<xhost_count;i++)if(xhosts[i].task.run||xhosts[i].waits)return 0;
     return 1;
 }
@@ -388,12 +410,7 @@ static void xdetach(XHost *hc,unsigned index){
     }
     if(s->audio)ua_disconnect(s);
     if(s->mouse){panel.pointer=panel.buttons=0;desktop_mouse(panel.mx,panel.my,0,0);}
-    for(unsigned i=0;i<X_MOUNTS;i++)if(s==usb_disk[i]){
-#ifdef USB_WORKSPACE
-        lost_workspace(i);
-#endif
-        ws_usb_remove(i);usb_disk[i]=NULL;
-    }
+    usb_unmount(s);
     s->key_pending=0;
     if(!disabled){
         // A timeout does not prove that the controller stopped bus mastering.

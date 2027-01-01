@@ -6,7 +6,7 @@
 #include "board.h"
 static RkBoard hw;
 static unsigned arm_count;
-static struct {unsigned irq,id;const char *name,*driver;} arm_device[ARM_DEVICES];
+static struct {unsigned irq,id;uintptr_t base;const char *name,*driver;} arm_device[ARM_DEVICES];
 static uint32_t grf[1024],gpio[64],display_regs[0x8000/4],pmu[256],cru[1024];
 static unsigned video_writes,video_reads;
 static uint32_t input[0x6000/4],mux_d[2],vo_grf;
@@ -129,6 +129,7 @@ static void write32(uintptr_t addr,uint32_t value){
 static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,const char *driver){
     if(cls==0x0c0330)assert(base==0xfc400000||base==0xfc000000||base==0xfcd00000);
     assert(arm_count<ARM_DEVICES);
+    arm_device[arm_count].base=base;
     arm_device[arm_count].driver=driver;
     arm_device[arm_count].name=name;
     arm_device[arm_count++].irq=irq;
@@ -153,9 +154,11 @@ static unsigned read32(uintptr_t addr){
 }
 #include "drivers/board/rk3588.h"
 #include "drivers/usb/xhci/dwc3.h"
-OhciBus ohci_bus[OHCI_BUSES];
+Usb2Bus ehci_bus[USB2_BUSES];
+unsigned ehci_count;
+Usb2Bus ohci_bus[USB2_BUSES];
 unsigned ohci_count;
-#include "drivers/usb/ohci/rk3588.h"
+#include "drivers/usb/host/rk3588_usb2.h"
 #include "usb_test.h"
 #include "drivers/gpu/rk3588_hdmi.h"
 #include "drivers/board/rk3588_thermal.h"

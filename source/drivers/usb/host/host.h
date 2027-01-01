@@ -239,6 +239,9 @@ static inline UsbPipe usb_host_pipe(XSlot *s,unsigned address,unsigned offset,un
 static inline UINT8 *usb_host_buffer(XSlot *s){return s->bot?s->bot:s->data;}
 static inline UINT8 *usb_host_status(XSlot *s){return s->input+3840;}
 static int usb_host_bulk(XSlot *s,int in,UINT8 *a,unsigned len){
+#ifdef BOARD_EHCI
+    if(s->eh)return eh_bulk(s,in,a,len);
+#endif
     XRing *q=s->bot?s->extra+(in?s->bulk_in:s->bulk_out):in?&s->rx:&s->tx;
     // Flash erase and cache flush can take seconds.
     if(s->retiring)return -1;

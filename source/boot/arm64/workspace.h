@@ -109,7 +109,7 @@ static void open_workspace(const BoardStorage *board){
         arm_log("NVMe workspace unavailable, using RAM\n");
     }
 #endif
-    if(board->workspace==ARM_USB&&xhost_count){
+    if(board->workspace==ARM_USB&&usb_storage_host()){
         wanted=board->disk_id;
         UINT64 end=ticks()+ticks_seconds(10);
         if(io_await(workspace_wait,&end,NULL)==IO_DONE)return;

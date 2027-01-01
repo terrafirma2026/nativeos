@@ -7,6 +7,13 @@ static void xhci_info(const XHost *h,PciInfo *device){
 }
 #ifdef NATIVE_ARM64
 static void usb_controller_info(unsigned i,PciInfo *device){
+#ifdef BOARD_EHCI
+    for(unsigned j=0;j<ehci_count;j++)if(ehci_bus[j].slot==i){
+        device->ports=eh_hosts[j].ports;
+        device->status=eh_hosts[j].active&&eh_hosts[j].online?DEVICE_RUNNING:DEVICE_STOPPED;
+        return;
+    }
+#endif
     for(unsigned j=0;j<xhost_count;j++)if(xhosts[j].controller==i){
         device->driver="xHCI";
         xhci_info(xhosts+j,device);
@@ -27,14 +34,17 @@ static unsigned hw_usb_count(void){
     n+=dwc2_hid.role!=0;
 #endif
     for(unsigned i=0;i<xhost_count;i++)n+=xhosts[i].used;
+#ifdef BOARD_EHCI
+    for(unsigned i=0;i<ehci_count;i++)n+=eh_device(i)!=NULL;
+#endif
 #ifdef BOARD_OHCI
     for(unsigned i=0;i<ohci_count;i++)n+=ohci[i].used;
 #endif
     return n;
 }
-static UsbInfo xhci_device(const XSlot *s){
+static UsbInfo usb_slot_info(const XSlot *s,unsigned controller){
     if(!s||!s->port||s->retiring)return (UsbInfo){0};
-    UsbInfo u={.controller=s->host->controller,.port=s->port,.route=s->route,.vid=s->vid,.pid=s->pid,.cls=s->cls,
+    UsbInfo u={.controller=controller,.port=s->port,.route=s->route,.vid=s->vid,.pid=s->pid,.cls=s->cls,
         .protocol=s->protocol,.ready=s->ready,.ejected=s->ejected,.capacity=s->capacity,
         .ports=s->ports,.speed=s->speed,.diag=s->diag};
     if(s->cls==USB_HID){
@@ -58,9 +68,17 @@ static UsbInfo hw_usb(unsigned i){
 #endif
     for(unsigned j=0;j<xhost_count;j++){
         const XHost *h=xhosts+j;
-        if(i<h->used)return xhci_device(h->slots_used[i]);
+        if(i<h->used)return usb_slot_info(h->slots_used[i],h->controller);
         i-=h->used;
     }
+#ifdef BOARD_EHCI
+    for(unsigned j=0;j<ehci_count;j++){
+        const XSlot *s=eh_device(j);
+        if(!s)continue;
+        if(!i)return usb_slot_info(s,eh_hosts[j].slot);
+        i--;
+    }
+#endif
 #ifdef BOARD_OHCI
     for(unsigned j=0;j<ohci_count;j++){
         const OhHost *h=ohci+j;
