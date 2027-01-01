@@ -1,12 +1,11 @@
 // RK3588 pairs each OHCI host with one EHCI sharing its clock and PHY.
 // Never take a port away from a running high-speed schedule.
-static int rk_usb2_ready(const void *dt,int node,uintptr_t base,unsigned irq){
-    unsigned i=base==0xfc840000?0:base==0xfc8c0000?1:2;
-    if(i>1||irq!=248+3*i||!rk_window(dt,node,0,base,0x90)||
+typedef struct {int node;unsigned slot;} RkUsbPort;
+static int rk_usb2_ready(const void *dt,unsigned i,RkUsbPort high,RkUsbPort full){
+    int node=full.node,eh=high.node;
+    uintptr_t base=arm_device[full.slot].base;
+    if(arm_device[full.slot].irq!=248+3*i||!rk_window(dt,node,0,base,0x90)||
        !rk_ready(dt,node,RK_USB)||fdt_getprop(dt,node,"iommus",NULL))return 0;
-    int eh=-1;
-    do eh=fdt_node_offset_by_compatible(dt,eh,"rockchip,rk3588-ehci");
-    while(eh>=0&&reg_address(dt,eh,0)!=base-0x40000);
     uintptr_t cap=rk_window(dt,eh,0,base-0x40000,0x100);
     const fdt32_t *clk=rk_cells(dt,node,"clocks",7),*phy=rk_cells(dt,node,"phys",1);
     const fdt32_t *pair=rk_cells(dt,eh,"phys",1),*bus=rk_cells(dt,eh,"clocks",7);
@@ -29,31 +28,39 @@ static int rk_usb2_ready(const void *dt,int node,uintptr_t base,unsigned irq){
     uintptr_t op=cap+len;
     // Admit only an idle companion. Firmware can leave an active schedule
     // behind even when the port is currently routed to OHCI.
-    unsigned line=spi(dt,eh);
-    if(ehci_count<USB2_BUSES&&line==247+3*i&&enabled_node(dt,eh)&&
-       !fdt_getprop(dt,eh,"iommus",NULL)&&
-       !(read32(op)&0x33)&&(read32(op+4)&0xf000)==0x1000){
-        for(unsigned j=0;j<arm_count;j++)if(arm_device[j].base==cap){
-            ehci_bus[ehci_count++]=(Usb2Bus){cap,j,line};
-            return 1;
-        }
+    unsigned line=arm_device[high.slot].irq;
+    int idle=!(read32(op)&0x33)&&(read32(op+4)&0xf000)==0x1000;
+    if(idle&&ehci_count<USB2_BUSES&&line==247+3*i&&!fdt_getprop(dt,eh,"iommus",NULL)){
+        ehci_bus[ehci_count++]=(Usb2Bus){cap,high.slot,line};
+        return 1;
     }
     if(!(read32(op+0x40)&1)||(read32(op+0x44)&0x2000))return 1;
-    if((read32(op)&3)||!(read32(op+4)&0x1000))return 0;
+    if(!idle)return 0;
     write32(op+0x40,0);
     return !(read32(op+0x40)&1);
 }
+// Inventory both halves even if a companion is absent or inaccessible.
+// Index by the physical port so firmware node order cannot change pairing.
 static void usb2_discover(const void *dt){
-    int n=-1;
-    while(arm_count<ARM_DEVICES&&(n=fdt_node_offset_by_compatible(dt,n,"rockchip,rk3588-ohci"))>=0){
-        if(!enabled_node(dt,n))continue;
-        uintptr_t b=reg_address(dt,n,0);
-        unsigned irq=spi(dt,n);
-        unsigned i=0;
-        while(i<ohci_count&&ohci_bus[i].base!=b)i++;
-        if(i!=ohci_count)continue;
-        if(ohci_count<USB2_BUSES&&rk_usb2_ready(dt,n,b,irq))
-            ohci_bus[ohci_count++]=(Usb2Bus){b,arm_count,irq};
-        device("USB OHCI",b,0x0c0310,irq,NULL);
+    RkUsbPort pair[2][2]={0};
+    for(unsigned full=0;full<2;full++){
+        const char *compat=full?"rockchip,rk3588-ohci":"rockchip,rk3588-ehci";
+        uintptr_t first=full?0xfc840000:0xfc800000;
+        int n=-1;
+        while(arm_count<ARM_DEVICES&&(n=fdt_node_offset_by_compatible(dt,n,compat))>=0){
+            if(!enabled_node(dt,n))continue;
+            uintptr_t b=reg_address(dt,n,0);
+            if(!b)continue;
+            unsigned slot=arm_count;
+            device(full?"USB OHCI":"USB EHCI",b,full?0x0c0310:0x0c0320,spi(dt,n),NULL);
+            if(b!=first&&b!=first+0x80000)continue;
+            RkUsbPort *p=&pair[b!=first][full];
+            *p=(RkUsbPort){p->node?-1:n,slot};
+        }
+    }
+    for(unsigned i=0;i<2&&ohci_count<USB2_BUSES;i++){
+        RkUsbPort eh=pair[i][0],oh=pair[i][1];
+        if(eh.node<=0||oh.node<=0||!rk_usb2_ready(dt,i,eh,oh))continue;
+        ohci_bus[ohci_count++]=(Usb2Bus){arm_device[oh.slot].base,oh.slot,arm_device[oh.slot].irq};
     }
 }

@@ -374,6 +374,20 @@ static int bind_nic(uintptr_t base,unsigned irq,unsigned slot){
     return !route_fail;
 }
 static void check_pcie(const void *dt){
+    unsigned initial=arm_count;
+    static _Alignas(8) char alt[600*1024];
+    assert(!fdt_open_into(dt,alt,sizeof alt));
+    rk_pci_discover(alt);
+    int peer=rk_bus[3];
+    assert(peer>0&&!fdt_setprop_u32(alt,peer,"linux,pci-domain",0));
+    arm_count=initial;rk_pci_discover(alt);
+    ArmNvme absent;
+    assert(rk_bus[0]<0&&!rk_bus[3]&&!pci_nvme_endpoint(alt,&absent));
+    assert(!fdt_delprop(alt,peer,"linux,pci-domain"));
+    arm_count=initial;rk_pci_discover(alt);
+    assert(rk_bus[0]>0&&!rk_bus[3]);
+    arm_count=initial;rk_pci_discover(dt);
+    assert(rk_bus[0]>0&&rk_bus[3]>0&&rk_bus[4]>0&&arm_count>=initial+3);
     ArmNvme dev;
     pmu[0x290/4]=(1u<<20)|(1u<<22);
     pcie[0x300/4]=0x30011;
@@ -434,6 +448,7 @@ static void check_pcie(const void *dt){
         }
     }
     domain=0;
+    arm_count=initial;
     puts("PASS both RK3588 Ethernet roots, local and domain buses, DMA and BAR bounds");
     puts("PASS RK3588 M.2 handoff, CFG0 restore, direct DMA checks and legacy IRQ routing");
 }

@@ -21,7 +21,7 @@ For eMMC, use a sector-addressed module larger than 2 GiB with a 512-byte logica
 
 For NVMe, use firmware that can load boot.scr from namespace 1 on the onboard x4 slot. The installer accepts disks up to 2 TiB. The [RK3588 PCIe driver](../../drivers/pci/rk3588.h) checks the active link, controller configuration, direct DMA and INTA routing. The [shared NVMe driver](../../drivers/storage/nvme/controller.h) uses the same queue setup, timed waits, completion checks and write ordering as the PC builds. An unrecognized workspace opens a RAM session without formatting the disk.
 
-The [RK3588 resource driver](../../drivers/board/rk3588.h) resolves the power and clock controllers once. USB, storage, Ethernet and display drivers check the relevant power domains before accessing hardware. Both the PCIe domain and its parent must be ready for NVMe and the two Ethernet ports. The RGA2E accelerator checks the VDPU domain independently of HDMI.
+The [RK3588 resource driver](../../drivers/board/rk3588.h) resolves the power and clock controllers once. USB, storage, Ethernet and display drivers check the relevant power domains before accessing hardware. The PCIe driver identifies each root once and shares that list between NVMe and Ethernet. It rejects ambiguous domain numbers and checks power, link state and DMA routing when a driver attaches. The RGA2E accelerator checks the VDPU domain independently of HDMI.
 
 ## USB hosts
 
@@ -29,7 +29,7 @@ Use the fixed USB 3 host for Live media. NativeOS can also use the dual-role USB
 
 The [RK3588 driver](../../drivers/usb/xhci/rk3588.h) checks clock gates, reset, power and PHY ownership before probing the controller. Ready hosts use the [shared xHCI engine](../../drivers/usb/xhci/dwc3.h) with independent interrupts and DMA queues. The third controller stays disabled in the supplied board description because PCIe uses its lane.
 
-For a keyboard or mouse, you can also use a USB 2 port wired to a ready [OHCI controller](../../drivers/usb/ohci/ohci.h). Connect the device directly or through a [full-speed hub](../../drivers/usb/ohci/hub.h). Firmware must enable the USB domain, clocks and PHY. The [USB 2 driver](../../drivers/usb/host/rk3588_usb2.h) checks both controllers before handing low- and full-speed devices to OHCI. The [shared HID code](../../drivers/usb/classes/hid/bind_hid.h) handles report descriptors, boot protocol and combined receivers.
+For a keyboard or mouse, you can also use a USB 2 port wired to a ready [OHCI controller](../../drivers/usb/ohci/ohci.h). Connect the device directly or through a [full-speed hub](../../drivers/usb/ohci/hub.h). Firmware must enable the USB domain, clocks and PHY. The [USB 2 driver](../../drivers/usb/host/rk3588_usb2.h) pairs EHCI and OHCI by physical port. A controller without its companion stays visible in Device Manager. NativeOS leaves an active firmware schedule alone. The [shared HID code](../../drivers/usb/classes/hid/bind_hid.h) handles report descriptors, boot protocol and combined receivers.
 
 A ready [EHCI controller](../../drivers/usb/ehci/ehci.h) can mount a directly connected high-speed storage drive using USB bulk-only transport, LUN 0 and 512-byte sectors. Use xHCI for high-speed hubs and audio. USB 2 has been tested in QEMU and register simulations only.
 

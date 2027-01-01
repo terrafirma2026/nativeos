@@ -2,7 +2,6 @@
 #include "../../boot/arm64/start.h"
 #include "tree.h"
 #include "drivers/gpu/simplefb.h"
-#include "devices.h"
 
 static RkBoard hw;
 #include "drivers/board/gicv3.h"
@@ -81,7 +80,12 @@ static void board_start(const void *dt){
     hdmi_discover(dt);
     vop_discover(dt);
     rga_discover(dt,&hw.fb,&arm_extra);
-    inventory(dt);
+    // Inventory only. The Mali shader cores have no driver yet.
+    int gpu=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-mali");
+    if(enabled_node(dt,gpu))device("Mali-G610",reg_address(dt,gpu,0),0x030200,named_spi(dt,gpu,"gpu"),NULL);
+#ifndef ARM_VIRT_TEST
+    rk_pci_discover(dt);
+#endif
     usb_hosts(dt);
     usb2_discover(dt);
     memory();

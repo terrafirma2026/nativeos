@@ -8,6 +8,23 @@ static const RkRoot rk_roots[]={
     {3,1,277,0x01c1,0x8421,0x90,38,15},
     {4,1,282,0x01c1,0x0842,0xa1,38,13}
 };
+// Cache only device-tree offsets. Power and link state must be checked
+// again when each endpoint binds. A repeated domain is ambiguous.
+static int rk_bus[5];
+static void rk_pci_discover(const void *dt){
+    memset(rk_bus,0,sizeof rk_bus);
+    int n=-1;
+    while(arm_count<ARM_DEVICES&&(n=fdt_node_offset_by_compatible(dt,n,"rockchip,rk3588-pcie"))>=0){
+        if(!enabled_node(dt,n))continue;
+        uintptr_t base=reg_address(dt,n,0);
+        if(!base)continue;
+        device("PCIe",base,0x060400,spi(dt,n),NULL);
+        const fdt32_t *domain=rk_cells(dt,n,"linux,pci-domain",1);
+        if(!domain)continue;
+        unsigned d=fdt32_to_cpu(*domain);
+        if(d<sizeof rk_bus/sizeof *rk_bus)rk_bus[d]=rk_bus[d]?-1:n;
+    }
+}
 typedef struct {uint32_t cls,id,bar,bytes;} RkMatch;
 typedef struct {uintptr_t base,apb;uint32_t id,irq;} RkEndpoint;
 static int rk_direct_dma(const void *dt,int n,unsigned rid){
@@ -52,9 +69,8 @@ static int rk_endpoint(uintptr_t cfg,uintptr_t mem,const RkMatch *match,RkEndpoi
 }
 static int rk_pcie(const void *dt,const RkRoot *root,const RkMatch *match,RkEndpoint *out){
     unsigned d=root->domain;
-    int n=-1;
-    do n=fdt_node_offset_by_compatible(dt,n,"rockchip,rk3588-pcie");
-    while(n>=0&&prop(dt,n,"linux,pci-domain")!=d);
+    if(d>=sizeof rk_bus/sizeof *rk_bus||rk_bus[d]<=0)return 0;
+    int n=rk_bus[d];
     uintptr_t dbi=rk_window(dt,n,0,0xa40000000ULL+d*0x400000,0x300224);
     uintptr_t apb=rk_window(dt,n,1,0xfe150000+d*0x10000,0x304);
     uintptr_t cfg=rk_window(dt,n,2,0xf0000000+d*0x1000000,0x100000);

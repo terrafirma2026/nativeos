@@ -1,4 +1,4 @@
-static void check_companions(const void *dt){
+static void check_companions(const void *dt,void *alt){
     unsigned count=arm_count;
     memset(ehci_cap,0,sizeof ehci_cap);
     for(unsigned i=0;i<2;i++){
@@ -20,7 +20,7 @@ static void check_companions(const void *dt){
     cru[0xaac/4]=2;usb2_grf[1][2]=4;
     usb2_access=ohci_count=0;
     usb2_discover(dt);
-    assert(!usb2_access&&!ohci_count);
+    assert(!usb2_access&&!ohci_count&&!ehci_count&&arm_count==count+4);
     arm_count=count;
     cru[0xaac/4]=usb2_grf[1][2]=0;
     ehci_cap[0][24]=ehci_cap[1][24]=1;
@@ -28,28 +28,43 @@ static void check_companions(const void *dt){
     ehci_cap[1][9]=4096;
     companion_writes=0;
     usb2_discover(dt);
-    assert(ohci_count==1&&ohci_bus[0].irq==251&&arm_count==count+2&&companion_writes==1);
+    assert(ohci_count==1&&ohci_bus[0].irq==251&&arm_count==count+4&&!companion_writes);
+    assert(ehci_count==1&&ehci_bus[0].irq==250);
+    arm_count=count;ohci_count=ehci_count=0;
+    ehci_cap[1][8]=0x10;
+    usb2_discover(dt);
+    assert(!ehci_count&&!ohci_count&&!companion_writes);
+    arm_count=count;ehci_cap[1][8]=0;
+    int peer=fdt_path_offset(alt,"/usb@fc880000");
+    assert(peer>0&&!fdt_delprop(alt,peer,"interrupts"));
+    usb2_discover(alt);
+    assert(!ehci_count&&ohci_count==1&&companion_writes==1);
     assert(ehci_cap[0][24]&&!ehci_cap[1][24]);
     arm_count=count;ohci_count=0;
     ehci_cap[0][25]=0x2000;
     usb2_discover(dt);
     assert(ohci_count==2&&ohci_bus[0].irq==248&&ohci_bus[1].irq==251&&companion_writes==1);
-    arm_count=count;ohci_count=0;
+    arm_count=count;ohci_count=ehci_count=0;
     ehci_cap[0][8]=ehci_cap[0][25]=0;
-    // The board inventory supplies the matching high-speed controller.
     // A live firmware schedule or absent power cannot be claimed.
-    device("USB EHCI",0xfc800000,0x0c0320,247,NULL);
-    device("USB EHCI",0xfc880000,0x0c0320,250,NULL);
     ehci_cap[0][9]=4096;ehci_cap[1][8]=1;
     usb2_discover(dt);
     assert(ehci_count==1&&ehci_bus[0].slot==count&&ehci_bus[0].irq==247);
-    arm_count=count+2;ohci_count=ehci_count=0;
+    arm_count=count;ohci_count=ehci_count=0;
     ehci_cap[1][8]=0;
     usb2_discover(dt);
     assert(ehci_count==2&&ohci_count==2);
     assert(ehci_bus[1].slot==count+1&&ehci_bus[1].irq==250);
     arm_count=count;ohci_count=ehci_count=0;
-    puts("PASS both EHCI and OHCI pairs, gated clocks, PHY suspend, IRQs, ownership and halted handoff");
+    assert(!fdt_setprop_string(alt,peer,"status","disabled"));
+    usb2_access=0;
+    usb2_discover(alt);
+    assert(arm_count==count+3&&ehci_count==1&&ohci_count==1&&usb2_access==1);
+    arm_count=ARM_DEVICES-1;ehci_count=ohci_count=usb2_access=0;
+    usb2_discover(dt);
+    assert(arm_count==ARM_DEVICES&&!ehci_count&&!ohci_count&&!usb2_access);
+    arm_count=count;
+    puts("PASS EHCI/OHCI inventory, absent peer, full registry, gates, IRQs and idle handoff");
 }
 static void scan_usb(const void *dt,unsigned expected,unsigned accessed){
     unsigned first=arm_count;
@@ -147,7 +162,7 @@ static void check_hosts(const void *dt){
     usb_hosts(alt);
     assert(arm_count==count+3&&host_count==3&&!hosts[2].next_class);
     arm_count=count;host_count=0;
-    check_companions(dt);
+    check_companions(dt,alt);
     pmu[0x290/4]=saved;pmu[0x120/4]=idle;
     puts("PASS DWC3 clocks, resets, USB-C host handoff, isolation and independent IRQs");
 }
