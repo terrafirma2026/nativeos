@@ -12,6 +12,8 @@ gcc -E -nostdinc -I"$src/include" -I"$ub/include" -undef -D__DTS__ -x assembler-
 cc -I. -O2 -Wall -Werror -no-pie "$here/tree_test.c" -lfdt -o "$out/tree_test"
 cc -I. -O2 -Wall -Werror -no-pie tests/network/rtl8125_test.c -o "$out/rtl8125_test"
 "$out/rtl8125_test"
+cc -I. -O2 -Wall -Werror -no-pie tests/storage/dw_mmc_test.c -o "$out/dw_mmc_test"
+"$out/dw_mmc_test"
 trees=("$out/rk.dtb")
 if (($#)); then
     python3 -B - "$1" "$out/iso.dtb" <<'PY'
@@ -30,8 +32,9 @@ python3 -B "$here/check.py" "$out/opi5plus/native.img"
 if (($#)); then
     python3 -B "$here/install_test.py" "$1" "$out/opi5plus/native.img"
     python3 -B "$here/install_test.py" "$1" "$out/opi5plus/native.img" --emmc
+    python3 -B "$here/install_test.py" "$1" "$out/opi5plus/native.img" --sd
     python3 -B "$here/install_test.py" "$1" "$out/opi5plus/native.img" --nvme
-    # A separate virt firmware lets U-Boot discover the emulated SSD or eMMC,
+    # A separate virt firmware lets U-Boot discover the emulated SSD, eMMC or microSD,
     # execute its installed boot.scr and pass the workspace tag to Native.
     cp -a "$ub" "$out/uboot"
     (
@@ -52,4 +55,5 @@ if (($#)); then
     export NATIVE_ARM_VIRT_UBOOT="$out/uboot/u-boot.bin"
     python3 -B "$here/install_test.py" "$1" "$out/opi5plus/native.img" --nvme --all
     python3 -B "$here/install_test.py" "$1" "$out/opi5plus/native.img" --emmc --all
+    python3 -B "$here/install_test.py" "$1" "$out/opi5plus/native.img" --sd --all
 fi

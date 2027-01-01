@@ -38,6 +38,28 @@ class Targets(TestCase):
             with self.assertRaises(r.Refused):
                 r.disk_path("/dev/mmcblk0"+suffix,sd=True)
 
+    def test_sd(self):
+        disk = dict(self.disk,transport="sd",path="/dev/mmcblk0",size=4096*r.MIB)
+        path = self.root/"sys/dev/block"
+        path.mkdir(parents=True)
+        for address in ("fe2c0000.mmc","fe2e0000.mmc"):
+            host = self.root/address
+            block = host/"mmc_host/mmc0/mmc0:0001/block/mmcblk0"
+            (block/"device").mkdir(parents=True)
+            (path/"259:0").symlink_to(block)
+            (host/"driver").symlink_to(self.root/"dwmmc_rockchip")
+            csd = block/"device/csd"
+            for value in ("0"*32, "4"*31, "8"*32, "4"+"g"*31):
+                csd.write_text(value)
+                self.assertFalse(r.arm_target(disk,"OPI5PLUS"))
+            csd.write_text("4"+"a"*31)
+            self.assertEqual(r.arm_target(disk,"OPI5PLUS"),address=="fe2c0000.mmc")
+            self.assertFalse(r.arm_target(dict(disk,size=2048*r.MIB),"OPI5PLUS"))
+            self.assertFalse(r.arm_target(dict(disk,sector=4096),"OPI5PLUS"))
+            (host/"driver").unlink()
+            self.assertFalse(r.arm_target(disk,"OPI5PLUS"))
+            (path/"259:0").unlink()
+
     def test_m2(self):
         pci = self.root/"fe150000.pcie/pci0000:00/0000:00:00.0/0000:01:00.0"
         pci.mkdir(parents=True)

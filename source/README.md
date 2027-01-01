@@ -6,7 +6,7 @@ Both PC targets compile the same [storage, USB, audio and network drivers](boot/
 
 [Pi 4](boards/raspberry-pi-4/README.md) boots ARM64 from the same FAT partition as the PC UEFI loaders. It shares the desktop, timer queue, I/O tasks, xHCI and USB device binding with the PC builds. The [single-core desktop adapter](ui/adapters/foreground.h) serves Pi 4 and i686. ARM64 uses its own board discovery and interrupt controller.
 
-[Orange Pi 5 Plus](boards/orange-pi-5-plus/README.md) uses the same ARM64 desktop, allocator and xHCI engine. Its [board port](boards/orange-pi-5-plus/board.c) selects GICv3 and PSCI. Live and installed modes boot through existing U-Boot. Both ARM boards share the [workspace driver](boot/arm64/workspace.h). Pi 4 microSD and Orange Pi eMMC use one [SDHCI driver](drivers/storage/sd/sdhci.h) with separate card identification and board clocks.
+[Orange Pi 5 Plus](boards/orange-pi-5-plus/README.md) uses the same ARM64 desktop, allocator and xHCI engine. Its [board port](boards/orange-pi-5-plus/board.c) selects GICv3 and PSCI. Live and installed modes boot through existing U-Boot. Both ARM boards share the [workspace driver](boot/arm64/workspace.h). The [card driver](drivers/storage/sd/card.h) shares block transfers across [SDHCI](drivers/storage/sd/sdhci.h) on Pi 4 microSD and Orange Pi eMMC, and [DesignWare](drivers/storage/sd/dw_mmc.h) on Orange Pi microSD.
 
 ## Adding a built-in driver
 

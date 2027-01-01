@@ -1,16 +1,8 @@
 // One outstanding command. The interrupt can report FIFO and transfer
 // completion together, so retain all flags until the next command.
-static uintptr_t sd;
-static uint64_t card_sectors;
-static unsigned block_shift;
-static EngineChannel card_dma;
-// Keep the descriptor and staging page together in the uncached DMA pool.
-// A corrupt or timed-out controller can never write to a caller's stack.
-typedef struct {uint32_t attr,addr;uint8_t pad[4088],data[4096];} CardDma;
-static CardDma *adma;
 static volatile uint32_t sd_events;
-void sdhci_irq(uintptr_t base){
-    volatile uint32_t *status=(volatile uint32_t *)(base+0x30);
+static void sdhci_irq(void){
+    volatile uint32_t *status=(volatile uint32_t *)(sd+0x30);
     uint32_t flags=*status;
     *status=flags;
     sd_events|=flags;
@@ -25,8 +17,6 @@ static int sd_wait(unsigned mask){
     if(!rc)rc=park_probe(sd_result,&mask,&sd,ticks()+hz/2,hz/2);
     return rc==IO_DONE;
 }
-static inline uint32_t sd_get(unsigned off){return *(volatile uint32_t *)(sd+off);}
-static inline void sd_set(unsigned off,uint32_t v){*(volatile uint32_t *)(sd+off)=v;}
 enum { R1=26,R1B=27,R2=9,R3=2,DATA=32 };
 static int sd_command(unsigned cmd,unsigned arg,unsigned response,unsigned mode){
     if(sd_get(0x24)&((response&DATA)||response==R1B?3:1))return 0;
@@ -49,24 +39,20 @@ static int sd_clock(unsigned div){
     return 1;
 }
 // The Pi's SD host uses a bus alias. Preserve its interrupt-driven FIFO.
-// eMMC has a direct DMA window and supports ADMA2 with a 32-bit address.
-static int card_data(unsigned cmd,uint32_t arg,int wr,unsigned count,uint8_t *p){
+// Direct hosts use ADMA2 with a 32-bit descriptor address.
+static int sdhci_data(unsigned cmd,uint32_t arg,int wr,unsigned count,uint8_t *p){
     unsigned mode=wr?0:16,bytes=count*512;
-    uint32_t ticket=0;
     sd_set(4,512|(count<<16));
-    if(adma){
-        ticket=channel_begin(&card_dma,ticks()+hz);
-        if(!ticket)return 0;
-        if(wr)memcpy(adma->data,p,bytes);
-        adma->addr=(uintptr_t)adma->data;
-        adma->attr=(bytes<<16)|0x23; // valid, transfer, end
+    if(transfer){
+        transfer->desc[1]=(uintptr_t)transfer->data;
+        transfer->desc[0]=(bytes<<16)|0x23; // valid, transfer, end
         dma_release();
-        sd_set(0x58,(uintptr_t)adma);
+        sd_set(0x58,(uintptr_t)transfer);
         mode|=1;
         if(count>1)mode|=0x26; // multiple blocks, auto CMD12, block count
     }
     if(!sd_command(cmd,arg,R1|DATA,mode)||(sd_get(16)&0xfdf9a080))goto failed;
-    if(!adma){
+    if(!transfer){
         if(!sd_wait(wr?16:32))goto failed;
         for(unsigned i=0;i<512;i+=4){
             uint32_t data;
@@ -75,16 +61,9 @@ static int card_data(unsigned cmd,uint32_t arg,int wr,unsigned count,uint8_t *p)
         }
     }
     if(!sd_wait(2))goto failed;
-    if(adma){
-        dma_acquire();
-        if(!channel_retire(&card_dma,ticket))goto failed;
-        if(!wr)memcpy(p,adma->data,bytes);
-    }
     return 1;
 failed:
-    if(adma)channel_cancel(&card_dma,ticket);
     sd_set(0x38,0);
-    card_sectors=0;
     return 0;
 }
 static int emmc_identify(void){
@@ -122,38 +101,27 @@ static int sd_identify(void){
     uint32_t rca=sd_get(16)&0xffff0000;
     return rca&&command(7,rca,R1B)&&(!block_shift||command(16,512,R1));
 }
-static int sd_start(void){
+static int sdhci_start(void){
     int emmc=card.kind==CARD_EMMC;
-    sd=card.base;
-    if(!card_route()||(!emmc&&!(sd_get(0x24)&(1<<16))))return 0;
+    if(!card_route())return 0;
+    if(!emmc&&!(sd_get(0x24)&(1<<16)))return 0;
     sd_set(0x2c,1<<24);
     io_delay(ticks_ms(5));
     if(sd_get(0x2c)&(1<<24))return 0;
     unsigned caps=sd_get(0x40);
     unsigned mhz=card.prepare?card.prepare(sd):(caps>>8)&255;
-    if(emmc){
+    if(transfer){
         if(!mhz||!(caps&(1<<19)))return 0;
-        adma=dma_pages(0,2);
-        if(!dma_span32(adma,sizeof *adma))return 0;
     }else if(!mhz)mhz=200;
-    sd_set(0x28,0xf00|(adma?16:0));
+    sd_set(0x28,0xf00|(transfer?16:0));
     if(!sd_clock((mhz*5+3)/4))return 0;
     sd_set(0x30,~0u);
-    unsigned interrupts=adma?0x03ff0003:0x03ff0033;
+    unsigned interrupts=transfer?0x03ff0003:0x03ff0033;
     sd_set(0x34,interrupts);
     sd_set(0x38,interrupts);
     if(!command(0,0,0)||!(emmc?emmc_identify():sd_identify()))return 0;
+    if(card.kind==CARD_SDHC&&block_shift)return 0;
     if(!sd_clock(mhz<=25?0:(mhz+49)/50))return 0;
-    if(adma)arm_log("SDHCI ADMA2 ready\n");
-    return 1;
-}
-static int card_blocks(int wr,uint32_t first,unsigned count,uint8_t *p){
-    if(!p||!count||(uint64_t)first+count>card_sectors)return 0;
-    while(count){
-        unsigned n=adma?(count>8?8:count):1;
-        unsigned cmd=(wr?24:17)+(n>1);
-        if(!card_data(cmd,first<<block_shift,wr,n,p))return 0;
-        p+=512*n;first+=n;count-=n;
-    }
+    if(transfer)arm_log("SDHCI ADMA2 ready\n");
     return 1;
 }

@@ -1,5 +1,5 @@
 #pragma once
-enum {CARD_SD=1,CARD_EMMC=4};
+#include "../arm.h"
 typedef struct {
     uintptr_t base;
     unsigned irq,slot,kind;
@@ -7,4 +7,4 @@ typedef struct {
 } CardHost;
 extern CardHost card;
 int card_route(void);
-void sdhci_irq(uintptr_t base);
+void card_interrupt(void);

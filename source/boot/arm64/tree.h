@@ -2,6 +2,7 @@
 // PCI ranges are a separate address space. Do not treat them as CPU addresses.
 #include <libfdt.h>
 #include <string.h>
+#include "../../drivers/storage/arm.h"
 static uint64_t cells(const fdt32_t *p,int n){
     return n==2?((uint64_t)fdt32_to_cpu(p[0])<<32)|fdt32_to_cpu(p[1]):fdt32_to_cpu(p[0]);
 }
@@ -110,18 +111,21 @@ static inline unsigned tree_workspace(const void *dt,char disk_id[16]){
         if(n>=length)break;
         if(n>=sizeof key-1&&!memcmp(cmd,key,sizeof key-1)){
             const char *v=cmd+sizeof key-1;
-            if(workspace){workspace=0;break;}
-            if(n==sizeof key+1&&!memcmp(v,"sd",2))workspace=1;
-            else if((n==sizeof key+19&&!memcmp(v,"usb-",4))||
-                    (n==sizeof key+20&&(!memcmp(v,"nvme-",5)||!memcmp(v,"emmc-",5)))){
-                workspace=v[0]=='u'?2:v[0]=='n'?3:4;
+            if(workspace)return 0;
+            int size=n-(sizeof key-1);
+            if(size==2&&!memcmp(v,"sd",2))workspace=CARD_SD;
+            else{
+                if(size==19&&!memcmp(v,"sd-",3))workspace=CARD_SDHC;
+                else if(size==20&&!memcmp(v,"usb-",4))workspace=ARM_USB;
+                else if(size==21&&!memcmp(v,"nvme-",5))workspace=ARM_NVME;
+                else if(size==21&&!memcmp(v,"emmc-",5))workspace=CARD_EMMC;
+                else return 0;
                 memcpy(disk_id,cmd+n-16,16);
                 for(unsigned j=0;j<16;j++){
                     char c=disk_id[j];
-                    if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))workspace=0;
+                    if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return 0;
                 }
-                if(!workspace)break;
-            }else break;
+            }
         }
         if(!cmd[n])break;
         cmd+=n+1;length-=n+1;

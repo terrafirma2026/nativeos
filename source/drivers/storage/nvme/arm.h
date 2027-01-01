@@ -3,7 +3,7 @@
 static inline int storage_nvme(void){return board_nvme.mmio!=0;}
 static inline UINT64 nv_first_lba(void){return DATA_LBA;}
 static int lab_range(uint64_t lba,unsigned n){
-    return persistent==3&&n&&lba<data_blocks&&n<=data_blocks-lba;
+    return persistent==ARM_NVME&&n&&lba<data_blocks&&n<=data_blocks-lba;
 }
 static inline void nv_rearm_irq(void);
 #include "controller.h"

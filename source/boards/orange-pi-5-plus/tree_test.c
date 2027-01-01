@@ -16,12 +16,13 @@ static uint32_t ts[256],pwm[4],pmuclk[1024],mux3,pull3,gpio3[5];
 static unsigned sensor_reads,sensor_writes,pwm_writes,no_alarm;
 static uint32_t dbi[16],pcie[256],smmu[32],atu[0x224/4],config[1024];
 static unsigned changed,domain,emmc_writes;
-static uint32_t emmc[0x814/4];
+static uint32_t emmc[0x814/4],scmi[64];
 static uint64_t now,hz=1000;
 static uint64_t arm_ticks(void){return now;}
 static void arm_display_changed(void){changed++;}
 static uint32_t *mock_reg(uintptr_t addr){
     assert(!(addr&3));
+    if(addr-0x10f000<sizeof scmi)return scmi+(addr-0x10f000)/4;
     if(addr-0xfe2e0000<sizeof emmc)return emmc+(addr-0xfe2e0000)/4;
     if(addr-0xfdee0000<sizeof input)return input+(addr-0xfdee0000)/4;
     if(addr-0xfd5f8078<8)return mux_d+(addr-0xfd5f8078)/4;
@@ -57,6 +58,7 @@ static uint32_t *mock_reg(uintptr_t addr){
 }
 static void write32(uintptr_t addr,uint32_t value){
     uint32_t *r=mock_reg(addr),mask=value>>16;
+    if(addr-0x10f000<sizeof scmi){*r=value;return;}
     if(addr-0xfe2e0000<sizeof emmc){*r=value;emmc_writes++;return;}
     if(addr-0xfdee0000<sizeof input){
         input_writes++;
@@ -103,7 +105,7 @@ static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,con
 }
 volatile uint64_t usb_irqs;
 static int route_fail;
-static int gic_route(unsigned id,int on){if(route_fail)return 0;return id==237||id==210||id==211||(id==429&&!no_alarm)||id==253||id==310||id==392||id==393;}
+static int gic_route(unsigned id,int on){if(route_fail)return 0;return id==235||id==237||id==210||id==211||(id==429&&!no_alarm)||id==253||id==310||id==392||id==393;}
 static unsigned read32(uintptr_t addr){
     if(addr-0xfdee0000<sizeof input)input_reads++;
     if(addr-0xfec00000<sizeof ts)sensor_reads++;
@@ -198,9 +200,54 @@ static void check_hdmi(void *dt){
 #include "capture_test.h"
 #include "drivers/storage/sd/platform.h"
 static unsigned host_irqs;
-void sdhci_irq(uintptr_t base){assert(base==0xfe2e0000);host_irqs++;}
+void card_interrupt(void){assert(card.base==0xfe2e0000||card.base==0xfe2c0000);host_irqs++;}
+static void arm_log(const char *line){(void)line;}
+static unsigned scmi_calls,scmi_fault;
+static int arm_smccc(unsigned fn,uint64_t a,uint64_t b,uint32_t *word){
+    assert(fn==0x82000010&&!a&&!b&&!word&&!(scmi[1]|scmi[4]));
+    assert(scmi[5]==8&&(scmi[6]&0x3ffff)==0x5003&&(scmi[7]==23||scmi[7]==9));
+    scmi_calls++;
+    scmi[1]=scmi_fault==1?3:1;
+    scmi[5]=scmi_fault==2?8:28;
+    if(scmi_fault==3)scmi[6]^=1u<<18;
+    scmi[8]=scmi_fault!=scmi[7];
+    scmi[7]=scmi_fault==4?-1:0;
+    return scmi_fault==5?-1:0;
+}
 #include "drivers/storage/sd/arm.h"
 #include "drivers/storage/sd/rk3588.h"
+static void check_sd(const void *dt){
+    unsigned count=arm_count;
+    hw.psci=1;
+    card=(CardHost){0};
+    scmi_calls=0;
+    pmu[0x290/4]=0;
+    rk_sd(dt,CARD_SDHC);
+    assert(!card.base&&arm_count==count+1&&!scmi_calls);
+    arm_count=count;
+    pmu[0x290/4]=1u<<26;
+    rk_sd(dt,CARD_EMMC);
+    assert(!card.base&&arm_count==count+1&&!scmi_calls);
+    arm_count=count;
+    scmi[1]=0;
+    rk_sd(dt,CARD_SDHC);
+    assert(!card.base&&!scmi_calls);
+    unsigned errors[]={1,2,3,4,5,9,23};
+    for(unsigned i=0;i<sizeof errors/sizeof *errors;i++){
+        scmi[1]=1;scmi_fault=errors[i];arm_count=count;
+        rk_sd(dt,CARD_SDHC);
+        assert(!card.base&&arm_count==count+1);
+    }
+    scmi[1]=1;scmi_fault=scmi_calls=0;arm_count=count;
+    rk_sd(dt,CARD_SDHC);
+    assert(scmi_calls==2&&card.base==0xfe2c0000&&card.kind==CARD_SDHC);
+    pmu[0x290/4]|=1u<<23;
+    rk_card(dt,CARD_SDHC);
+    assert(arm_count==count+2&&card.slot==count&&card.kind==CARD_SDHC);
+    assert(card_route()&&card_irq(235)&&!card_irq(237));
+    arm_count=count;
+    puts("PASS SD host selection, PMU, SCMI clocks, failed or stale responses and GIC routing");
+}
 static void check_emmc(const void *dt){
     unsigned count=arm_count;
     emmc_writes=host_irqs=0;
@@ -212,13 +259,15 @@ static void check_emmc(const void *dt){
     card=(CardHost){0};
     for(unsigned i=0;i<sizeof denied/sizeof *denied;i++){
         *denied[i].reg^=denied[i].mask;
-        rk_card(dt);
+        rk_card(dt,CARD_EMMC);
         assert(!card.base&&arm_count==count+1&&!card_route()&&!emmc_writes);
         *denied[i].reg^=denied[i].mask;
         arm_count=count;
     }
-    rk_card(dt);
+    rk_card(dt,CARD_EMMC);
     assert(card.kind==CARD_EMMC&&card.base==0xfe2e0000&&card.slot==count&&!emmc_writes);
+    rk_sd(dt,CARD_EMMC);
+    assert(arm_count==count+2&&card.slot==count&&card.kind==CARD_EMMC);
     route_fail=1;assert(!card_route());route_fail=0;
     assert(card_route()&&!card_irq(236)&&card_irq(237)&&host_irqs==1);
     cru[0x300/4+77]=0x3f42;
@@ -325,13 +374,18 @@ int main(int argc,char **argv){
     check_vop(dt);
     check_pcie(dt);
     check_emmc(dt);
+    check_sd(dt);
     check_thermal(dt);
     assert(!simplefb(dt).pixels);
     int chosen=fdt_path_offset(dt,"/chosen");
     char tag[16];
     assert(!fdt_setprop_string(dt,chosen,"bootargs","native.workspace=nvme-0123456789abcdef"));
-    assert(tree_workspace(dt,tag)==3&&!memcmp(tag,"0123456789abcdef",16));
+    assert(tree_workspace(dt,tag)==ARM_NVME&&!memcmp(tag,"0123456789abcdef",16));
     assert(!fdt_setprop_string(dt,chosen,"bootargs","native.workspace=nvme-0123456789abcdef native.workspace=sd"));
+    assert(!tree_workspace(dt,tag));
+    assert(!fdt_setprop_string(dt,chosen,"bootargs","native.workspace=sd-0123456789abcdef"));
+    assert(tree_workspace(dt,tag)==CARD_SDHC&&!memcmp(tag,"0123456789abcdef",16));
+    assert(!fdt_setprop_string(dt,chosen,"bootargs","native.workspace=sd-0123456789abcdef native.workspace=sd"));
     assert(!tree_workspace(dt,tag));
     assert(!fdt_setprop_string(dt,chosen,"bootargs","native.workspace=emmc-0123456789abcdef"));
     assert(tree_workspace(dt,tag)==CARD_EMMC&&!memcmp(tag,"0123456789abcdef",16));

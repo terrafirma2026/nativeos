@@ -92,15 +92,24 @@ def arm_target(info, board):
     bus = info["transport"]
     if info["sector"] != 512 or not 256*MIB <= info["size"] <= 1<<41:
         return False
-    if bus == "sd":
-        return board=="PI4"
-    if bus == "emmc":
+    if bus == "sd" and board=="PI4":
+        return True
+    if bus in ("emmc","sd"):
         if board!="OPI5PLUS" or info["size"]<=2*(1<<30):
             return False
-        # Only the user area on the soldered bus or the matching QEMU slot.
+        # The two card controllers have different DMA engines. Only the
+        # selected host can supply a workspace. Exclude add-in readers.
         path = Path("/sys/dev/block", info["maj:min"]).resolve()
-        return any((p.name=="fe2e0000.mmc" and (p/"driver").resolve().name=="sdhci-dwcmshc")
-                   or (p.name=="0000:00:03.0" and (p/"driver").resolve().name=="sdhci-pci"
+        if bus=="sd":
+            # High capacity cards use sector addresses. CSD v1 uses bytes.
+            csd=(path/"device/csd").read_text().strip()
+            if not re.fullmatch(r"[4-7][0-9a-fA-F]{31}",csd):
+                return False
+            host, driver, slot = "fe2c0000.mmc", "dwmmc_rockchip", "0000:00:04.0"
+        else:
+            host, driver, slot = "fe2e0000.mmc", "sdhci-dwcmshc", "0000:00:03.0"
+        return any((p.name==host and (p/"driver").resolve().name==driver)
+                   or (p.name==slot and (p/"driver").resolve().name=="sdhci-pci"
                        and any((a/"driver").resolve().name=="pci-host-generic" for a in p.parents))
                    for p in path.parents)
     if bus == "usb":

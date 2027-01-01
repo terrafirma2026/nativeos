@@ -77,15 +77,14 @@ static void board_start(const void *dt){
     memory();
     if(!gic_start()||!gic_route(hw.uart_irq,1)){arm_log("GIC unavailable\n");return;}
     uart_start();
-    arm_nvme_discover(dt,workspace==3);
+    arm_nvme_discover(dt,workspace==ARM_NVME);
 #ifndef ARM_VIRT_TEST
     rk_ethernet(dt,rtl_attach);
-    rk_card(dt);
+    rk_card(dt,workspace);
+    rk_sd(dt,workspace);
 #else
-    if(virt_pci(3,0x080501,0x12000000))
-        card_register((CardHost){.base=0x12000000,.irq=38,.kind=CARD_EMMC});
+    virt_cards(workspace);
 #endif
-    if(card.base)arm_log("eMMC controller detected\n");
     thermal_start(dt);
     hdmi_start();
     rx_attach(dt);

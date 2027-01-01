@@ -32,7 +32,7 @@ static void inventory(const void *dt){
     device("SoC temperature",hw.avs,0x118000,0,"AVS");
     if(arm_temperature())arm_log("Thermal sensor ready\n");
     device("VideoCore mailbox",hw.mbox,0x030000,0,"VideoCore");
-    card_register((CardHost){.base=hw.sd,.irq=hw.sd_irq,.kind=CARD_SD});
+    card_register((CardHost){.base=hw.sd,.irq=hw.sd_irq,.kind=CARD_SD},hw.workspace);
     pi_controller=arm_count;
     device("USB OTG",hw.usb,0x0c0380,hw.usb_irq,NULL);
     device("Broadcom GENET",hw.genet,0x020000,hw.genet_irq,NULL);
