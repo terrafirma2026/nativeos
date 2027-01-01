@@ -13,12 +13,13 @@ static uint32_t mc[0x2800/4];
 static unsigned mc_reads,mc_writes,mc_route,mc_drop,mc_carry;
 static unsigned mc_fail,mc_updates,mc_bells;
 static uint32_t i2c7[0x220/4],sai[16],dma0[1024],audio_routes;
-static void gic_mask(unsigned id){if(id==118||id==119){audio_routes&=~(1u<<(id-118));return;}assert(id>=124&&id<=126);mc_route&=~(1u<<(126-id));}
+static uint32_t sai7[16],dma2[1024],digital_routes;
+static void gic_mask(unsigned id){if(id==122||id==123){digital_routes&=~(1u<<(id-122));return;}if(id==118||id==119){audio_routes&=~(1u<<(id-118));return;}assert(id>=124&&id<=126);mc_route&=~(1u<<(126-id));}
 static uint32_t tx[2][0x3030/4],tx_vo[10],ddc_mux[3];
 static unsigned tx_access;
 static uint32_t txphy[2][0x800],phygrf[2][33];
 static uint32_t input[0x6000/4],mux_d[2],vo_grf;
-static uint8_t edid[128];
+static uint8_t edid[256];
 static unsigned input_reads,input_writes,edid_bytes,phy_writes;
 static uint32_t ts[256],pwm[4],pmuclk[1024],mux3,pull3,gpio3[6],gpio4[64],pads[0x10000/4],drop_pad;
 static unsigned sensor_reads,sensor_writes,pwm_writes,no_alarm;
@@ -48,6 +49,14 @@ static uint32_t *mock_reg(uintptr_t addr){
     if(addr-0xfec90000<sizeof i2c7){
         assert(!(cru[0x828/4]&16384)&&!(cru[0x82c/4]&64));
         return i2c7+(addr-0xfec90000)/4;
+    }
+    if(addr-0xfddf8000<sizeof sai7){
+        assert(!(cru[0x8f0/4]&1)&&(pmu[0x290/4]&(1<<18)));
+        return sai7+(addr-0xfddf8000)/4;
+    }
+    if(addr-0xfed10000<sizeof dma2){
+        assert(!(cru[0x828/4]&128));
+        return dma2+(addr-0xfed10000)/4;
     }
     if(addr-0xfe470000<sizeof sai){
         assert(!(cru[0x81c/4]&17)&&(pmu[0x290/4]&(1<<19)));
@@ -157,10 +166,22 @@ static void write32(uintptr_t addr,uint32_t value){
     }
     uint32_t *r=mock_reg(addr),mask=value>>16;
     if(addr==drop_pad)return;
-    if(addr==0xfd7c0364||addr==0xfd7c036c){*r=value;return;}
+    if(addr==0xfd7c052c||addr==0xfd7c0364||addr==0xfd7c036c){*r=value;return;}
     if(addr-0xfec90000<sizeof i2c7){
         if(addr==0xfec9001c)*r&=~value;else *r=value;
         return;
+    }
+    if(addr-0xfddf8000<sizeof sai7){
+        if(addr==0xfddf8014){sai7[6]&=~((value&0x40004)>>1);value&=~0x40004u;}
+        *r=value;return;
+    }
+    if(addr-0xfed10000<sizeof dma2){
+        if(addr==0xfed1002c)dma2[9]=dma2[10]=0;
+        if(addr==0xfed10d04){
+            if(dma2[0xd08/4]==0xa20000){assert(digital_routes==7);dma2[64]=7;}
+            else {assert(dma2[0xd08/4]==0x10001);dma2[64]=0;}
+        }
+        *r=value;return;
     }
     if(addr-0xfe470000<sizeof sai){
         if(addr==0xfe470014){sai[6]&=~((value&0x40004)>>1);value&=~0x40004u;}
@@ -216,7 +237,7 @@ static void write32(uintptr_t addr,uint32_t value){
         if(off==0x4410){input[0x4430/4]&=~value;return;}
         if(off==0x4428&&(value&128))edid_bytes=0;
         if(off==0x4424){
-            assert(input[0x4428/4]==0xd0&&edid_bytes<128);
+            assert(input[0x4428/4]==0xd0&&edid_bytes<sizeof edid);
             edid[edid_bytes++]=value;
         }
         if(off==0xf0){
@@ -276,6 +297,11 @@ static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,con
 volatile uint64_t usb_irqs;
 static int route_fail,ir_route;
 static int gic_route(unsigned id,int on){if(route_fail)return 0;
+    if(id==122||id==123||id==219){
+        unsigned bit=id==219?4:1u<<(id-122);
+        if(on)digital_routes|=bit;else digital_routes&=~bit;
+        return 1;
+    }
     if(id==118||id==119||id==212||id==356){
         unsigned bit=id==356?8:id==212?4:1u<<(id-118);
         if(on)audio_routes|=bit;else audio_routes&=~bit;
@@ -346,6 +372,7 @@ unsigned ohci_count;
 #include "thermal_test.h"
 #include "ir_test.h"
 static void check_capture(void);
+static void check_hdmi_audio(void *dt);
 #include "rx_test.h"
 #include "ddc_test.h"
 static void check_hdmi(void *dt){
@@ -443,6 +470,7 @@ void card_interrupt(void){assert(card.base==0xfe2e0000||card.base==0xfe2c0000);h
 static void arm_log(const char *line){(void)line;}
 #include "rtc_test.h"
 #include "audio_test.h"
+#include "hdmi_audio_test.h"
 static unsigned scmi_calls,scmi_fault;
 static int arm_smccc(unsigned fn,uint64_t a,uint64_t b,uint32_t *word){
     if(fn==0x84000050)return -1;

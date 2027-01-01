@@ -10,7 +10,7 @@ Start with [the registry](registry.h) to match a PCI device, [binding](bind.h) t
 | Network adapters | [Ethernet](network/ethernet), [Wi-Fi](network/wifi) | [Network](../tests/network), [Wi-Fi](../tests/wifi) |
 | USB | [Host](usb/host), [xHCI](usb/xhci), [DWC3](usb/dwc3), [device mode](usb/DEVICE.md), [classes](usb/classes) | [USB](../tests/usb) |
 | Graphics | [Display drivers](gpu/README.md), [Intel](gpu/intel) | [Graphics](../tests/gpu) |
-| Audio | [HD Audio](audio/README.md), [USB audio](usb/classes/audio), [RK3588 I²S](audio/rk3588.h), [ES8388](audio/es8388.h) | [Audio](../tests/audio), [Orange Pi](../boards/orange-pi-5-plus/audio_test.h) |
+| Audio | [HD Audio](audio/README.md), [USB audio](usb/classes/audio), [RK3588 I²S](audio/rk3588.h), [HDMI input](audio/rk3588_hdmi.h), [ES8388](audio/es8388.h) | [Audio](../tests/audio), [Orange Pi](../boards/orange-pi-5-plus/audio_test.h) |
 | DMA | [PL330](dma/pl330.h) | [Sequencer](../tests/dma) |
 | Input | [PS/2 and input routing](input), [USB HID](usb/classes/hid), [NEC infrared](input/nec.h) | [Input and hot-plug](../tests/usb), [Orange Pi remote](../boards/orange-pi-5-plus/ir_test.h) |
 | ARM interrupts and serial | [GICv2](board/gicv2.h), [GICv3](board/gicv3.h), [UART](board/arm_serial.h), [xHCI routing](usb/xhci/arm_irq.h) | [ARM64 runtime and tests](../boot/arm64/README.md) |

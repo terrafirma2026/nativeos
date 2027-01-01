@@ -60,6 +60,7 @@ static void check_rx(void *dt){
     assert(rx.phase==RX_VIDEO&&rx.timing.hsync_start==2008&&rx.timing.vsync_end==1089);
     assert(!strcmp(board_hdmi(0),"HDMI IN 1920x1080 60 Hz"));
     check_capture();
+    check_hdmi_audio(dt);
     input[0x4458/4]|=128;
     rx_fire(0x5010,16);rx_expire();
     assert(!rx.timing.width&&strstr(rx.status,"progressive"));

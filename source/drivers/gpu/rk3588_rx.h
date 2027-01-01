@@ -6,7 +6,7 @@ enum { RX_OFF, RX_WAIT, RX_LOW, RX_BASE, RX_RESET, RX_SELECT, RX_SRAM, RX_PROGRA
        RX_POWER, RX_ENABLE, RX_LINK, RX_MEASURE, RX_VIDEO, RX_FAILED };
 static struct {
     uintptr_t base;
-    unsigned phase,step,attached,low,direct,pins;
+    unsigned phase,step,attached,low,direct,pins,audio;
     volatile unsigned event;
     volatile uint64_t due;
     GpuTiming timing;
@@ -150,9 +150,9 @@ const char *board_hdmi(int action){
 }
 
 // NativeOS RGB sink. EDID 1.4 detailed timings are 1080p60 and 720p60.
-// No audio or protected-content capabilities are advertised.
+// Only offer stereo LPCM when the I2S7 input route is present.
 static void rx_edid(void){
-    static const uint8_t data[127]={
+    static const uint8_t data[126]={
         0,255,255,255,255,255,255,0,0x38,0x33,1,0,0,0,0,0,1,36,1,4,
         0xa2,0,0,120,6,0xee,0x91,0xa3,0x54,0x4c,0x99,0x26,0x0f,0x50,0x54,
         0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
@@ -161,10 +161,19 @@ static void rx_edid(void){
         0,0,0,252,0,'N','a','t','i','v','e','O','S',' ','R','X',10,' ',
         0,0,0,16
     };
-    unsigned sum=0;
+    // CTA video modes, stereo LPCM 48 kHz / 16 bits, front speakers,
+    // HDMI vendor block. Leave Basic Audio clear (no 32 or 44.1 kHz).
+    static const uint8_t cta[127]={2,3,21,0,0x42,0x90,4,0x23,9,4,1,
+        0x83,1,0,0,0x65,3,12,0,0x10,0};
     rx_set(0x4428,511,0xd0);
-    for(unsigned i=0;i<sizeof data;i++){rx_write(0x4424,data[i]);sum+=data[i];}
-    rx_write(0x4424,(-sum)&255);
+    for(unsigned block=0;block<=rx.audio;block++){
+        unsigned sum=0;
+        for(unsigned i=0;i<127;i++){
+            unsigned v=block?cta[i]:i==126?rx.audio:data[i];
+            rx_write(0x4424,v);sum+=v;
+        }
+        rx_write(0x4424,(-sum)&255);
+    }
     rx_set(0x4428,0x180,0);
 }
 // Each PHY write advances on its own completion interrupt.

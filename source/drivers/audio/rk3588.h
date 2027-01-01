@@ -1,4 +1,4 @@
-// The analog codec and PL330 channel share one direction at a time.
+// The sound router owns one onboard stream. Each route selects its PL330.
 // Device interrupts signal work. Only the foreground owns DMA pages.
 #include "pcm.h"
 #include "drivers/dma/pl330.h"
@@ -17,8 +17,13 @@ static struct {
     volatile unsigned phase,xrun,fault;
 } au;
 #include "rk3588_wiring.h"
+#include "rk3588_hdmi.h"
+static inline int audio_hdmi(void){return au.route==BOARD_HDMI_ROUTE;}
+static inline Pl330 *audio_dma(void){return audio_hdmi()?&hai.dma:&au.dma;}
 int board_audio_ready(void){return au.bus.mhz&&!au.fault&&!channel_draining(&au.dma.channel);}
-unsigned board_audio_inputs(void){return board_audio_ready()?au.inputs:0;}
+unsigned board_audio_inputs(void){
+    return (board_audio_ready()?au.inputs:0)|(rx.audio?1u<<BOARD_HDMI_ROUTE:0);
+}
 int board_audio_result(void){return au.done;}
 unsigned board_audio_peak(void){
     if(au.done==2)au.done=0;
@@ -30,8 +35,17 @@ static void audio_amp_enable(int on){
     rk_bits(port,bit,on?bit:0);
 }
 static void audio_release(void){
-    if(au.input&&channel_live(&au.dma.channel)&&!pl330_end(&au.dma,1))au.done=-1;
-    if(au.area&&!channel_busy(&au.dma.channel)){
+    Pl330 *d=audio_dma();
+    if(au.input&&channel_live(&d->channel)&&!pl330_end(d,1))au.done=-1;
+    if(audio_hdmi()&&hai.dma.base){
+        gic_route(219,0);gic_route(123,0);gic_route(122,0);
+        if(channel_busy(&d->channel)){
+            // A failed DMAC2 stop cannot return pages to the allocator,
+            // but it must not prevent the independent DMAC0 from running.
+            rx.audio=0;hai.fenced=au.area;au.area=NULL;
+        }else hdmi_audio_restore();
+    }
+    if(au.area&&!channel_busy(&d->channel)){
         arm_dma_free(au.area);
         au.area=NULL;
     }
@@ -50,6 +64,21 @@ static void audio_power_down(void){
 }
 static void audio_end(int status){
     if(au.phase==AU_CANCEL||au.phase==AU_OFF)return;
+    if(audio_hdmi()){
+        au.done=status;au.xrun=au.peak=au.scanned=0;
+        if(au.phase==AU_IDLE){audio_release();return;}
+        rx_write(0x464,0);
+        rx_set(0x24,HDMI_AUDIO_EN,0);
+        rx_set(0x480,2,0);
+        write32(SA7+0x14,0x40004);
+        write32(SA7+0x10,0);
+        write32(SA7+0x1c,0);
+        pl330_halt(&hai.dma);
+        write32(SA7+0x20,2);
+        au.phase=AU_OFF;
+        au.due=channel_deadline(arm_ticks(),hz/1000);
+        return;
+    }
     if(au.pins&&!au.input)audio_amp_enable(0);
     if(au.phase==AU_RUN||au.phase==AU_DRAIN){
         write32(I2S_BASE+0x14,0x40004);
@@ -73,13 +102,16 @@ void board_audio_stop(void){
     au.done=0;
 }
 int16_t *board_audio_buffer(unsigned input,unsigned route){
-    if(!board_audio_ready()||route>1||(input&&!(au.inputs&(1u<<route)))||
-       au.phase!=AU_IDLE||au.area||!rk_powered(RK_AUDIO)||!rk_clocks(7,17)||
+    if(au.phase!=AU_IDLE||au.area||route>BOARD_HDMI_ROUTE)return NULL;
+    if(route==BOARD_HDMI_ROUTE){
+        if(!input||!rx.audio||!hdmi_audio_live())return NULL;
+    }else if(!board_audio_ready()||(input&&!(au.inputs&(1u<<route)))||
+       !rk_powered(RK_AUDIO)||!rk_clocks(7,17)||
        !audio_idle()||!audio_pins()||!rk_clocks(7,0xf1)||(input&&!audio_rx_pins()))return NULL;
     au.route=route;
     au.input=input;
     unsigned pages=((input?RX_BYTES:AUDIO_BYTES)+PL330_PROGRAM+4095)/4096;
-    au.area=arm_dma_pages(au.slot,pages);
+    au.area=arm_dma_pages(audio_hdmi()?hai.slot:au.slot,pages);
     if(!au.area)return NULL;
     if(!dma_span32(au.area,pages*4096)){audio_end(0);return NULL;}
     return (int16_t *)(au.area+PL330_PROGRAM);
@@ -95,19 +127,31 @@ static int audio_configure(unsigned step){
     return 0;
 }
 int board_audio_start(void){
-    if(!au.area||au.phase!=AU_IDLE||channel_busy(&au.dma.channel))return 0;
+    if(!au.area||au.phase!=AU_IDLE||channel_busy(&audio_dma()->channel))return 0;
     au.done=0;
+    if(audio_hdmi())return hdmi_audio_open();
     au.phase=AU_SETUP;
     return audio_configure(0);
 }
 static int audio_irq(unsigned id){
+    if(hai.dma.base&&!hai.fenced&&(id==122||id==123||id==219)){
+        if(id==219){
+            if(read32(SA7+0x18)&0x20000){
+                write32(SA7+0x14,0x40004);
+                if(au.phase==AU_RUN)au.xrun=1;
+            }
+        }else if(pl330_irq(&hai.dma)&&hai.dma.result<0){
+            gic_mask(122);gic_mask(123);
+        }
+        return 1;
+    }
     if(!au.bus.base)return 0;
     if(id==au.bus.irq)return rk_i2c_irq(&au.bus,id);
     if(!au.dma.base)return 0;
     if(id==212){
         if(read32(I2S_BASE+0x18)&(au.input?0x20000:2)){
             write32(I2S_BASE+0x14,0x40004);
-            if(au.phase==AU_RUN)au.xrun=1;
+            if(!audio_hdmi()&&au.phase==AU_RUN)au.xrun=1;
         }
         return 1;
     }
@@ -120,22 +164,36 @@ static int audio_irq(unsigned id){
     if(!au.input||au.fault)write32(I2S_BASE+0x14,0x40004);
     return 1;
 }
+static void audio_receive(uintptr_t port,unsigned request){
+    write32(port+4,0x01c8000f); // SDI0, 16-bit stereo
+    if(!pl330_start(audio_dma(),au.area,au.area+PL330_PROGRAM,RX_BYTES,
+                    port+0x28,request,PL330_RX_RING,au.due)){audio_end(-1);return;}
+    au.phase=AU_RUN;
+    write32(port+0x14,0x20000);
+    write32(port+0x10,0x010f0000);
+    write32(port+0x1c,audio_hdmi()?2:3);
+}
 static void audio_transfer(void){
+    au.due=channel_deadline(arm_ticks(),hz/4);
+    if(audio_hdmi()){
+        rx_write(0x464,0);
+        rx_write(0x468,128);
+        rx_write(0x46c,0x200160);
+        rx_write(0x470,0x80178);
+        write32(SA7+8,0x08003f3f); // 64-bit frames, RX consumes external clocks
+        write32(SA7+0x14,0x40004);
+        audio_receive(SA7,HDMI_RX_REQ);
+        if(au.phase==AU_RUN){
+            rx_set(0x480,2,2);
+            rx_set(0x24,HDMI_AUDIO_EN,HDMI_AUDIO_EN);
+        }
+        return;
+    }
     write32(I2S_BASE,0x7200000f); // 16-bit, stereo, I2S
     write32(I2S_BASE+8,0x10003f3f); // TX clock drives 64 bit frames
     write32(I2S_BASE+0x38,0x303); // 12.288 MHz / 4
     write32(I2S_BASE+0x14,0x40004);
-    au.due=channel_deadline(arm_ticks(),hz/4);
-    if(au.input){
-        write32(I2S_BASE+4,0x01c8000f); // SDI0, 16-bit stereo
-        if(!pl330_start(&au.dma,au.area,au.area+PL330_PROGRAM,RX_BYTES,
-                        I2S_BASE+0x28,1,PL330_RX_RING,au.due)){audio_end(-1);return;}
-        au.phase=AU_RUN;
-        write32(I2S_BASE+0x14,0x20000);
-        write32(I2S_BASE+0x10,0x010f0000);
-        write32(I2S_BASE+0x1c,3);
-        return;
-    }
+    if(au.input){audio_receive(I2S_BASE,1);return;}
     if(!pl330_start(&au.dma,au.area,au.area+PL330_PROGRAM,AUDIO_BYTES,I2S_BASE+0x24,0,0,au.due)){
         audio_end(-1);return;
     }
@@ -148,13 +206,15 @@ static void audio_transfer(void){
 }
 static void audio_meter(uint64_t now){
     const uint8_t *base=au.area+PL330_PROGRAM;
-    if(au.dma.result){
-        int half=pl330_period(&au.dma,base,RX_BYTES);
+    Pl330 *dma=audio_dma();
+    if(dma->result){
+        if(audio_hdmi()&&!hdmi_audio_period()){audio_end(-1);return;}
+        int half=pl330_period(dma,base,RX_BYTES);
         if(half<0){audio_end(-1);return;}
         au.half=half;
         au.maximum=au.scanned=0;
         au.due=channel_deadline(now,hz/4);
-        channel_arm(&au.dma.channel,au.due);
+        channel_arm(&dma->channel,au.due);
     }
     // One bounded slice per turn. A newer period supersedes unfinished work.
     const volatile int16_t *data=(const volatile int16_t *)base+au.half*RX_SAMPLES;
@@ -162,21 +222,26 @@ static void audio_meter(uint64_t now){
     if(peak>au.maximum)au.maximum=peak;
     if((au.scanned+=RX_SLICE)==RX_SAMPLES){
         au.scanned=0;
-        if(pl330_period_valid(&au.dma)){au.peak=au.maximum;au.done=2;}
+        if(pl330_period_valid(dma)){au.peak=au.maximum;au.done=2;}
     }
 }
 static inline int audio_pending(void){
-    return au.bus.result||au.xrun||au.scanned||(au.phase==AU_RUN&&au.dma.result)||
-           (au.phase==AU_DRAIN&&au.dma.result<0);
+    return au.bus.result||au.xrun||au.scanned||(au.phase==AU_RUN&&audio_dma()->result)||
+           (au.phase==AU_DRAIN&&audio_dma()->result<0);
 }
 static void audio_step(void){
     if(!au.due)return;
     uint64_t now=arm_ticks();
     int timeout=(int64_t)(now-au.due)>=0;
-    if((au.phase==AU_RUN||au.phase==AU_DRAIN)&&au.dma.result<0){audio_end(-1);return;}
+    if(audio_hdmi()){
+        if(au.phase==AU_OFF){if(timeout)audio_release();return;}
+        if(!hdmi_audio_live()){audio_end(-1);return;}
+        if(au.phase==AU_SETTLE){if(timeout)audio_transfer();return;}
+    }
+    if((au.phase==AU_RUN||au.phase==AU_DRAIN)&&audio_dma()->result<0){audio_end(-1);return;}
     if(au.phase==AU_RUN){
         if(au.xrun||timeout){audio_end(-1);return;}
-        if(au.dma.result||au.scanned){
+        if(audio_dma()->result||au.scanned){
             if(au.input){audio_meter(now);return;}
             au.phase=AU_DRAIN;
             au.due=channel_deadline(now,hz/500);

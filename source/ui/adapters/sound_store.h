@@ -15,8 +15,12 @@ static int sound_choice_valid(const SoundChoice *p,unsigned in){
     if(p->level>100||p->muted>1||(in&&!p->muted)||p->bdf>65535||
        !p->controller||p->controller==~0u||!p->device||p->device==~0u)return 0;
 #ifdef BOARD_I2S
-    if(p->kind==SOUND_I2S)return !p->bdf&&!p->port&&p->route<2&&
-        p->controller==BOARD_AUDIO_CONTROLLER&&p->device==BOARD_AUDIO_CODEC;
+    if(p->kind==SOUND_I2S){
+        if(p->bdf||p->port)return 0;
+        if(in&&p->route==BOARD_HDMI_ROUTE)
+            return p->controller==BOARD_HDMI_I2S&&p->device==BOARD_HDMI_CODEC;
+        return p->route<2&&p->controller==BOARD_AUDIO_CONTROLLER&&p->device==BOARD_AUDIO_CODEC;
+    }
 #endif
 #ifndef AUDIO_NO_HDA
     if(p->kind==SOUND_HDA)return p->port<15&&p->route&&p->route<HD_NODES;
@@ -38,8 +42,10 @@ static int sound_identify(unsigned in,const SoundPort *port,SoundChoice *p){
         p->port=s->port;p->route=s->route;
     }else{
 #ifdef BOARD_I2S
-        p->kind=SOUND_I2S;p->device=BOARD_AUDIO_CODEC;
-        p->controller=BOARD_AUDIO_CONTROLLER;p->route=port->route;
+        int hdmi=in&&port->route==BOARD_HDMI_ROUTE;
+        p->kind=SOUND_I2S;p->route=port->route;
+        p->controller=hdmi?BOARD_HDMI_I2S:BOARD_AUDIO_CONTROLLER;
+        p->device=hdmi?BOARD_HDMI_CODEC:BOARD_AUDIO_CODEC;
         return 1;
 #elif defined(AUDIO_NO_HDA)
         return 0;

@@ -5,7 +5,7 @@ static int sound_stream(unsigned in,int start){
     XSlot *usb=sound_usb(in);
     if(usb)return ua_stream(usb,in,start);
 #ifdef BOARD_I2S
-    _Static_assert(PCM_FRAMES==BOARD_AUDIO_FRAMES,"I2S preview length");
+    _Static_assert((unsigned)PCM_FRAMES==BOARD_AUDIO_FRAMES,"I2S preview length");
     if(!start){
         board_audio_stop();
         if(in)sound.listening=sound.peak=0;
@@ -32,6 +32,9 @@ static int sound_stream(unsigned in,int start){
 static const char *sound_label(unsigned in){
     if(sound_usb(in))return "USB audio   /   48 kHz PCM";
 #ifdef BOARD_I2S
+    SoundChannel *ch=sound.channels+in;
+    if(in&&ch->count&&ch->ports[ch->selected].route==BOARD_HDMI_ROUTE)
+        return "HDMI input   /   48 kHz stereo";
     return BOARD_AUDIO_NAME "   /   48 kHz stereo";
 #else
     return "HD Audio   /   48 kHz stereo";
@@ -41,13 +44,15 @@ static const char *sound_label(unsigned in){
 static void sound_arm_init(void){
     sound.status="No audio device";
 #ifdef BOARD_I2S
-    if(!board_audio_ready())return;
-    sound_add(0,"Headphones",NULL,0);
-    sound_add(0,"Speaker",NULL,1);
+    if(board_audio_ready()){
+        sound_add(0,"Headphones",NULL,0);
+        sound_add(0,"Speaker",NULL,1);
+    }
     unsigned inputs=board_audio_inputs();
     if(inputs&1)sound_add(1,"Onboard mic",NULL,0);
     if(inputs&2)sound_add(1,"Mic jack",NULL,1);
-    sound.status=sound_label(0);
+    if(inputs&(1u<<BOARD_HDMI_ROUTE))sound_add(1,"HDMI input",NULL,BOARD_HDMI_ROUTE);
+    if(sound.channels[0].count||sound.channels[1].count)sound.status=sound_label(!sound.channels[0].count);
 #endif
 }
 #endif
@@ -99,7 +104,12 @@ static int sound_change(unsigned action,unsigned in,unsigned value){
     return action==SOUND_SELECT||action==SOUND_VOLUME||(!in&&action==SOUND_MUTE);
 failed:
     if(in)c->muted=1;
-    sound.status="Audio stream unavailable";
+#ifdef BOARD_I2S
+    if(in&&c->count&&!sound_usb(1)&&c->ports[c->selected].route==BOARD_HDMI_ROUTE)
+        sound.status="Start hdmi stream with 48 kHz stereo PCM";
+    else
+#endif
+        sound.status="Audio stream unavailable";
     return 0;
 }
 static void sound_action(unsigned action,unsigned in,unsigned value){

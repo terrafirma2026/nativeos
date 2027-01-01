@@ -30,6 +30,7 @@ const char *board_csf_start(const uint8_t *data,unsigned size,int job);
 unsigned board_gpu_report(unsigned char *out,unsigned cap,int check);
 #define BOARD_I2S
 #define BOARD_AUDIO_NAME "ES8388"
+enum { BOARD_HDMI_I2S=0xfddf8000u, BOARD_HDMI_CODEC=0xfdee0000u, BOARD_HDMI_ROUTE=2 };
 enum { BOARD_AUDIO_FRAMES=8192, BOARD_AUDIO_CONTROLLER=0xfe470000u, BOARD_AUDIO_CODEC=0x8388 };
 int board_audio_ready(void);
 unsigned board_audio_inputs(void);

@@ -54,13 +54,14 @@ static void save_sound(void){assert(!audio_control);saves++;}
 #define AUDIO_NO_HDA
 #define BOARD_AUDIO_NAME "Test codec"
 #include "drivers/audio/pcm.h"
+enum { BOARD_HDMI_I2S=44,BOARD_HDMI_CODEC=45,BOARD_HDMI_ROUTE=2 };
 enum { BOARD_AUDIO_FRAMES=PCM_FRAMES,BOARD_AUDIO_CONTROLLER=42,BOARD_AUDIO_CODEC=43 };
 static int16_t pcm[2*PCM_FRAMES];
 static void (*io_checkpoint)(void *);
 static int done,ready;
 static unsigned output;
-static int board_audio_ready(void){return ready;}
-static unsigned board_audio_inputs(void){return 3;}
+static int board_audio_ready(void){return ready==1;}
+static unsigned board_audio_inputs(void){return ready==2?4:ready?3:0;}
 static int16_t *board_audio_buffer(unsigned input,unsigned route){
     if((sound.playing&&!sound_usb(0))||(sound.listening&&!sound_usb(1)))return NULL;
     output=route+2*input;return pcm;
@@ -80,7 +81,7 @@ static void reset(void){
     sound=(SoundControl){.channels={{.level=OUTPUT_LEVEL},{.level=INPUT_LEVEL,.muted=1}}};
     sound_preferences=(SoundPreferences){0};
     hd.dev=&hda;hd.codec=&codec;hd.started=1;
-    sound_pending=starts=saves=0;
+    audio_closing=sound_pending=starts=saves=0;
 }
 #ifdef TEST_I2S
 int main(void){
@@ -129,6 +130,20 @@ int main(void){
     sound_action(SOUND_CLOSE,1,0);
     assert(sound.playing&&!sound.listening);
     audio_quiesce();assert(!sound.playing);
+    reset();ready=2;sound_arm_init();
+    assert(!out->count&&mic->count==1&&mic->muted&&strstr(sound_label(1),"HDMI"));
+    sound_action(SOUND_MUTE,1,0);
+    assert(sound.listening&&output==4);
+    sound_action(SOUND_VOLUME,1,75);
+    SoundChoice c=sound_preferences.channels[1];
+    assert(c.muted&&c.controller==44&&c.device==45&&sound_choice_valid(&c,1)&&!sound_choice_valid(&c,0));
+    c.device=43;assert(!sound_choice_valid(&c,1));
+    sound_action(SOUND_CLOSE,1,0);assert(!sound.listening&&mic->muted);
+    SoundPreferences stored=sound_preferences;
+    reset();assert(sound_add(1,"Other input",NULL,1));sound_arm_init();
+    sound_preferences_load(&stored);
+    assert(mic->selected==1&&mic->level==75&&mic->muted&&!sound.listening&&!starts);
+    puts("PASS HDMI-only input, saved route, explicit unmute and close");
     puts("PASS shared I2S and USB routes, selection across replug, preview, fault and shutdown");
 }
 #else

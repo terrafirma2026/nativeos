@@ -57,7 +57,7 @@ The receiver shares the [GPIO interrupt driver](../../drivers/board/rk3588_gpio.
 
 ## Analog output
 
-In **Settings → Sound**, select **Headphones** or **Speaker** and play the preview. The [Sound router](../../drivers/audio/router.h) mixes the existing preview directly into DMA memory at 48 kHz, stereo, 16 bits. USB audio remains a separate choice. HDMI audio is unavailable.
+In **Settings → Sound**, select **Headphones** or **Speaker** and play the preview. The [Sound router](../../drivers/audio/router.h) mixes the existing preview directly into DMA memory at 48 kHz, stereo, 16 bits. USB audio remains a separate choice. HDMI output audio is unavailable. See [HDMI audio input](#hdmi-audio-input) for the receiver.
 
 For a live input level, select **Onboard mic** or **Mic jack** and unmute it. Each input starts muted. Switching inputs or leaving Sound stops capture. The level slider scales the meter. NativeOS does not save a recording. The analog inputs and outputs share one DMA channel, so use USB for one direction if you need both at once.
 
@@ -163,7 +163,17 @@ Use the local Console with an unprotected progressive RGB8 source. Input is off 
 
 A [frame consumer](../../drivers/gpu/capture.h) receives a top-down BGR24 view in the foreground. The driver selects the next buffer at mid-frame and publishes the finished buffer at idle. While a callback or snapshot holds that buffer, the receiver keeps writing to the other one and skips delivery. The console streams into RAM without opening a file.
 
-The shared 64 MiB DMA pool must have about 25.3 MiB of contiguous space per buffer in case the source changes resolution. A single grab uses one buffer. Streaming uses two. A large display can leave too little space for both. After an unconfirmed transfer the driver keeps that memory unavailable until reboot. A missing PHY interrupt ends startup on a one-shot timeout. Recording to a video file and input audio are unavailable.
+The shared 64 MiB DMA pool must have about 25.3 MiB of contiguous space per buffer in case the source changes resolution. A single grab uses one buffer. Streaming uses two. A large display can leave too little space for both. After an unconfirmed transfer the driver keeps that memory unavailable until reboot. A missing PHY interrupt ends startup on a one-shot timeout. Recording to a video file is unavailable.
+
+### HDMI audio input
+
+The [HDMI audio driver](../../drivers/audio/rk3588_hdmi.h) needs an enabled HDMI receiver and I²S7 in the firmware device tree, with DMA controller 2 request 21 available. Both device trees used for the tests disable I²S7 by default. NativeOS leaves that route hidden unless the wiring is enabled. The receiver then advertises stereo 16-bit PCM at 48 kHz.
+
+1. Connect a source using that audio format. Run `hdmi on` and wait for a locked picture.
+2. Run `hdmi stream`. Once `hdmi` shows frames arriving, open **Settings → Sound**.
+3. Select **HDMI input** and unmute to see the level. Leaving Sound stops audio. The saved input choice always reopens muted. Use `hdmi stop` to stop the video stream too.
+
+Input uses the same [PL330 ring and level meter](../../drivers/audio/rk3588.h) as the microphones. DMA completions drive the receiver clock adjustment. A lost video stream, unsupported sample rate, FIFO error or missing completion ends capture. The meter does not record a file or play audio through the speakers. [Register tests](hdmi_audio_test.h) simulate enabled wiring. Actual audio levels and clock tracking still need a board test.
 
 ## Temperature and cooling
 
