@@ -117,7 +117,7 @@ with tempfile.TemporaryDirectory() as folder:
             wait_for("MIDR"+" Cortex-A76"*8)
             assert "unexpected clock" not in log.read_text()
             print("PASS MIDR from eight Cortex-A76 cores without firmware clock data")
-            print("PASS eight cores, PSCI, worker SGIs, one-shot timer and UART/USB IRQs")
+            print("PASS eight cores, PSCI, worker mailboxes, one-shot timer and UART/USB IRQs")
             desktop = frame()
             assert len(set(desktop))>16
             qmp("send-key",keys=[{"type":"qcode","data":"f7"}])

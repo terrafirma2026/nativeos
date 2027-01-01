@@ -2,6 +2,8 @@
 #include "network/web_route.h"
 #include "app_route.h"
 static int route_input(const UINT8 *packet,UINTN n){
+    // Echo requests go straight to wired_reply for full IP/ICMP validation.
+    if(n>=34&&be16(packet+12)==0x0800&&packet[23]==1)return 0;
     int len=tcp_input(packet,n);
     if(!len&&web_state==WEB_ACTIVE)len=web_input(packet,n);
     return len?len:app_input(packet,n);

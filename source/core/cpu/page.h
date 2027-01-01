@@ -24,19 +24,16 @@
 #define AP_QUEUE_PTR     0x270
 #define AP_POLICY        0x278
 
-// MONITOR must cover all requests. The final wake check reads the two
-// adjacent 32-bit IRQ counters together, including on the HLT path.
+// Aligned command and IRQ pairs share one cache line.
 #define AP_SPEED         0x280
 #define JOB_REQUEST      0x284
 #define AP_TIMER_COUNT   0x288
 #define AP_QUEUE_IRQ     0x28c
 #define AP_QUEUE_REQ     0x290
-#define AP_MONITOR_BYTES 32
 #define JOB_SIMD         0x2c0
 #define AP_ACK           0x300
 #define AP_RATIO         0x304
 #define AP_ID            0x308
-#define AP_HINT          0x30c
 #define AP_QUEUE_ACK     0x310
 #define AP_QUEUE_DONE    0x314
 #define AP_QUEUE_SEEN    0x318

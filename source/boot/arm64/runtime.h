@@ -4,14 +4,15 @@
 static inline UINT64 ticks(void){return arm_ticks();}
 static inline UINT64 ordered_time(void){return ticks();}
 #include "core/timers/timer.h"
-// Deferred work shares the final compare at WFI. A direct timer must
+// Deferred work shares the final compare before idle. A direct timer must
 // also be able to preempt an active foreground turn.
 static void timer_rearm(void){
     if(timers.direct&&timers.head)arm_alarm(timers.head->due);
 }
 void arm_timer_irq(void){
     if(!timers.direct)return;
-    NativeTimer *next=queue_irq(&timers,arm_ticks());
+    uint64_t now=arm_ticks();
+    NativeTimer *next=queue_irq(&timers,&now,arm_ticks);
     if(next)arm_alarm(next->due);
 }
 static void stop(const char *why){

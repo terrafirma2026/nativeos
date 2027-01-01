@@ -210,7 +210,7 @@ Each secondary processor starts in a [private startup page](core/cpu/speed.S). T
 
 Run `simd` over SSH for per-core boot checks. Each core verifies a 256-bit copy if supported and compares the [five-tap FIR](core/cpu/fir.h) paths against a scalar checksum. Five timed batches of eight 1,024-input blocks choose the fastest verified implementation on that core. The report uses the median time per block. The boot core may run at a lower frequency before the speed request takes effect. Compare paths within each row. These timings exclude input generation and job reporting.
 
-Core 0 services the console, filesystem and shared devices. Run `dma` in the F3 Console or SSH to see [per-core NVMe queues](core/ENGINE.md#choosing-a-workspace-reader). Use `dma desktop 1` and `dma remote 2` to select independent workspace readers when those queues are available. `dma reads 0` restores the boot default. A worker stays awake while it has a job or a queued local timer. Only when both are absent does it park using `MONITOR/MWAIT` or `STI/HLT` with an IPI. The filter keeps its history across blocks, and Xorshift32 preserves the original dependent sequence.
+Core 0 services the console, filesystem and shared devices. Run `dma` in the F3 Console or SSH to see [per-core NVMe queues](core/ENGINE.md#choosing-a-workspace-reader). Use `dma desktop 1` and `dma remote 2` to select independent workspace readers when those queues are available. `dma reads 0` restores the boot default. All online cores stay awake. Idle workers check one cache line for commands and interrupt counts with interrupts enabled. This reduces dispatch latency and increases idle power. The filter keeps its history across blocks, and Xorshift32 preserves the original dependent sequence.
 
 ## RAM copies
 

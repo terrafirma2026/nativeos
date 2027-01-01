@@ -66,8 +66,13 @@ int main(void){
     when=2;
     assert(clock_prepare_wait(&when)&&when==UINT64_MAX&&target==UINT64_MAX);
     assert(timer_at_ticks(0,&bg)&&target==UINT64_MAX);
-    now=0;clock_irqs++;timer_dispatch(now);
-    assert(timers.woke&&!timers.head&&!target);
+    now=0;clock_irqs++;target=0; // hardware clears the expired deadline
+    unsigned expired=writes;
+    timer_dispatch(now);
+    assert(timers.woke&&!timers.head&&!target&&writes==expired);
+    assert(timer_at_ticks(100,&bg)&&target==100);
+    clock_irqs++; // unrelated late IRQ while the target is still future
+    assert(timer_cancel(&bg)&&!target&&writes==expired+2);
     puts("PASS unchanged wake reuses alarm, cancellation restores it and zero wraps");
     tsc_mode=0;writes=0;
     assert(timer_after_seconds(60,&bg)&&target==UINT32_MAX&&writes==1);

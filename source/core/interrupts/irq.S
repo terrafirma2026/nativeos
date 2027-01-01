@@ -11,18 +11,19 @@
     orq %rdx,%rax
 .endm
 clock_vector:
-    # Keep the timestamp registers saved through the callback and EOI.
-    push %rax
-    push %rdx
     cmpw $IRQ_MEASURE,irq_scope(%rip)
     jae .Lmeasure
     incq clock_irqs(%rip)
-    push %rcx
     cmpl $0,timers+TIMER_DIRECT_COUNT(%rip)
-    je .Lack
+    je .Leoi
+    # Only timestamped paths need the RDTSC registers.
+    push %rax
+    push %rdx
     timer_stamp
     jmp .Ldirect
 .Lmeasure:
+    push %rax
+    push %rdx
     timer_stamp
     movq %rax,irq_stamp(%rip)
     movq clock_irqs(%rip),%rdx
@@ -36,10 +37,13 @@ clock_vector:
     # Publish the sequence with the stamp. Leave the wait state intact.
     movq %rdx,irq_sequence(%rip)
 .Lcheck_direct:
-    push %rcx
     cmpl $0,timers+TIMER_DIRECT_COUNT(%rip)
-    je .Lack
+    jne .Ldirect
+    pop %rdx
+    pop %rax
+    jmp .Leoi
 .Ldirect:
+    push %rcx
     irq_save eoi=1
     movq %rax,%rdi
     call clock_direct

@@ -1,5 +1,5 @@
 // Shared layout in each secondary processor's private 4 KiB page. The
-// command shares a monitored cache line with the speed request. The reply
+// command shares a mailbox cache line with the speed request. The reply
 // starts on a separate line, with one writer and a sequence counter.
 #ifndef LAB_WORKER_H
 #define LAB_WORKER_H
@@ -26,7 +26,7 @@ _Static_assert(sizeof(Worker)==CACHE_LINE && JOB_REPLY%CACHE_LINE==0,"one reply 
 _Static_assert(JOB_REPLY+offsetof(Worker,ack)==JOB_ACK,"assembly reads worker acknowledgement");
 _Static_assert(AP_TIMER_COUNT%8==0&&AP_QUEUE_IRQ==AP_TIMER_COUNT+4,"paired IRQ snapshot");
 _Static_assert(AP_SPEED%CACHE_LINE==0&&JOB_REQUEST==AP_SPEED+4&&
-               AP_QUEUE_REQ+4<=AP_SPEED+AP_MONITOR_BYTES,"requests outside monitored range");
+               AP_QUEUE_REQ+4<=AP_SPEED+CACHE_LINE,"requests outside mailbox line");
 _Static_assert(AP_ACK%CACHE_LINE==0&&AP_QUEUE_SEEN+4<=JOB_REPLY,"reply overlap");
 _Static_assert(JOB_PRIVATE==JOB_REPLY+CACHE_LINE,"private cache line");
 _Static_assert(JOB_PRIVATE+sizeof(WorkerPrivate)<=AP_ENTRY64,"worker code overlap");

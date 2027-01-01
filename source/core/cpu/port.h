@@ -11,19 +11,15 @@ typedef struct {
 } OwnerReply;
 
 // The sole producer reserves the device and fills its command before post.
-// Check ICR availability before publishing either counter. A declined post
-// cannot be picked up by a racing interrupt or by another queue's wake.
 static inline int owner_post(QueueOwner *p,OwnerReply *reply,uint64_t end){
     volatile uint32_t *page=p->page;
     if(!page||(!reply&&!p->late_irq)||owner_busy(p))return 0;
-    int kick=page[AP_HINT/4]==UINT32_MAX;
-    if(kick&&!speed_icr_idle())return 0;
     if(reply){
         uint32_t ticket=owner_word(&p->request)+1;
         *reply=(OwnerReply){p,end,ticket};
         owner_publish(&p->request,ticket);
     }else owner_publish(&p->review,1);
-    worker_publish(page,AP_QUEUE_REQ,page[AP_QUEUE_REQ/4]+1,kick);
+    worker_publish(page,AP_QUEUE_REQ,page[AP_QUEUE_REQ/4]+1);
     return 1;
 }
 // A missed late IRQ must not force the boot CPU to consume a worker CQ.

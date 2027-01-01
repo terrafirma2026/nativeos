@@ -44,6 +44,12 @@ static void echo_lengths(const UINT8 *peer){
     puts("PASS echo payload lengths 0..1472, all TTLs, corrupt requests and both checksum zeros");
 }
 int main(void){
+    UINT8 words[1518];
+    for(unsigned i=0;i<sizeof words;i++)words[i]=(i%7)?255:i;
+    for(unsigned off=0;off<4;off++)for(unsigned n=0;n<=1514;n++){
+        UINT32 sum=(UINT16)~reference_sum(words+off,n);
+        assert(checksum(words+off,n,0x2ffff)==checksum_fold(sum+0x2ffff));
+    }
     test_nic();
     lease_begin(&wired,0x55669922,1);
     assert(lease_request(tx,mac,&wired)==342&&tx[52]==0&&!checksum(tx+14,20,0));

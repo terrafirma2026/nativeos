@@ -76,11 +76,12 @@ static int wait_ready(UINT32 ready){
 }
 typedef struct {
     volatile UINT32 *entry;
-    UINT32 phase;
+    UINT32 phase,info;
 } NvCompletion;
 static int nv_complete(void *ctx){
     NvCompletion *c=ctx;
-    if(((c->entry[3]>>16)&1)==c->phase)return IO_DONE;
+    c->info=c->entry[3];
+    if(((c->info>>16)&1)==c->phase)return IO_DONE;
     return (reg_get(0x1c)&2)?IO_FAILED:IO_PENDING;
 }
 // No general command interface. All queue parameters and transfer lengths are fixed.
@@ -206,7 +207,7 @@ static int nv_collect(NvGroup *g,Engine *e){
     int rc=IO_DONE;
     while(g->pending||peer->pending){
         volatile UINT32 *cq=nv.dma->q[q].cq[c->head];
-        NvCompletion pending={cq,c->phase};
+        NvCompletion pending={.entry=cq,.phase=c->phase};
         // Finish this caller without a status MMIO read on the peer's behalf.
         if(!g->pending&&((cq[3]>>16)&1)!=c->phase)break;
         UINT64 end=g->lease.end;
@@ -214,7 +215,8 @@ static int nv_collect(NvGroup *g,Engine *e){
         rc=engine_poll(e,nv_complete,&pending,end);
         if(rc!=IO_DONE)break;
         dma_acquire();
-        UINT32 info=cq[3];
+        // The phase, command ID and status share the same 32-bit word.
+        UINT32 info=pending.info;
         NvGroup *to=g;
         unsigned bit=nv_match(g->pending,g->cid,(UINT16)info);
         if(!bit){to=peer;bit=nv_match(peer->pending,peer->cid,(UINT16)info);}

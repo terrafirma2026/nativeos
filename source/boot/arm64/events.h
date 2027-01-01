@@ -24,19 +24,20 @@ static inline void arm_serial(unsigned c){
 // Recheck all wake sources with IRQs masked, then arm the physical timer once.
 uint64_t arm_wait(void){
     if(!board_irq_ready())return 0;
-    uint64_t idle=0;
     __asm__ volatile("msr daifset,#2":::"memory");
     if(head==tail&&!board_pending()){
         uint64_t deadline=board_deadline(arm_io_deadline(arm_ticks()));
         uint64_t before=arm_ticks();
         if(deadline>before){
             arm_alarm(deadline);
-            __asm__ volatile("wfi":::"memory");
-            idle=arm_ticks()-before;
+            unsigned seq=foreground_irqs;
+            __asm__ volatile("msr daifclr,#2; isb":::"memory");
+            while(foreground_irqs==seq)__asm__ volatile("yield":::"memory");
+            return arm_ticks()-before;
         }
     }
     __asm__ volatile("msr daifclr,#2; isb":::"memory");
-    return idle;
+    return 0;
 }
 void arm_events(void){
     board_dispatch();

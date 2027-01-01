@@ -58,7 +58,7 @@ int lab_core(unsigned k,unsigned op,uint64_t *v,uint64_t *ticket){
             capture.command[k]=word;
         }
 #endif
-        if(!worker_post(p,JOB_REQUEST,word))return await_worker(ticks(),ticket,0);
+        worker_publish(p,JOB_REQUEST,word);
         ticket[1]=word;
     }
     if(op&&w.ack!=ticket[1])return await_worker(ticks(),ticket,1);

@@ -307,17 +307,17 @@ Separate online cores can run in parallel.
    the earliest one-shot deadline and stays awake with interrupts enabled.
    It snapshots the timer IRQ count before checking the alarm. An interrupt
    during setup therefore ends the wait even if it arrives before the first
-   iteration. Device notices coalesce until the next foreground turn. The
-   `PAUSE` loop reads only the volatile timer IRQ count and device event
-   latch in RAM. It never polls device registers or DMA rings. An unrelated
-   interrupt never moves a deadline.
-5. A worker stays awake while a job is active or its local timer queue has
-   an entry. It checks the TSC for pending deadlines between jobs. When both
-   the job and timer queue are clear it rechecks both mailboxes, the speed
-   word and both IRQ counts before `MWAIT`. Without `MONITOR` it rechecks with interrupts
-   disabled and uses `STI/HLT`. Core 0 sends a targeted IPI after publishing
-   a command to a halted worker. A shared speed change uses a group IPI
-   if any worker needs one.
+   iteration. Device notices coalesce until the next foreground turn.
+   The loop reads only the volatile timer IRQ count and device event latch
+   in RAM. It uses `PAUSE` unless a direct timer is queued. It never polls
+   device registers or DMA rings. An unrelated interrupt never moves a deadline.
+5. All online cores stay awake during normal operation. Between jobs the
+   x64 worker checks its timer queue. With no deadline, it uses `PAUSE`
+   between checks of one aligned cache line for commands and IRQ counts.
+   Interrupts stay enabled. A release store publishes each request. Workers
+   still notify core 0 on completion. The i686 and ARM64 foreground waits
+   watch an IRQ counter in RAM, and ARM64 workers watch a request word.
+   These active waits trade higher idle power for shorter dispatch latency.
 
 ## Reserving time for a foreground deadline
 

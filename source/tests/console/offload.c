@@ -62,9 +62,10 @@ int main(void){
         assert(!pending&&!callback&&!ready&&borrowed[7]==42);
     }
     start();
-    for(int i=0;i<5;i++)io_switch(&saved);
+    for(int i=0;i<5;i++)assert(!offload_ready(&pending));
     assert(writes==2&&!returned);
     complete();
+    assert(offload_ready(&pending)&&!pending);
     io_switch(&saved);
     assert(returned==1);
     inline_call=1;

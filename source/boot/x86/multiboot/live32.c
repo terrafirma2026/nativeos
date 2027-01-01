@@ -83,7 +83,9 @@ static void start_clock(void){
     }
     // Use one PIT interrupt to calibrate uptime on CPUs without CPUID.15H.
     arm(11932);epoch=ticks();
-    while(!calibrated)__asm__ volatile("sti; hlt; cli":::"memory");
+    __asm__ volatile("sti":::"memory");
+    while(!calibrated)__asm__ volatile("pause":::"memory");
+    __asm__ volatile("cli":::"memory");
     hz=(ticks()-epoch)*100;
     if(hz<1000000)mb_fail("PIT calibration failed");
 }
@@ -204,7 +206,10 @@ void multiboot_main(uint8_t *mb){
         if(online)delay=ether_delay(start,delay);
         if(!delay)continue;
         if(delay<INT64_MAX)pit_delay(delay);
-        __asm__ volatile("sti; hlt; cli":::"memory");
+        unsigned seq=foreground_irqs;
+        __asm__ volatile("sti":::"memory");
+        while(foreground_irqs==seq)__asm__ volatile("pause":::"memory");
+        __asm__ volatile("cli":::"memory");
         idle_waits++;
         idle+=ticks()-start;
     }

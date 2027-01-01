@@ -182,13 +182,13 @@ static void completions(void){
     // A shared engine pass may observe a finished DMA alongside a pending one.
     UINT32 entry[4]={0},mmio[8]={0},word=0;
     nv.mmio=(UINTN)mmio;
-    NvCompletion cq={entry,1};
+    NvCompletion cq={.entry=entry,.phase=1};
     RegisterCheck reg={&word,3,2,4,0};
     Engine e={100,50};
     assert(engine_poll(&e,nv_complete,&cq,128)==IO_PENDING&&e.delay==28);
     assert(engine_poll(&e,register_probe,&reg,120)==IO_PENDING&&e.delay==20);
-    entry[3]=1<<16;
-    assert(engine_poll(&e,nv_complete,&cq,128)==IO_DONE);
+    entry[3]=(1<<16)|42;
+    assert(engine_poll(&e,nv_complete,&cq,128)==IO_DONE&&cq.info==entry[3]);
     word=6;assert(engine_poll(&e,register_probe,&reg,120)==IO_DONE);
     entry[3]=0;mmio[7]=2;word=~0u;
     assert(engine_poll(&e,nv_complete,&cq,128)==IO_FAILED);

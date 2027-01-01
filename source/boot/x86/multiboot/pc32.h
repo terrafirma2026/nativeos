@@ -28,7 +28,8 @@ void pc_irq(unsigned line){
     if(!line){
         if(!calibrated)calibrated=1;
         else if(timers.direct){
-            NativeTimer *next=queue_irq(&timers,ordered_time());
+            uint64_t now=ordered_time();
+            NativeTimer *next=queue_irq(&timers,&now,ticks);
             if(next)pit_next(next);
         }
     }

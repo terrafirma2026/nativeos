@@ -79,7 +79,10 @@ static UINT64 clock_wait(UINT64 start,UINT64 delay){
     UINT64 entered=ordered_time();
     if(tick_before(entered,when)){
         irq_scope.wait=irq_wait_mode;
-        while(!device_pending&&clock_irqs==before)__asm__ volatile("pause");
+        if(timers.direct){
+            // Keep short interruptible waits independent of PAUSE duration.
+            while(!device_pending&&clock_irqs==before){}
+        }else while(!device_pending&&clock_irqs==before)__asm__ volatile("pause");
         unsigned state=irq_scope.wait;
         irq_scope.wait=0;
         UINT64 resumed=ordered_time();
@@ -181,7 +184,7 @@ static void clock_prepare(void){
 }
 // Each AP runs this once on its own stack in long mode. Interrupt stubs
 // stay inside the SIPI page so RIP addresses its private counters.
-static unsigned worker_enter(UINT8 *page){
+static void worker_enter(UINT8 *page){
     simd_setup((Simd *)(page+JOB_SIMD));
     *(UINT32 *)(page+AP_POLICY)=performance_kind();
     UINT32 (*gates)[4]=(void *)(UINTN)*(UINT64 *)(page+AP_STACK);
@@ -207,9 +210,5 @@ static unsigned worker_enter(UINT8 *page){
     if(tsc_mode)clock_deadline(ticks()+(hz>>10));
     else local_write(x2,0x380,lapic_hz>>10);
     __asm__ volatile("sti":::"memory");
-    if(!(cpu_leaf(1,0).c&8))return UINT32_MAX;
-    CpuId monitor=cpu_leaf(5,0);
-    if((monitor.a&65535)<AP_MONITOR_BYTES)return UINT32_MAX;
-    return (monitor.d&0xf000)?0x20:0;
 }
 #endif

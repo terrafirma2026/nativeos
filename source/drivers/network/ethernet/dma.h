@@ -99,7 +99,8 @@ static UINT8 *tx_buffer(void){
     if(virt.common){if(virt.failed)return NULL;vnet_reclaim();}
     if(ring->t[wr].flags&OWN){tx_busy++;return NULL;}
     if(!channel_live(&eth_rx))return NULL;
-    fence();
+    // Acquire a returned descriptor. send() publishes the new contents.
+    dma_acquire();
     // The completion may be visible before the interrupt status.
     if(channel_pending(&eth_tx)==NT)tx_reclaim();
     return ring->out[wr];

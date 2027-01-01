@@ -30,11 +30,11 @@ static int gic_local(void){
     }
     write32(r+20,read32(r+20)&~2u);
     if(!gic_ready(r+20,4))return 0;
-    // PPI 14 is the physical one-shot timer. SGI 1 wakes a worker.
+    // PPI 14 is the boot core physical one-shot timer.
     uintptr_t sgi=r+0x10000;
-    unsigned bits=aff?2:1u<<30;
+    unsigned bits=1u<<30;
     write32(sgi+0x80,read32(sgi+0x80)|bits);
-    *(volatile uint8_t *)(sgi+0x400+(aff?1:30))=0x90;
+    *(volatile uint8_t *)(sgi+0x400+30)=0x90;
     write32(sgi+0x100,bits);
     __asm__ volatile("dsb sy; msr icc_sre_el1,%0; isb; msr icc_pmr_el1,%1;"
                      "msr icc_ctlr_el1,xzr; msr icc_igrpen1_el1,%0; isb"
@@ -68,17 +68,4 @@ static int gic_start(void){
     if(!gic_ready(d,1u<<31))return 0;
     write32(d,0x12);
     return gic_ready(d,1u<<31)&&gic_local();
-}
-static inline void worker_signal(unsigned target){
-    // Both Aff0 and Aff1 layouts use one target per SGI.
-    unsigned aff=target-1;
-    uint64_t value=(1ULL<<24)|((aff&0xff00u)<<8)|(1u<<(aff&15));
-    __asm__ volatile("dsb ishst; msr icc_sgi1r_el1,%0; isb"::"r"(value):"memory");
-}
-static unsigned worker_target(void){return gic_local()?affinity()+1:0;}
-static int worker_wake(void){
-    __asm__ volatile("dsb sy; wfi":::"memory");
-    unsigned id=gic_ack();
-    if(id<1020)gic_done(id);
-    return id==1;
 }

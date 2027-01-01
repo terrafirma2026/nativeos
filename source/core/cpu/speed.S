@@ -98,9 +98,7 @@ speed_start:
 #endif
     movq AP_STACK(%r12),%rsp
     movq %r12,%rdi
-    # Setup returns the MONITOR hint, or -1 for IPI + HLT.
     call *AP_ENTER(%r12)
-    movl %eax,%r13d
     xorl %r15d,%r15d
 .Lapply:
     # Preserve the exact version across the call even if a new request
@@ -112,7 +110,6 @@ speed_start:
     call *AP_REQUEST(%r12)
     movq %r12,%rsi
     movl %eax,AP_RATIO(%rsi)
-    movl %r13d,AP_HINT(%rsi)
     movl %ebp,AP_ACK(%rsi)
     movl AP_QUEUE_DONE(%rsi),%ebx
     call .Lnotify
@@ -139,42 +136,24 @@ speed_start:
     # Still accept a speed change before starting the next turn.
     test %eax,%eax
     jne .Lwork
-    # Check after MONITOR, with IRQs masked through the STI/sleep pair.
-    # This closes the IRQ-before-idle race even on CPUs whose own writes
-    # to the monitored line do not break MWAIT.
-    cli
-    cmpl $-1,%r13d
-    je .Lrecheck
-    leaq AP_SPEED(%rsi),%rax
-    xorl %ecx,%ecx
-    xorl %edx,%edx
-    monitor
-.Lrecheck:
+    # Stay interruptible. Cache the acknowledged words in registers so
+    # an idle pass only reads the producer line, never a device ring.
+    movl %r15d,%r13d
+    shlq $32,%r13
+    orq %rbp,%r13
+    movl AP_QUEUE_ACK(%rsi),%edx
+.Lidle:
+    cmpq %r13,AP_SPEED(%rsi)
+    jne .Lcommand
+    cmpl %edx,AP_QUEUE_REQ(%rsi)
+    jne .Lwork
+    cmpq %r14,AP_TIMER_COUNT(%rsi)
+    jne .Lwork
+    pause
+    jmp .Lidle
+.Lcommand:
     cmpl %ebp,AP_SPEED(%rsi)
-    jne .Lspeed_pending
-    movl JOB_REQUEST(%rsi),%eax
-    cmpl JOB_ACK(%rsi),%eax
-    jne .Lpending
-    movl AP_QUEUE_REQ(%rsi),%eax
-    cmpl AP_QUEUE_ACK(%rsi),%eax
-    jne .Lpending
-    cmpq AP_TIMER_COUNT(%rsi),%r14
-    jne .Lpending
-    cmpl $-1,%r13d
-    je .Lhalt
-    movl %r13d,%eax
-    sti
-    mwait
-    jmp .Lwork
-.Lhalt:
-    sti
-    hlt
-    jmp .Lwork
-.Lspeed_pending:
-    sti
-    jmp .Lapply
-.Lpending:
-    sti
+    jne .Lapply
     jmp .Lwork
 #include "apclock.S"
 speed_end:

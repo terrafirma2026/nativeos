@@ -7,7 +7,19 @@ static UINT16 checksum_fold(UINT32 sum){
     return (UINT16)~((sum&65535)+(sum>>16));
 }
 static UINT16 checksum(const UINT8 *s,UINTN n,UINT32 sum) {
-    while (n>=2) { sum+=be16(s); s+=2; n-=2; }
+    // Sum two network words per load. Fold the carries once per packet.
+    // memcpy permits unaligned headers on every supported CPU.
+    uint64_t pairs=0;
+    while(n>=4){
+        UINT32 v;
+        __builtin_memcpy(&v,s,4);
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+        v=__builtin_bswap32(v);
+#endif
+        pairs+=v;s+=4;n-=4;
+    }
+    sum+=(UINT16)pairs+(UINT32)(pairs>>16);
+    if(n>=2){sum+=be16(s);s+=2;n-=2;}
     if (n) sum+=s[0]<<8;
     return checksum_fold(sum);
 }

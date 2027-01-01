@@ -7,9 +7,14 @@ static int clock_armed(uint64_t when){
     return when&&alarm_due==when&&alarm_irq==seq;
 }
 static void clock_disarm(void){
-    if(!alarm_due)return;
+    uint64_t due=alarm_due;
+    if(!due)return;
     alarm_due=0;
-    if(tsc_mode)clock_deadline(0);
+    // An expired TSC deadline clears itself. A stale interrupt alone
+    // never proves that a more recent, future alarm was consumed.
+    if(tsc_mode){
+        if(alarm_irq==clock_irqs||tick_before(ticks(),due))clock_deadline(0);
+    }
     else apic_write(0x380,0);
 }
 // Caller has checked that the deadline is in the future. Split an unsigned

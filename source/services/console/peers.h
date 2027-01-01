@@ -61,6 +61,9 @@ static void run_peer(Peer *p){
     p->again=0;
     if(!p->finished&&p->stream.pcb&&now<end){
         deadline(end);
+        // The suspended command cannot progress while its I/O owns the
+        // borrowed stack. Consume the completion before switching back.
+        if(!offload_ready(&p->pending))return;
         current=p;
         io_switch(&p->sp);
         current=NULL;
