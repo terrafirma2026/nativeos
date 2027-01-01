@@ -12,11 +12,18 @@ def wait(text, count=1):
 
 def qmp(cmd, **args):
     conn.sendall(json.dumps({"execute":cmd,"arguments":args}).encode()+b"\n")
-    while True:
+    # device_del acknowledges the request before QEMU releases the drive.
+    # The matching event may arrive on either side of that acknowledgement.
+    deleted=cmd!="device_del"
+    ack=False
+    while not (ack and deleted):
         reply=json.loads(reader.readline())
-        if "event" in reply:continue
-        assert "return" in reply,reply
-        return
+        if "event" in reply:
+            if reply["event"]=="DEVICE_DELETED" and reply["data"].get("device")==args.get("id"):
+                deleted=True
+        else:
+            assert "return" in reply,reply
+            ack=True
 
 with tempfile.TemporaryDirectory() as folder:
     tmp=Path(folder)

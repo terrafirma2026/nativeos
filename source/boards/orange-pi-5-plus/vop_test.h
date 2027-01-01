@@ -118,6 +118,108 @@ static void check_vop(const void *dt){
     puts("PASS VOP2 HDMI scanout, shared DMA, stride, clipping, power and IOMMU guards");
 }
 
+static void check_phy(void){
+    assert(hdptx_resets==3);
+    uint64_t saved=now;
+    hz=1000000;
+    memset(txphy,0,sizeof txphy);memset(phygrf,0,sizeof phygrf);
+    // Faults at each boundary must return only the clocks and resets we took.
+    cru[0x8d0/4]=0x2000;cru[0x8d4/4]=1;
+    cru[0x920/4]=0x160;cru[0xb20/4]=0x20;
+    pmuclk[0xa0c/4]=0xa800;pmuclk[0xa10/4]=5;
+    cru[0x8f0/4]=0x800;cru[0x8f4/4]=0x85;
+    for(unsigned i=0;i<2;i++){
+        ddc[i].video=0;
+        tx[i][0x44/4]=0x440;
+        tx[i][0x968/4]=0;
+        assert(hdptx_available(i));
+        phygrf[i][0]=1;assert(!hdptx_available(i));phygrf[i][0]=0;
+        phygrf[i][32]=8;assert(!hdptx_available(i));phygrf[i][32]=0;
+    }
+    tx[0][0x960/4]=1;tx[1][0xaa8/4]=1;
+    for(unsigned i=0;i<2;i++){
+        hdmi_level(i);
+        for(unsigned j=0;j<128;j++)ddc_byte(i,j,edid[j]);
+    }
+    hdmi_service();
+    assert(!vop.due&&!vop.work&&cru[0x920/4]==0x160&&cru[0x8f4/4]==0x85);
+    tx[0][0x960/4]=tx[1][0xaa8/4]=0;
+    assert(!hdptx_rate(594000)&&!hdptx_rate(148501));
+    static const unsigned wait[]={20,10,10,10,400,5000};
+    for(unsigned fault=0;fault<=7;fault++){
+        for(unsigned i=0;i<2;i++){
+            hdmi_level(i);
+            for(unsigned j=0;j<128;j++)ddc_byte(i,j,edid[j]);
+        }
+        // Each port sees both modes. The two reserved buffers constrain the choice.
+        hdmi_service();
+        assert(!vop.work&&vop.due==now+20&&cru[0x920/4]==0x100);
+        assert(!cru[0x8f0/4]&&!cru[0x8f4/4]&&!ddc_next);
+        for(unsigned j=0;j<6;j++){
+            assert(hdmi_deadline(now+hz)==now+wait[j]&&!hdmi_pending());
+            now=vop.due-1;hdmi_service();
+            assert(vop.due==now+1&&vop.start[0].phy.phase==j+1);
+            if(j==4&&fault!=6)phygrf[0][32]=phygrf[1][32]=4;
+            if(j==5){
+                for(unsigned i=0;i<2;i++){
+                    assert(txphy[i][0x207]==15&&txphy[i][0x61e]==10);
+                    assert(txphy[i][0x31e]==2&&txphy[i][0x620]==0xa0);
+                    if(fault!=7)phygrf[i][32]=14;
+                }
+            }
+            if(j==fault)arm_ports[0].sink=arm_ports[1].sink=0;
+            now++;hdmi_service();
+            if(!vop.due)break;
+        }
+        assert(!vop.due&&!vop.work&&!vop.armed&&!video_writes);
+        assert(!phygrf[0][0]&&!phygrf[1][0]&&!txphy[0][0x207]&&!txphy[1][0x207]);
+        assert(cru[0x920/4]==0x160&&cru[0xb20/4]==0x20);
+        assert(pmuclk[0xa0c/4]==0xa800&&pmuclk[0xa10/4]==5);
+        assert(cru[0x8f0/4]==0x800&&cru[0x8f4/4]==0x85);
+        phygrf[0][32]=phygrf[1][32]=0;
+    }
+    // A missing clock on one transmitter must not disturb the other.
+    for(unsigned i=0;i<2;i++){
+        hdmi_level(i);
+        for(unsigned j=0;j<128;j++)ddc_byte(i,j,edid[j]);
+    }
+    hdmi_service();
+    for(unsigned j=0;j<6;j++){
+        if(j==4)phygrf[1][32]=4;
+        if(j==5)phygrf[1][32]=14;
+        now=vop.due;hdmi_service();
+    }
+    assert(cru[0x8d0/4]==0x2000&&!cru[0x8d4/4]);
+    assert(vop.armed==2&&hdptx_hz(1)==74250000&&cru[0x920/4]==0x120);
+    assert(cru[0x8f0/4]==0x800&&cru[0x8f4/4]==1);
+    assert(tx[1][0x44/4]==0x400&&tx[1][0x968/4]==16);
+    display_regs[0]=0;display_regs[0xb8/4]=32;
+    assert(hdmi_irq(188));hdmi_service();
+    assert(arm_ports[1].mode.width==1280&&!vop.due);
+    hdmi_level(0);
+    for(unsigned j=0;j<128;j++)ddc_byte(0,j,edid[j]);
+    hdmi_service();
+    for(unsigned j=0;j<6;j++){
+        if(j==4)phygrf[0][32]=4;
+        if(j==5)phygrf[0][32]=14;
+        now=vop.due;hdmi_service();
+    }
+    assert(!cru[0x8d0/4]&&!cru[0x8d4/4]);
+    assert(vop.armed==1&&hdptx_hz(0)==148500000);
+    display_regs[0]=0;display_regs[0xa8/4]=32;
+    assert(hdmi_irq(188));hdmi_service();
+    assert(arm_ports[0].mode.width==1920&&!vop.due);
+    assert(hdptx_rate(297000));
+    hdptx_pll(hdptx[0],297000);
+    assert(hdptx_hz(0)==297000000);
+    for(unsigned i=0;i<2;i++){
+        ddc[i].video=ddc[i].gate60=ddc[i].gate61=0;
+        tx[i][0x44/4]=tx[i][0x968/4]=0;
+    }
+    memset(cru,0,sizeof cru);memset(pmuclk,0,sizeof pmuclk);
+    hz=1000;now=saved;
+    puts("PASS HDPTX two cold links, cancellation at six deadlines, lock faults and isolated retry");
+}
 // Firmware left two independent TMDS clocks running but no active pixels.
 static void check_wake(void){
     assert(hdptx[0]&&hdptx[1]&&vop.irq==188);
@@ -206,6 +308,12 @@ static void check_wake(void){
     display_regs[0]=0;display_regs[0xb8/4]=32;
     assert(hdmi_irq(188));hdmi_service();
     assert(arm_ports[1].mode.width==1280&&available==held&&!vop.armed&&!vop.due);
+    video_writes=0;
+    for(unsigned i=0;i<2;i++){
+        arm_ports[i].mode=(Display){0};
+        display_regs[(0xc00+256*i)/4]=1u<<31;
+    }
+    check_phy();
     assert(pages_put((uintptr_t)vop.start[0].fb.pixels)&&pages_put((uintptr_t)vop.start[1].fb.pixels));
     memset(vop.start,0,sizeof vop.start);vop.allocate=NULL;
     memset(arm_ports,0,sizeof arm_ports);pmu[0x290/4]=0;

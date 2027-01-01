@@ -11,7 +11,7 @@ static uint32_t grf[1024],gpio[64],display_regs[0x8000/4],pmu[256],cru[1024];
 static unsigned video_writes,video_reads;
 static uint32_t tx[2][0x3030/4],tx_vo[10],ddc_mux[3];
 static unsigned tx_access;
-static uint32_t txphy[2][0x88],phygrf[2][33];
+static uint32_t txphy[2][0x800],phygrf[2][33];
 static uint32_t input[0x6000/4],mux_d[2],vo_grf;
 static uint8_t edid[128];
 static unsigned input_reads,input_writes,edid_bytes,phy_writes;
@@ -96,9 +96,15 @@ static uint32_t *mock_reg(uintptr_t addr){
 }
 static void write32(uintptr_t addr,uint32_t value){
     uint32_t *r=mock_reg(addr),mask=value>>16;
+    if(addr-0xfed60000<0x20000){
+        unsigned i=addr>=0xfed70000;
+        assert(value<256&&!(cru[0xb20/4]&(32u<<i)));
+        *r=value;
+        return;
+    }
     if(addr>=0xfde80000&&addr<0xfdec0000){
         unsigned off=addr&0x1ffff;
-        assert(off==0x80||off==0xe4||off==0xec||off==0xf4||off==0xf8||off==0x3024||off==0x3028);
+        assert(off==0x44||off==0x968||off==0x80||off==0xe4||off==0xec||off==0xf4||off==0xf8||off==0x3024||off==0x3028);
         if(off==0x3028)r[-2]&=~value;
         else *r=value;
         return;

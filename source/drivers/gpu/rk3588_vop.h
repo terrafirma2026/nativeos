@@ -1,4 +1,4 @@
-// Adopt running HDMI planes or start an idle plane on a locked TMDS link.
+// Adopt running HDMI planes or start an idle plane on an independent route.
 // Keep the firmware clock tree, routing and blending configuration.
 #include "core/dma.h"
 typedef struct {
@@ -6,7 +6,8 @@ typedef struct {
     GpuTiming mode;
     uintptr_t plane;
     uint64_t deadline,sink;
-    unsigned cleared;
+    Hdptx phy;
+    unsigned cleared,cold,frame;
 } VopStart;
 static struct {
     uintptr_t base,mmu[2];

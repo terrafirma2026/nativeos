@@ -9,7 +9,7 @@ enum { DDC_ADDR=0xf4,DDC_SEG=0xf8,DDC_DATA=0x10c,
 typedef struct {
     uintptr_t base;
     uint64_t due;
-    unsigned irq,used,length;
+    unsigned irq,used,length,video;
     uint16_t gate60,gate61;
     volatile unsigned active;
     uint8_t bytes[1024];
@@ -47,7 +47,9 @@ static unsigned ddc_ref_hz(void){
     rate/=1+(root&31);
     return rate>=24000000&&rate<=600000000?(unsigned)rate:0;
 }
+// DDC and the scanout share these gates. Return them after the last user.
 static void ddc_release(HdmiDdc *d){
+    if(d->video||d->due)return;
     rk_regate(61,d->gate61);
     rk_regate(60,d->gate60);
     d->gate60=d->gate61=0;
@@ -67,8 +69,8 @@ static int ddc_open(HdmiDdc *d,unsigned i){
     uintptr_t b=d->base;
     unsigned g60=i?0:0x800,g61=i?0x84:1;
     if(!hdmi_bus(i,g60,g61))return 0;
-    d->gate60=rk_ungate(60,g60);
-    d->gate61=rk_ungate(61,g61);
+    d->gate60|=rk_ungate(60,g60);
+    d->gate61|=rk_ungate(61,g61);
     if(!rk_clocks(60,g60)||!rk_clocks(61,g61)||read32(b+0x3014)||read32(b+DDC_ENABLE)||
        (read32(b+DDC_ADDR)&0x1e)||(read32(b+0x140)&16))goto fail;
     unsigned timer=read32(b+0x80),rate=timer?timer:ddc_ref_hz();
@@ -105,8 +107,8 @@ static void ddc_stop(HdmiDdc *d){
     if(d->used!=d->length)write32(d->base+0xec,1);
     write32(d->base+DDC_CLEAR,DDC_IRQ);
     gic_route(d->irq,0);
-    ddc_release(d);
     d->due=0;
+    ddc_release(d);
     ddc_deadline();
 }
 static void ddc_plug(unsigned i,unsigned up){
@@ -179,7 +181,7 @@ static void ddc_dispatch(void){
     for(unsigned i=0;i<2;i++){
         HdmiDdc *d=ddc+i;
         if(!d->due||(!(done&(1u<<i))&&arm_ticks()<d->due))continue;
-        ddc_stop(d);
         if(!hdmi[i].masked&&d->used==d->length)ddc_publish(i,d);
+        ddc_stop(d);
     }
 }
