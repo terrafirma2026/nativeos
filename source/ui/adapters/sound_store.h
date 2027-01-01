@@ -1,7 +1,7 @@
 // One explicit choice per direction. Only bus/device/function, hardware
 // IDs and physical ports survive re-enumeration. Never save a slot index,
 // DMA address, stream state or permission to open a microphone.
-enum { SOUND_HDA=1,SOUND_USB=2 };
+enum { SOUND_HDA=1,SOUND_USB=2,SOUND_I2S=3 };
 typedef struct {
     uint32_t bdf,controller,device,route;
     uint8_t port,kind,level,muted;
@@ -14,7 +14,11 @@ static int sound_choice_valid(const SoundChoice *p,unsigned in){
     if(!p->kind)return eq((const uint8_t *)p,(const uint8_t *)&(SoundChoice){0},sizeof *p);
     if(p->level>100||p->muted>1||(in&&!p->muted)||p->bdf>65535||
        !p->controller||p->controller==~0u||!p->device||p->device==~0u)return 0;
-#ifndef USB_AUDIO_ONLY
+#ifdef BOARD_I2S
+    if(p->kind==SOUND_I2S)return !in&&!p->bdf&&!p->port&&p->route<2&&
+        p->controller==BOARD_AUDIO_CONTROLLER&&p->device==BOARD_AUDIO_CODEC;
+#endif
+#ifndef AUDIO_NO_HDA
     if(p->kind==SOUND_HDA)return p->port<15&&p->route&&p->route<HD_NODES;
 #endif
     if(p->kind!=SOUND_USB||!p->port||!(p->device&65535)||p->route>0xfffff)return 0;
@@ -33,7 +37,11 @@ static int sound_identify(unsigned in,const SoundPort *port,SoundChoice *p){
         p->kind=SOUND_USB;p->device=s->vid|(s->pid<<16);
         p->port=s->port;p->route=s->route;
     }else{
-#ifdef USB_AUDIO_ONLY
+#ifdef BOARD_I2S
+        p->kind=SOUND_I2S;p->device=BOARD_AUDIO_CODEC;
+        p->controller=BOARD_AUDIO_CONTROLLER;p->route=port->route;
+        return !in;
+#elif defined(AUDIO_NO_HDA)
         return 0;
 #else
         if(!hd.started||hd.fault||!hd.codec||port->route>=hd.codec->ports[in])return 0;
@@ -48,7 +56,7 @@ static int sound_identify(unsigned in,const SoundPort *port,SoundChoice *p){
     p->bdf=(dev->key>>8)&65535;p->controller=dev->id;
     return 1;
 }
-// USB can enumerate during an HDA operation. Defer selection until the
+// USB can enumerate while onboard audio is active. Defer selection until the
 // transaction has returned and any active stream has retired.
 static void sound_restore(void){
     for(unsigned in=0;in<2;in++){

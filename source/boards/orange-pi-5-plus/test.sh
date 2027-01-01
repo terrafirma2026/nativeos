@@ -40,6 +40,9 @@ python3 -B "$here/check.py" "$out/opi5plus/native.img" --mixed
 python3 -B "$here/check.py" "$out/opi5plus/native.img" --hubs
 python3 -B "$here/check.py" "$out/opi5plus/native.img" --fanout
 python3 -B "$here/ehci_test.py" "$out/opi5plus/native.img"
+bash tests/dma/pl330.sh
+cc -I. -O2 -DTEST_I2S tests/audio/sound_store_test.c -o "$out/board_audio"
+"$out/board_audio"
 if (($#)); then
     python3 -B "$here/install_test.py" "$1" "$out/opi5plus/native.img"
     python3 -B "$here/install_test.py" "$1" "$out/opi5plus/native.img" --emmc

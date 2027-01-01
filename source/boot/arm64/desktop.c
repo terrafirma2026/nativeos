@@ -177,7 +177,7 @@ void arm_desktop(const ArmBoard *board){
         topology_add(&topology,(CpuLocation){.core=i,.apic=i});
     }
     panel.phase=NET_ABSENT;
-    sound.status="No USB audio device";
+    sound_arm_init();
     arm_io_start();
     boot_board=board;
     if(!task_start_pages(&desktop_job,&desktop_job,start_ui,32))stop("Desktop stack");

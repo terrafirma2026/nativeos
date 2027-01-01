@@ -12,6 +12,9 @@
 // The Pi uses normal non-cacheable memory for xHCI and its rings.
 static inline void dma_release(void){__asm__ volatile("dmb oshst":::"memory");}
 static inline void dma_acquire(void){__asm__ volatile("dmb oshld":::"memory");}
+#elif defined(__arm__) && __ARM_ARCH >= 7
+static inline void dma_release(void){__asm__ volatile("dmb oshst":::"memory");}
+static inline void dma_acquire(void){__asm__ volatile("dmb osh":::"memory");}
 #elif defined(__i386__) && !defined(__SSE2__)
 // A locked operation orders DMA on pre-SSE2 systems.
 static inline void dma_release(void){__asm__ volatile("lock; addl $0, (%%esp)":::"memory","cc");}

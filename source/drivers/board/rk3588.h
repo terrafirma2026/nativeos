@@ -21,7 +21,7 @@ static void rk_resources(const void *dt){
 // Device-tree IDs and PMU repair bits use different numbering. Check
 // parent domains with their children before touching a peripheral.
 enum { RK_GPU=12,RK_VDPU=21,RK_VOP=24,RK_VO1=26,RK_USB=31,RK_PHP=32,
-       RK_PCIE=34,RK_NVM0=36,RK_SDMMC=40 };
+       RK_PCIE=34,RK_NVM0=36,RK_AUDIO=38,RK_SDMMC=40 };
 // PMU status uses one 32-bit word, requests use two masked 16-bit words.
 typedef struct {
     unsigned repair,idle,memory;
@@ -58,6 +58,10 @@ static inline int rk_powered(unsigned domain){
     case RK_NVM0:
         if(read32(rk.pmu+0x180)&(1u<<24))return 0;
         repair=1u<<23;idle=1u<<18;break;
+    case RK_AUDIO:
+        return (read32(rk.pmu+0x290)&(1u<<19))&&!(read32(rk.pmu+0x1f8)&(1u<<28))&&
+               !((read32(rk.pmu+0x118)|read32(rk.pmu+0x120))&(1u<<17))&&
+               !(read32(rk.pmu+0x110)&2)&&!((read32(rk.pmu+0x150)|read32(rk.pmu+0x1a4))&16);
     case RK_SDMMC: repair=1u<<26;break;
     default:return 0;
     }

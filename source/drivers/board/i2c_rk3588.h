@@ -1,3 +1,5 @@
+#pragma once
+#include "rk3588_pins.h"
 #include "i2c_rk3x.h"
 
 // I2C6 M0 shares GPIO0_C7 and GPIO0_D0 with the PMU. Both pins must
@@ -36,35 +38,39 @@ static int i2c6_pins(const void *dt,int node){
     rk_bits(io+0x400c,15,8);
     return 1;
 }
-static unsigned i2c6_open(const void *dt,int node,uintptr_t base,unsigned irq){
+// Consecutive top-level clock gates and resets cover I2C6 and I2C7.
+static unsigned rk_i2c_open(const void *dt,int node,RkI2c *bus){
+    unsigned i=bus->base==0xfec90000;
+    if((!i&&bus->base!=0xfec80000)||bus->irq!=355+i)return 0;
     const fdt32_t *clks=rk_cells(dt,node,"clocks",4);
-    if(irq!=355||!clks||!rk_clock_source(clks[0])||clks[0]!=clks[2]||fdt32_to_cpu(clks[1])!=136||
-       fdt32_to_cpu(clks[3])!=128||prop(dt,node,"clock-frequency")<100000||
-       !rk_clocks(1,2)||(read32(rk.cru+0xa28)&8192)||(read32(rk.cru+0xa2c)&32))return 0;
+    unsigned rate=prop(dt,node,"clock-frequency"),pbit=8192u<<i,bit=32u<<i;
+    if(!clks||!rk_clock_source(clks[0])||clks[0]!=clks[2]||fdt32_to_cpu(clks[1])!=136+i||
+       fdt32_to_cpu(clks[3])!=128+i||(rate&&rate<100000)||!rk_clocks(1,2)||
+       (read32(rk.cru+0xa28)&pbit)||(read32(rk.cru+0xa2c)&bit))return 0;
     unsigned parent=(read32(rk.cru+0x320)>>7)&3;
-    unsigned slow=read32(rk.cru+0x398)&(1u<<11);
+    unsigned slow=read32(rk.cru+0x398)&(1u<<(11+i));
     if(parent==3||!rk_clocks(0,(slow?2:8)|(2u>>parent)))return 0;
-    unsigned pclk=rk_ungate(10,8192),clk=rk_ungate(11,32);
-    if(rk_clocks(10,8192)&&rk_clocks(11,32)&&!(read32(base)&0x19)&&
-       !read32(base+0x18)&&gic_route(irq,1)){
-        if(i2c6_pins(dt,node))return slow?100:200;
-        gic_route(irq,0);
+    unsigned pclk=rk_ungate(10,pbit),clk=rk_ungate(11,bit);
+    if(rk_clocks(10,pbit)&&rk_clocks(11,bit)&&!(read32(bus->base)&0x19)&&
+       !read32(bus->base+0x18)&&gic_route(bus->irq,1)){
+        static const RkPins pins={1,9,2,{{24,RK_SCHMITT},{25,RK_SCHMITT}}};
+        if(i?(rk_pins_declared(dt,node,&pins)&&rk_pins_set(&pins)):i2c6_pins(dt,node))return slow?100:200;
+        gic_route(bus->irq,0);
     }
     rk_regate(11,clk);
     rk_regate(10,pclk);
     return 0;
 }
-
 // Inventory the controller even when no supported client is attached.
 // Leave power, mux and interrupt routing untouched until the first client.
-static int i2c6_discover(const void *dt,RkI2c *bus){
+static int rk_i2c_discover(const void *dt,RkI2c *bus,unsigned id){
     int node=-1;
     while((node=fdt_node_offset_by_compatible(dt,node,"rockchip,rk3588-i2c"))>=0){
-        uintptr_t base=rk_window(dt,node,0,0xfec80000,0x220);
+        uintptr_t base=rk_window(dt,node,0,0xfec80000+(id-6)*65536,0x220);
         if(!base)continue;
         bus->base=base;
         bus->irq=spi(dt,node);
-        device("I2C6",base,0x0c8000,bus->irq,NULL);
+        device(id==6?"I2C6":"I2C7",base,0x0c8000,bus->irq,NULL);
         return node;
     }
     return -1;

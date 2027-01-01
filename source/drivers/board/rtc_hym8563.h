@@ -5,14 +5,14 @@ static RkI2c rtc_bus;
 static unsigned rtc_slot;
 static void rtc_attach(const void *dt){
     unsigned host=arm_count;
-    int bus=i2c6_discover(dt,&rtc_bus),clock;
+    int bus=rk_i2c_discover(dt,&rtc_bus,6),clock;
     if(bus<0||arm_count>=ARM_DEVICES)return;
     fdt_for_each_subnode(clock,dt,bus){
         if(!enabled_node(dt,clock)||fdt_node_check_compatible(dt,clock,"haoyu,hym8563")||
            prop(dt,clock,"reg")!=0x51)continue;
         rtc_slot=arm_count;
         device("Real-time clock",rtc_bus.base,0x080300,0,NULL);
-        rtc_bus.mhz=i2c6_open(dt,bus,rtc_bus.base,rtc_bus.irq);
+        rtc_bus.mhz=rk_i2c_open(dt,bus,&rtc_bus);
         if(rtc_bus.mhz)arm_device[host].driver="RK3x I2C";
         return;
     }

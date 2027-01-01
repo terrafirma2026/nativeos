@@ -49,6 +49,22 @@ static UINT64 ticks(void){return 1;}
 static void ha_progress(UINT64 now){(void)now;}
 static UINT64 ha_delay(UINT64 now,UINT64 delay){(void)now;return delay;}
 static void save_sound(void){assert(!audio_control);saves++;}
+#ifdef TEST_I2S
+#define BOARD_I2S
+#define AUDIO_NO_HDA
+#define BOARD_AUDIO_NAME "Test codec"
+#include "drivers/audio/pcm.h"
+enum { BOARD_AUDIO_FRAMES=PCM_FRAMES,BOARD_AUDIO_CONTROLLER=42,BOARD_AUDIO_CODEC=43 };
+static int16_t pcm[2*PCM_FRAMES];
+static void (*io_checkpoint)(void *);
+static int done,ready;
+static unsigned output;
+static int board_audio_ready(void){return ready;}
+static int16_t *board_audio_buffer(unsigned route){output=route;return pcm;}
+static int board_audio_start(void){starts++;return 1;}
+static void board_audio_stop(void){done=0;}
+static int board_audio_result(void){return done;}
+#endif
 #include "drivers/audio/router.h"
 
 static Device hda={0x8000fb00,0xa2f08086},xhci={0x8000a000,0xa2af8086};
@@ -61,6 +77,35 @@ static void reset(void){
     hd.dev=&hda;hd.codec=&codec;hd.started=1;
     sound_pending=starts=saves=0;
 }
+#ifdef TEST_I2S
+int main(void){
+    reset();
+    sound_arm_init();assert(!out->count);
+    ready=1;sound_arm_init();assert(out->count==2&&!mic->count);
+    Host host={&xhci};
+    UsbAudio audio={0};
+    XSlot headset={.host=&host,.audio=&audio,.vid=9,.pid=5,.port=2,.slot=1,.ready=1};
+    assert(sound_add(0,"USB",&headset,0));
+    for(unsigned i=0;i<2;i++)sound_action(SOUND_SELECT,0,0);
+    assert(sound_usb(0)==&headset);
+    sound_action(SOUND_SELECT,0,0);
+    sound_action(SOUND_SELECT,0,0);
+    assert(!sound_usb(0)&&sound_preferences.channels[0].kind==SOUND_I2S);
+    sound_action(SOUND_PREVIEW,0,0);
+    assert(output==1&&sound.playing&&starts==1&&pcm_peak(pcm,2*PCM_FRAMES));
+    sound_remove(0,&headset);
+    assert(sound_add(0,"USB",&headset,0));
+    assert(audio_delay(0,10)==10);
+    done=1;assert(audio_delay(0,10)==0);audio_service();
+    assert(!sound.playing&&!done&&out->selected==1&&!sound_usb(0));
+    sound_action(SOUND_PREVIEW,0,0);done=-1;audio_service();
+    assert(!sound.playing&&strstr(sound.status,"failed"));
+    sound_action(SOUND_SELECT,0,0);sound_action(SOUND_PREVIEW,0,0);
+    assert(sound.playing&&sound_usb(0)==&headset);
+    audio_quiesce();assert(!sound.playing);
+    puts("PASS shared I2S and USB routes, selection across replug, preview, fault and shutdown");
+}
+#else
 static void analog(void){
     assert(sound_add(0,"Speakers",NULL,0));
     assert(sound_add(0,"Headphones",NULL,1));
@@ -147,3 +192,4 @@ int main(void){
     hda_test();usb_test();
     puts("PASS sound preferences, physical route matching, hotplug, failed actions and mic safety");
 }
+#endif

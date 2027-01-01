@@ -2,6 +2,7 @@
 // PMU mux. Only the first 18 GPIO4 pads belong to VCCIO6.
 #ifndef RK3588_PINS_H
 #define RK3588_PINS_H
+enum { RK_SCHMITT=255 }; // enable the input buffer without changing drive strength
 typedef struct {
     uint8_t bank,mux,count;
     struct {uint8_t pin,drive;} pad[3];
@@ -38,7 +39,7 @@ static int rk_pins_declared(const void *dt,int node,const RkPins *g){
                 int cfg=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(p[3]));
                 if((found&(1u<<j))||fdt32_to_cpu(p[2])!=g->mux||!enabled_node(dt,cfg)||
                    !fdt_getprop(dt,cfg,"bias-disable",NULL)||
-                   prop(dt,cfg,"drive-strength")!=g->pad[j].drive||
+                   prop(dt,cfg,"drive-strength")!=(g->pad[j].drive==RK_SCHMITT?0:g->pad[j].drive)||
                    !!fdt_getprop(dt,cfg,"input-schmitt-enable",NULL)!=!!g->pad[j].drive)return 0;
                 found|=1u<<j;
             }
@@ -78,7 +79,7 @@ static int rk_pins_ready(const RkPins *g){
 // failed readback, including changes to the neighbouring GRF controls.
 typedef struct {
     unsigned n;
-    struct {uint32_t addr;uint16_t mask,old;} saved[14];
+    struct {uint32_t addr;uint16_t mask,old;} saved[16];
 } RkPinChange;
 static void rk_pins_undo(RkPinChange *c){
     while(c->n){
@@ -115,7 +116,7 @@ static int rk_pins_apply(RkPinChange *c,const RkPins *g){
         unsigned reg=io+16*bank+4*(p/8),bit=p&7,shift=4*(p&3);
         if(!rk_field(c,reg+0x100,3u<<(2*bit),0))return 0;
         if(drive&&(!rk_field(c,reg+0x200,1u<<bit,1u<<bit)||
-           !rk_field(c,io+32*bank+(p&~3u),15u<<shift,drive<<shift)))return 0;
+           (drive!=RK_SCHMITT&&!rk_field(c,io+32*bank+(p&~3u),15u<<shift,drive<<shift))))return 0;
     }
     for(unsigned j=0;j<g->count;j++){
         unsigned p=g->pad[j].pin,shift=4*(p&3);

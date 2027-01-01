@@ -51,6 +51,14 @@ The [infrared driver](../../drivers/input/rk3588_ir.h) accepts NEC remotes with 
 
 The receiver shares the [GPIO interrupt driver](../../drivers/board/rk3588_gpio.h) with HDMI input detection. It requires the board’s active-low GPIO4_B3 pin in input mode and an available bank interrupt. [Simulation](ir_test.h) covers timing errors, held keys, competing GPIO owners and teardown. Physical reception remains untested.
 
+## Analog output
+
+In **Settings → Sound**, select **Headphones** or **Speaker** and play the preview. The [Sound router](../../drivers/audio/router.h) mixes the existing preview directly into DMA memory at 48 kHz, stereo, 16 bits. USB audio remains a separate choice. Microphone capture and HDMI audio are unavailable on this path.
+
+The [board driver](../../drivers/audio/rk3588_wiring.h) checks the device tree, power, clocks, pin ownership and interrupt routes. Firmware must leave the audio domain powered, the controllers out of reset, the 1188 MHz GPLL running and PL330 channel 0, event 0 and the transmit request available to NativeOS. The [ES8388](../../drivers/audio/es8388.h) uses the same interrupt-driven I²C driver as the clock. The [transmitter](../../drivers/audio/rk3588.h) enables only the selected amplifier after setup and disables it on stop. An unconfirmed DMA stop keeps its pages reserved until reset.
+
+[Register tests](audio_test.h) cover setup, both routes, cancellation, underrun and failed transfers. The [PL330 test](../../tests/dma/pl330.sh) needs Clang, LLD and QEMU with the Zynq Cortex-A9 model. It runs the DMA instructions with a RAM word in place of a FIFO. Audio timing, amplifier wiring and audible output still need a physical board test.
+
 ## Desktop clock
 
 NativeOS reads the onboard [HYM8563](../../drivers/board/rtc_hym8563.h) once at startup through [I²C6](../../drivers/board/i2c_rk3588.h). The [controller](../../drivers/board/i2c_rk3x.h) uses interrupts and a 25 ms deadline. It leaves alarms and the USB-C controller on the same bus untouched. The [ARM clock](../../drivers/board/arm_rtc.h) advances from that reading using the system timer. It shows uptime if the bus is busy, the clock is stopped, voltage was lost or the reading is invalid.

@@ -5,7 +5,7 @@
 #define BOARD_MODEL "Orange Pi 5 Plus"
 #define BOARD_VENDOR "Xunlong"
 #define BOARD_PROCESSOR "RK3588 Cortex-A55 / A76"
-#define ARM_DEVICES 32
+#define ARM_DEVICES 40
 #define USB_WORKSPACE
 #define BOARD_NETWORK
 void board_net_start(void *(*allocate)(uint32_t,unsigned));
@@ -28,6 +28,14 @@ extern unsigned mali_targets;
 extern int mali_frames; // 0 inactive, 1 ready, 2 submitted, -1 unsafe
 const char *board_csf_start(const uint8_t *data,unsigned size,int job);
 unsigned board_gpu_report(unsigned char *out,unsigned cap,int check);
+#define BOARD_I2S
+#define BOARD_AUDIO_NAME "ES8388"
+enum { BOARD_AUDIO_FRAMES=8192, BOARD_AUDIO_CONTROLLER=0xfe470000u, BOARD_AUDIO_CODEC=0x8388 };
+int board_audio_ready(void);
+int16_t *board_audio_buffer(unsigned route);
+int board_audio_start(void);
+void board_audio_stop(void);
+int board_audio_result(void);
 #define BOARD_IR
 const char *board_ir(int action);
 #define BOARD_HDMI_INPUT

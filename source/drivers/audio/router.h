@@ -4,12 +4,46 @@
 static int sound_stream(unsigned in,int start){
     XSlot *usb=sound_usb(in);
     if(usb)return ua_stream(usb,in,start);
-#ifdef USB_AUDIO_ONLY
+#ifdef BOARD_I2S
+    _Static_assert(PCM_FRAMES==BOARD_AUDIO_FRAMES,"I2S preview length");
+    if(in)return 0;
+    if(!start){board_audio_stop();sound.playing=0;return 1;}
+    SoundChannel *ch=sound.channels;
+    int16_t *pcm=board_audio_buffer(ch->ports[ch->selected].route);
+    if(!pcm)return 0;
+    for(unsigned i=0;i<PCM_FRAMES;i+=256){
+        pcm_ping(pcm+2*i,i,256,2,ch->level);
+        if(io_checkpoint&&i+256<PCM_FRAMES)io_checkpoint(&audio_control);
+    }
+    if(audio_closing||!board_audio_start()){board_audio_stop();return 0;}
+    sound.status="I2S   /   48 kHz   /   PL330 DMA";
+    sound.playing=1;
+    return 1;
+#elif defined(AUDIO_NO_HDA)
     return 0;
 #else
     return start?ha_start(in):ha_stop(in);
 #endif
 }
+static const char *sound_label(unsigned in){
+    if(sound_usb(in))return "USB audio   /   48 kHz PCM";
+#ifdef BOARD_I2S
+    return BOARD_AUDIO_NAME "   /   48 kHz stereo";
+#else
+    return "HD Audio   /   48 kHz stereo";
+#endif
+}
+#ifdef AUDIO_NO_HDA
+static void sound_arm_init(void){
+    sound.status="No audio device";
+#ifdef BOARD_I2S
+    if(!board_audio_ready())return;
+    sound_add(0,"Headphones",NULL,0);
+    sound_add(0,"Speaker",NULL,1);
+    sound.status=sound_label(0);
+#endif
+}
+#endif
 static int sound_stop(unsigned in){
     return !sound_active(in)||sound_stream(in,0);
 }
@@ -19,14 +53,17 @@ static int sound_change(unsigned action,unsigned in,unsigned value){
         sound_stop(1);sound.channels[1].muted=1;return 0;
     }
     if(in>1)return 0;
-#ifndef USB_AUDIO_ONLY
+#ifndef AUDIO_NO_HDA
     if(!hd.started&&hd.dev&&!hd.fault)ha_initialize();
 #endif
     if(sound_pending)sound_restore();
     SoundChannel *c=&sound.channels[in];
     if(!c->count)return 0;
     if(action==SOUND_OPEN){
-        if(sound_usb(in))sound.status="USB audio   /   48 kHz PCM";
+#ifndef BOARD_I2S
+        if(!sound_usb(in))return 0;
+#endif
+        if(!sound_active(in))sound.status=sound_label(in);
         return 0;
     }
     if(!sound_stop(in)||!c->count)goto failed;
@@ -34,7 +71,7 @@ static int sound_change(unsigned action,unsigned in,unsigned value){
     if(action==SOUND_MUTE)c->muted=!c->muted;
     if(action==SOUND_SELECT){
         c->selected=(c->selected+1)%c->count;
-        sound.status=sound_usb(in)?"USB audio   /   48 kHz PCM":"HD Audio   /   48 kHz stereo";
+        sound.status=sound_label(in);
     }
     if(!c->muted&&c->level&&(in||action==SOUND_PREVIEW)){
         // Do not start DMA unless its completion can retire asynchronously.
@@ -64,7 +101,14 @@ static inline UsbPcm *active_usb(unsigned in){
 static void audio_retire(void){
     io_lock(&audio_control);
     if(audio_closing)goto done;
-#ifndef USB_AUDIO_ONLY
+#ifdef BOARD_I2S
+    if(sound.playing&&!sound_usb(0)&&board_audio_result()){
+        int failed=board_audio_result()<0;
+        sound_stop(0);
+        sound.status=failed?"Onboard audio transfer failed":sound_label(0);
+    }
+#endif
+#ifndef AUDIO_NO_HDA
     if(hd.stopping&1)ha_stop(0);
     if(hd.stopping&2)ha_stop(1);
 #endif
@@ -83,9 +127,12 @@ done:
     io_unlock(&audio_control);
 }
 static UINT64 stream_delay(UINT64 now,UINT64 delay){
-#ifndef USB_AUDIO_ONLY
+#ifndef AUDIO_NO_HDA
     if(hd.stopping)return 0;
     if(ha_active())delay=ha_delay(now,delay);
+#endif
+#ifdef BOARD_I2S
+    if(sound.playing&&!sound_usb(0)&&board_audio_result())return 0;
 #endif
     Engine turn={now,delay};
     for(unsigned in=0;in<2;in++){
@@ -99,7 +146,7 @@ static UINT64 stream_delay(UINT64 now,UINT64 delay){
 // A completed HDA stream can still need teardown after RUN is cleared.
 static inline int audio_ready(void){
     unsigned work=sound.playing|sound.listening;
-#ifndef USB_AUDIO_ONLY
+#ifndef AUDIO_NO_HDA
     work|=hd.stopping;
 #endif
     return work&&!audio_busy();
@@ -110,7 +157,7 @@ static inline UINT64 audio_delay(UINT64 now,UINT64 delay){
 static void audio_service(void){
     if(!audio_ready())return;
     UINT64 now=ticks();
-#ifndef USB_AUDIO_ONLY
+#ifndef AUDIO_NO_HDA
     if(ha_active())ha_progress(now);
     void *owner=&hd;
 #else
@@ -122,7 +169,10 @@ static void audio_quiesce(void){
     audio_closing=1;
     io_lock(&audio_control);
     for(unsigned in=0;in<2;in++)if(sound_usb(in))sound_stop(in);
-#ifndef USB_AUDIO_ONLY
+#ifdef BOARD_I2S
+    board_audio_stop();
+#endif
+#ifndef AUDIO_NO_HDA
     ha_quiesce();
 #endif
     io_unlock(&audio_control);
