@@ -1,3 +1,4 @@
+#include "rtl8125_probe.h"
 // RTL8125B, standard 16-byte descriptors, queue 0 and legacy INTA.
 // Keep a negotiated link intact. Never take over a running MAC.
 #include "platform/types.h"
@@ -70,10 +71,7 @@ static void rtl_reset(RtlPort *p,uint64_t now){
 }
 static int rtl_attach(uintptr_t base,unsigned irq,unsigned slot){
     if(!base||base>UINT32_MAX-0x4fff||!irq||net.count==sizeof net.ports/sizeof *net.ports||
-       ((read32(base+0x40)>>20)&0x7cf)!=0x641||
-       (*(volatile uint8_t *)(base+0x37)&0x1c))return 0;
-    unsigned lo=read32(base),hi=read32(base+4)&65535;
-    if((lo&1)||!(lo|hi)||!gic_route(irq,1))return 0;
+       !rtl_idle(base)||!gic_route(irq,1))return 0;
     RtlPort *p=&net.ports[net.count++];
     *p=(RtlPort){.base=base,.irq=irq,.slot=slot};
     rtl_reset(p,arm_ticks());

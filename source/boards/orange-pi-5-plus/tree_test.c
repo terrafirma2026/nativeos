@@ -22,6 +22,9 @@ static unsigned input_reads,input_writes,edid_bytes,phy_writes;
 static uint32_t ts[256],pwm[4],pmuclk[1024],mux3,pull3,gpio3[6],gpio4[6],pads[0x10000/4],drop_pad;
 static unsigned sensor_reads,sensor_writes,pwm_writes,no_alarm;
 static uint32_t dbi[16],pcie[256],smmu[32],atu[0x224/4],config[1024];
+static uint32_t bar_mask[6],endpoint_regs[32];
+static uintptr_t dropped;
+static unsigned pci_writes;
 static unsigned changed,domain,emmc_writes;
 static uint32_t emmc[0x814/4],scmi[64],random_regs[128];
 static unsigned random_reads,random_writes,random_data,random_route,random_stuck;
@@ -91,6 +94,10 @@ static uint32_t *mock_reg(uintptr_t addr){
     if(addr-(db+0x300000)<sizeof atu)return atu+(addr-(db+0x300000))/4;
     if(addr-rp<sizeof pcie)return pcie+(addr-rp)/4;
     if(addr-0xfc900000<sizeof smmu)return smmu+(addr-0xfc900000)/4;
+    if(addr-atu[2]<sizeof endpoint_regs&&atu[2]){
+        assert((dbi[1]&6)==6&&(config[1]&2)&&atu[1]==0x80000000);
+        return endpoint_regs+(addr-atu[2])/4;
+    }
     if(addr-cf<sizeof config){
         assert(atu[128]==4&&atu[129]==0x80000000&&atu[130]==cf&&atu[133]==((dbi[6]>>8)<<24));
         return config+(addr-cf)/4;
@@ -196,7 +203,23 @@ static void write32(uintptr_t addr,uint32_t value){
         pwm_writes++;
         return;
     }
-    if(addr-0xa40300200ULL-domain*0x400000<0x24){*r=value;return;}
+    uintptr_t db=0xa40000000ULL+domain*0x400000,cf=0xf0000000+domain*0x1000000;
+    if(addr==dropped&&*r!=value){dropped=0;return;}
+    if(addr-db-0x300000<sizeof atu){*r=value;return;}
+    if(addr==db+4||addr==cf+4){
+        assert(!(value>>16));
+        *r=(*r&0xffff0000)|value;
+        if(addr==cf+4)pci_writes++;
+        return;
+    }
+    if(addr==db+24||addr==db+32){*r=value;return;}
+    if(addr-cf-16<24){
+        assert(!(config[1]&7));
+        unsigned i=(addr-cf-16)/4;
+        *r=(*r&~bar_mask[i])|(value&bar_mask[i]);
+        pci_writes++;
+        return;
+    }
     if(addr-0xfdd90000<sizeof display_regs){
         assert(addr<0xfdd92000&&video_writes<96);
         unsigned off=addr-0xfdd90000;
@@ -459,90 +482,7 @@ static void check_emmc(const void *dt){
 }
 #include "drivers/storage/nvme/platform.h"
 #include "drivers/pci/rk3588.h"
-static int bind_nic(uintptr_t base,unsigned irq,unsigned slot){
-    assert(base==atu[2]&&irq==(domain==3?277:282));
-    assert(arm_device[slot].id==0x812510ec&&arm_device[slot].irq==irq);
-    return !route_fail;
-}
-static void check_pcie(const void *dt){
-    unsigned initial=arm_count;
-    static _Alignas(8) char alt[600*1024];
-    assert(!fdt_open_into(dt,alt,sizeof alt));
-    rk_pci_discover(alt);
-    int peer=rk_bus[3];
-    assert(peer>0&&!fdt_setprop_u32(alt,peer,"linux,pci-domain",0));
-    arm_count=initial;rk_pci_discover(alt);
-    ArmNvme absent;
-    assert(rk_bus[0]<0&&!rk_bus[3]&&!pci_nvme_endpoint(alt,&absent));
-    assert(!fdt_delprop(alt,peer,"linux,pci-domain"));
-    arm_count=initial;rk_pci_discover(alt);
-    assert(rk_bus[0]>0&&!rk_bus[3]);
-    arm_count=initial;rk_pci_discover(dt);
-    assert(rk_bus[0]>0&&rk_bus[3]>0&&rk_bus[4]>0&&arm_count>=initial+3);
-    ArmNvme dev;
-    pmu[0x290/4]=(1u<<20)|(1u<<22);
-    pcie[0x300/4]=0x30011;
-    dbi[1]=6;dbi[6]=0xff0100;
-    atu[1]=0x80000000;atu[2]=atu[5]=0xf0200000;atu[4]=0xf0ffffff;
-    uint32_t io[7]={2,0x80000000,0xf0100000,0,0xf01fffff,0xf0100000,0};
-    memcpy(atu+128,io,sizeof io);
-    config[0]=0x12348086;config[1]=0x100006;config[2]=0x01080200;
-    config[4]=0xf0200004;config[15]=0x100;config[13]=0x40;config[16]=17;
-    assert(pci_nvme_endpoint(dt,&dev)&&dev.irq==292&&dev.mmio==0xf0200000&&dev.id==config[0]);
-    assert(!memcmp(atu+128,io,sizeof io));
-    struct {uint32_t *reg,bit;} reject[]={
-        {pmu+0x290/4,1<<20},{pmu+0x290/4,1<<22},{pmu+0x120/4,1<<21},{cru+0x880/4,1<<13},
-        {pcie+0x300/4,1<<16},{dbi+6,256},{smmu+8,1},{smmu+9,1},{smmu+17,1<<20},
-        {config+1,1024},{config+2,256},{config+4,1},{config+5,1},{config+15,256},
-        {config+16,1u<<31},{config+16,0x4000},{atu+5,4096},{atu+1,1u<<31}
-    };
-    for(unsigned i=0;i<sizeof reject/sizeof *reject;i++){
-        *reject[i].reg^=reject[i].bit;
-        assert(!pci_nvme_endpoint(dt,&dev)&&!memcmp(atu+128,io,sizeof io));
-        *reject[i].reg^=reject[i].bit;
-    }
-    pcie[7]=15;
-    pci_nvme_unmask();
-    assert(pcie[7]==14);
-    const RkMatch nic={0x020000,0x812510ec,2,0x5000};
-    for(unsigned i=1;i<=2;i++){
-        RkEndpoint ep;
-        const RkRoot *r=rk_roots+i;
-        domain=i+2;
-        unsigned cf=0xf0000000+domain*0x1000000;
-        atu[2]=atu[5]=cf+0x200000;atu[4]=cf+0xffffff;
-        config[0]=nic.id;config[2]=nic.cls<<8;config[6]=atu[2]|4;
-        dbi[6]=0xff0100+domain*0x1010;
-        assert(rk_pcie(dt,r,&nic,&ep)&&ep.base==atu[2]&&ep.irq==r->irq);
-        dbi[6]=0xff0100;
-        assert(rk_pcie(dt,r,&nic,&ep)&&ep.apb==0xfe150000+domain*65536);
-        // Gate the peer. A declined binding stays inventoried with INTA masked.
-        unsigned saved=arm_count;
-        cru[0x880/4+6]=1u<<rk_roots[3-i].bit;
-        pcie[7]=15;route_fail=1;
-        rk_ethernet(dt,bind_nic);
-        assert(arm_count==saved+1&&pcie[7]==15);
-        arm_count=saved;route_fail=0;
-        rk_ethernet(dt,bind_nic);
-        assert(arm_count==saved+1&&pcie[7]==14);
-        arm_count=saved;
-        cru[0x880/4+6]=0;
-        struct {uint32_t *p,mask;} bad[]={
-            {config,1},{config+7,1},{config+6,1},{config+2,256},{dbi+6,1},
-            {cru+0x880/4+6,1u<<r->bit},{smmu+8,1},{config+1,1024},
-            {atu+4,0xffffff^0x203fff}
-        };
-        for(unsigned j=0;j<sizeof bad/sizeof *bad;j++){
-            *bad[j].p^=bad[j].mask;
-            assert(!rk_pcie(dt,r,&nic,&ep)&&!memcmp(atu+128,io,sizeof io));
-            *bad[j].p^=bad[j].mask;
-        }
-    }
-    domain=0;
-    arm_count=initial;
-    puts("PASS both RK3588 Ethernet roots, local and domain buses, DMA and BAR bounds");
-    puts("PASS RK3588 M.2 handoff, CFG0 restore, direct DMA checks and legacy IRQ routing");
-}
+#include "pci_test.h"
 
 int main(int argc,char **argv){
     static unsigned char dt[512*1024] __attribute__((aligned(8)));

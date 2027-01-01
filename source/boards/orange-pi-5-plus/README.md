@@ -23,6 +23,14 @@ For NVMe, use firmware that can load boot.scr from namespace 1 on the onboard x4
 
 The [RK3588 resource driver](../../drivers/board/rk3588.h) resolves the power and clock controllers once. USB, storage, Ethernet and display drivers check the relevant power domains before accessing hardware. The PCIe driver identifies each root once and shares that list between NVMe and Ethernet. It rejects ambiguous domain numbers and checks power, link state and DMA routing when a driver attaches. The RGA2E accelerator checks the VDPU domain independently of HDMI.
 
+## PCIe setup
+
+The M.2 SSD and both Ethernet ports share one [DesignWare bridge driver](../../drivers/pci/designware.h). U-Boot must power the port and train the link. NativeOS checks the bus numbers, the memory range in the device tree and the bridge forwarding window. It can configure an unused bridge on an already trained link. It leaves active mappings in place.
+
+For an inactive device, the [PCI driver](../../drivers/pci/direct.h) sizes the memory BARs, preserves valid assignments and fits missing ones into the available space. It checks the device is idle before enabling bus mastering. This path supports a single function per link, direct DMA, memory below 4 GiB and legacy INTA. It leaves active MSI routes and translated DMA alone. Live can identify an SSD on a configured bridge without enabling it. Only the selected NVMe workspace can claim the drive.
+
+[Register tests](pci_test.h) cover both Ethernet ports and the SSD, including 32-bit and 64-bit BARs, overlapping addresses, failed writes and restoration of the I/O window. The QEMU NVMe test runs the same endpoint code through a virtual PCI host. It cannot test physical link training.
+
 ## USB hosts
 
 Use the fixed USB 3 host for Live media. NativeOS can also use the dual-role USB-C port if firmware has already selected host mode and the PHY reports VBUS. Connect the adapter before boot. NativeOS leaves USB-C negotiation and power switching to firmware.
@@ -41,7 +49,7 @@ NativeOS reads the onboard [HYM8563](../../drivers/board/rtc_hym8563.h) once at 
 
 ## Ethernet
 
-Both onboard 2.5 GbE ports use the [shared PCIe checks](../../drivers/pci/rk3588.h). The [RTL8125B driver](../../drivers/network/ethernet/rtl8125.h) needs a running PCIe link, memory decoding and bus mastering, a stopped MAC with a mapped BAR2 and an available INTA route. It preserves a negotiated link. For a disconnected or sleeping PHY, the [startup driver](../../drivers/network/ethernet/rtl8125_phy.h) enables negotiation, checks that the PHY has woken and advertises 10/100, gigabit and 2.5 gigabit modes. Each port has its own one-shot deadlines. Once ready, a port waits for cable interrupts without a periodic link check.
+Both onboard 2.5 GbE ports use the [shared PCIe setup](#pcie-setup). The [RTL8125B driver](../../drivers/network/ethernet/rtl8125.h) checks the MAC revision, address and idle state before binding. It preserves a negotiated link. For a disconnected or sleeping PHY, the [startup driver](../../drivers/network/ethernet/rtl8125_phy.h) enables negotiation, checks that the PHY has woken and advertises 10/100, gigabit and 2.5 gigabit modes. Each port has its own one-shot deadlines. Once ready, a port waits for cable interrupts without a periodic link check.
 
 NativeOS uses the controller’s existing PHY microcode. It does not load a Realtek patch or tune the analog front end. Startup has only been exercised in simulation.
 

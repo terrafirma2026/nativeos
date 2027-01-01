@@ -6,8 +6,9 @@ volatile uint64_t nv_irqs;
 static void arm_nvme_discover(const void *dt,int selected){
     if(arm_count==ARM_DEVICES)return;
     ArmNvme endpoint;
-    if(!pci_nvme_endpoint(dt,&endpoint))return;
-    device("NVMe",endpoint.mmio,0x010802,endpoint.irq,NULL);
+    uintptr_t address=pci_nvme_endpoint(dt,selected,&endpoint);
+    if(!address)return;
+    device("NVMe",address,0x010802,endpoint.irq,NULL);
     arm_device[endpoint.slot].id=endpoint.id;
     if(selected)board_nvme=endpoint;
     arm_log("NVMe controller detected\n");

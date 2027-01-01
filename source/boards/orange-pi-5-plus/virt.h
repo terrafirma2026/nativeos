@@ -43,11 +43,23 @@ static void virt_cards(unsigned workspace){
     if(virt_pci(4,0x080501,0x13000000))
         card_register((CardHost){.base=0x13000000,.irq=35,.kind=CARD_SDHC},workspace);
 }
-static int pci_nvme_endpoint(const void *dt,ArmNvme *out){
-    unsigned id=virt_pci(2,0x010802,0x11000000);
-    if(!id)return 0;
-    *out=(ArmNvme){0x11000000,id,37,arm_count};
-    return 1;
+#include "drivers/storage/nvme/pci.h"
+static uintptr_t pci_nvme_endpoint(const void *dt,int selected,ArmNvme *out){
+    uintptr_t cfg=0x3f000000+2*0x8000;
+    uint32_t id,base=0;
+    if(!pci_identify(cfg,&nvme_pci,&id))return 0;
+    if(selected){
+        uint32_t cmd=read32(cfg+4);
+        if(!pci_inta(cfg,cmd))return 0;
+        // Firmware allocates across virt's low MMIO aperture. A direct
+        // QEMU boot leaves slot 2 unassigned, between xHCI and SDHCI.
+        PciRange range=(cmd&2)?(PciRange){0x10000000,0x3efeffff}:
+                              (PciRange){0x11000000,0x11ffffff};
+        base=pci_claim(cfg,cmd,&nvme_pci,range);
+        if(!base)return 0;
+    }
+    *out=(ArmNvme){base,id,37,arm_count};
+    return selected?base:cfg;
 }
 static void pci_nvme_unmask(void){}
 static void virt_status(void){
