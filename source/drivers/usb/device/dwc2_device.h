@@ -159,12 +159,12 @@ static void dwc_ready(void){
     static const UsbDescriptor tree={cfg,sizeof cfg};
     usb_write(DWC_CTL,DWC_DISCONNECT);
     usb_write(DWC_AHB,1u<<5);
+    udc.port=(UsbDevicePort){.caps=dwc_caps(),.configure=dwc_configure,.connect=dwc_connect,
+        .endpoint=dwc_endpoint,.submit=dwc_submit,.enqueue=dwc_enqueue,.frame=dwc_frame,.cancel=dwc_cancel,.halt=dwc_halt,.wake=dwc_wake};
+    if(!usb_device_register(&udc.port))return;
     usb.phase=DWC_READY;
     pi_device[pi_controller].driver="DWC2 device";
     pi_log("DWC2 device ready\n");
-    udc.port=(UsbDevicePort){.caps=dwc_caps(),.configure=dwc_configure,.connect=dwc_connect,
-        .endpoint=dwc_endpoint,.submit=dwc_submit,.enqueue=dwc_enqueue,.frame=dwc_frame,.cancel=dwc_cancel,.halt=dwc_halt,.wake=dwc_wake};
-    native_usb_device=&udc.port;
     if(!hw.usb_vid)return;
     id[8]=hw.usb_vid;id[9]=hw.usb_vid>>8;id[10]=hw.usb_pid;id[11]=hw.usb_pid>>8;
     if(dwc_configure(&(UsbDeviceProfile){.device=id,.full=&tree,.high=&tree,.count=1}))dwc_connect(1);
@@ -238,7 +238,9 @@ static void dwc_device_step(unsigned irq){
     }
     if(dwc.timeout&&now>=dwc.timeout){
         usb_write(DWC_MASK,0);usb_write(DWC_CTL,DWC_DISCONNECT);
-        usb.due=0;usb.phase=OFF;native_usb_device=0;
+        usb_device_unregister(&udc.port);
+        usb.due=0;usb.phase=OFF;
+        pi_device[pi_controller].driver="DWC2 unavailable";
         udc.port.connected=0;
         pi_log("DWC2 endpoint stop timeout\n");
         usb_notify(&udc,USB_DEV_ERROR,0,0);return;

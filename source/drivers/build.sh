@@ -5,7 +5,7 @@ build_drivers(){
     shift 2
     mkdir -p "$out"
     driver_objects=()
-    for unit in drivers/network/wifi/quz/transport filesystem/fatfs/ff filesystem/workspace; do
+    for unit in drivers/usb/device/registry drivers/network/wifi/quz/transport filesystem/fatfs/ff filesystem/workspace; do
         local obj="$out/${unit##*/}.o"
         local extra=()
         if [[ $unit == */transport ]]; then extra=(-Wall -Wextra -Werror); fi

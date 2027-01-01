@@ -43,6 +43,10 @@ static void usb_irq(void){
 static void usb_start(void){
     if(!hw.usb||!hw.usb_irq||!hw.gic||!hw.cpu)return;
     if(pi_controller>=pi_count||usb_read(0x40)>>16!=0x4f54)return;
+    if(udc.port.generation){
+        if(udc.port.connected||!usb_device_unregister(&udc.port))return;
+        usb.phase=OFF;usb.due=0;
+    }
     if(hw.peripheral){dwc_device_start();return;}
     if(!(usb_read(DWC_STATUS)&1))return;
     gic_enable(hw.usb_irq);

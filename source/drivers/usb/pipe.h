@@ -11,6 +11,7 @@ struct UsbPipe {
     uint8_t address,kind;
     int (*queue)(const UsbPipe *,UsbTransfer *);
     int (*stop)(const UsbPipe *);
+    uint32_t generation; // device-port registration, zero for host pipes
 };
 // Select a larger caller-owned DMA arena for queued I/O. The backend still
 // checks addressability, alignment and transfer limits on each submission.

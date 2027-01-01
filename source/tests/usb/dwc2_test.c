@@ -14,7 +14,6 @@ static uint8_t arena[65536] __attribute__((aligned(64)));
 static uint64_t clock_us,hz=1000000;
 static uint64_t pi_ticks(void){return clock_us;}
 static int dwc_dma_range(uint8_t *p,unsigned n){return !n||((uintptr_t)p-(uintptr_t)arena<=sizeof arena&&n<=sizeof arena-(p-arena));}
-#define NATIVE_PI 1
 static uint32_t regs[0xd00/4];
 static unsigned status_reads;
 static uint32_t read32(unsigned addr){
@@ -82,13 +81,14 @@ static void request(unsigned op,unsigned value,unsigned length,int size){
 }
 static void start(void){
     usb_start();
-    assert(usb.phase==DWC_ROLE&&usb.due);
+    assert(!usb_device_port()&&usb.phase==DWC_ROLE&&usb.due);
     regs[DWC_RST/4]=1u<<31;
     dwc_device_step(0);
-    assert(usb.phase==DWC_RESET&&usb.due);
+    assert(!usb_device_port()&&usb.phase==DWC_RESET&&usb.due);
     regs[DWC_RST/4]=1u<<31;
     dwc_device_step(0);
     assert(usb.phase==DWC_READY&&!usb.due&&pi_device[0].driver);
+    assert(usb_device_port()==&udc.port&&!usb_device_next(&udc.port));
 }
 static void composite(void);
 static void boot_input(void);
@@ -98,7 +98,7 @@ int main(void){
     dwc_device_start();assert(usb.phase==OFF);
     regs[0x48/4]=0x50;
     dwc_device_start();dwc_device_step(0);
-    assert(!usb.due&&!irqs&&!pi_device[0].driver);
+    assert(!usb_device_port()&&!usb.due&&!irqs&&!pi_device[0].driver);
     start();
     assert(!irqs&&(usb_read(DWC_CTL)&DWC_DISCONNECT));
     hw.usb_vid=0x1234;hw.usb_pid=0x5678;
@@ -157,6 +157,7 @@ static void boot_input(void){
     static const uint8_t id[]={18,1,0,2,0,0,0,8,0x34,0x12,0x78,0x56,0,1,0,0,0,1};
     static const uint8_t cfg[]={9,2,25,0,1,1,0,128,10,9,4,0,0,1,3,1,1,0,7,5,129,3,8,0,1};
     hw.peripheral=0;regs[DWC_STATUS/4]=1;usb_start();
+    assert(!usb_device_port());
     regs[0x440/4]=3;regs[DWC_STATUS/4]=1|(1u<<24);
     usb_irq();assert(usb.event==1u<<31);usb.event=0;dwc_host_step(1u<<31);
     host_channel(2,0); // stale halt cannot shorten debounce
@@ -437,9 +438,11 @@ static void composite(void){
     assert(!d->configured&&!d->endpoint(129)&&!usb.due);
     request(0x500,1,0,0);request(0x900,1,0,0);
     regs[4/4]=4;
-    irq(DWC_OTG);assert(d->connected&&!d->configured&&events[USB_DEV_DETACH]==4&&!usb_read(4));
+    irq(DWC_OTG);assert(usb_device_port()==d&&d->connected&&!d->configured&&events[USB_DEV_DETACH]==4&&!usb_read(4));
     request(0x500,1,0,0);request(0x900,1,0,0);
-    assert(d->submit(129,1)&&d->cancel(129));clock_us=usb.due;irq(0);
+    UsbPipe old=usb_device_pipe(d,129);
+    assert(old.owner&&d->submit(129,1)&&d->cancel(129));clock_us=usb.due;irq(0);
+    assert(!usb_pipe_cancel(&old)&&!usb_device_pipe(d,129).owner);
     assert(!d->submit(1,64)&&!d->connect(1));
     assert(!usb_device_port()&&usb.phase==OFF&&usb_read(DWC_CTL)&DWC_DISCONNECT);
     puts("PASS USB composite, both speeds, alternate settings, multi-packet control, DMA, cancellation and wake");

@@ -14,7 +14,7 @@ bash network/build.sh "$out" --arm64 "${flags[@]}"
 clang --target=aarch64-linux-gnu -mcpu=cortex-a72 -ffreestanding -fno-stack-protector -O3 \
     -c display/neon.c -o "$out/neon.o"
 objects=("$out/neon.o")
-for src in boot/pi/{entry.S,board.c,desktop.c} core/runtime.c filesystem/{workspace,fatfs/ff}.c "$fdt"/{fdt,fdt_ro,fdt_addresses}.c; do
+for src in boot/pi/{entry.S,board.c,desktop.c} core/runtime.c drivers/usb/device/registry.c filesystem/{workspace,fatfs/ff}.c "$fdt"/{fdt,fdt_ro,fdt_addresses}.c; do
     obj="$out/$(basename "${src%.*}").o"
     objects+=("$obj")
     clang "${flags[@]}" -c "$src" -o "$obj"

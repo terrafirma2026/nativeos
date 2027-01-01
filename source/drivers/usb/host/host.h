@@ -231,7 +231,7 @@ static inline UsbPipe usb_host_pipe(XSlot *s,unsigned address,unsigned offset,un
     XRing *r=usb_host_endpoint(s,address);
     if(!r||r->managed||!r->kind||!bytes||offset>=4096||bytes>4096-offset)return (UsbPipe){0};
     return (UsbPipe){s,s->data+offset,bytes,r->payload,address,r->kind,
-                     usb_host_queue_pipe,usb_host_stop_pipe};
+                     usb_host_queue_pipe,usb_host_stop_pipe,0};
 }
 
 // BOT commands may use a full page. Keep the trailing status in a separate

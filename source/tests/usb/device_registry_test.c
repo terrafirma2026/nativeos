@@ -1,0 +1,55 @@
+// Link the same registry object as the controller, without any board defines.
+#include <assert.h>
+#include <stdio.h>
+#include "drivers/usb/device/device.h"
+
+static uint8_t memory[64];
+static unsigned calls;
+static int configure(const UsbDeviceProfile *p){return p!=0;}
+static int connect(int on){return on;}
+static const UsbDeviceEndpoint *endpoint(unsigned a){
+    static const UsbDeviceEndpoint ep={.data=memory,.payload=64,.type=USB_PIPE_BULK};
+    calls++;
+    return a==129?&ep:0;
+}
+static int submit(unsigned a,unsigned n){return a==129&&n<=64;}
+static int enqueue(unsigned a,UsbTransfer *r){return submit(a,r->bytes);}
+static int cancel(unsigned a){return a==129;}
+static int halt(unsigned a,int on){return cancel(a)&&on;}
+static unsigned frame(void){return 0;}
+static void done(UsbTransfer *r,enum UsbDeviceEvent event,unsigned n){
+    (void)r;(void)event;(void)n;
+}
+
+int main(void){
+    UsbDevicePort first={.configure=configure,.connect=connect,.endpoint=endpoint,
+        .submit=submit,.enqueue=enqueue,.cancel=cancel,.halt=halt,.frame=frame};
+    UsbDevicePort middle=first,last=first;
+    assert(!usb_device_port()&&!usb_device_next(NULL));
+    assert(!usb_device_register(NULL)&&!usb_device_unregister(NULL));
+    assert(!usb_device_register(&(UsbDevicePort){0}));
+    first.caps.remote_wake=1;
+    assert(!usb_device_register(&first));
+    first.caps.remote_wake=0;
+    assert(!usb_device_pipe(&first,129).owner&&!calls);
+    assert(usb_device_register(&first)&&!usb_device_register(&first));
+    assert(usb_device_register(&middle)&&usb_device_register(&last));
+    assert(usb_device_port()==&first&&usb_device_next(&first)==&middle);
+    assert(usb_device_next(&middle)==&last&&!usb_device_next(&last));
+    UsbTransfer r={.data=memory,.bytes=64,.done=done};
+    UsbPipe keep=usb_device_pipe(&last,129),old=usb_device_pipe(&middle,129);
+    assert(usb_pipe_submit(&old,&r)&&usb_pipe_cancel(&old));
+    assert(usb_device_unregister(&middle)&&!usb_device_unregister(&middle));
+    assert(usb_device_next(&first)==&last&&!usb_device_next(&middle));
+    unsigned before=calls;
+    assert(!usb_pipe_submit(&old,&r)&&!usb_pipe_cancel(&old)&&calls==before);
+    assert(usb_device_register(&middle)&&usb_device_next(&last)==&middle);
+    assert(!usb_pipe_submit(&old,&r)&&!usb_pipe_cancel(&old)&&calls==before);
+    UsbPipe fresh=usb_device_pipe(&middle,129);
+    assert(usb_pipe_submit(&fresh,&r)&&usb_pipe_cancel(&fresh));
+    assert(usb_device_unregister(&first)&&usb_device_port()==&last);
+    assert(usb_device_unregister(&middle)&&!usb_device_next(&last));
+    assert(usb_pipe_submit(&keep,&r)&&usb_pipe_cancel(&keep));
+    assert(usb_device_unregister(&last)&&!usb_device_port());
+    puts("PASS USB device discovery, stable order, removal and stale port generations");
+}

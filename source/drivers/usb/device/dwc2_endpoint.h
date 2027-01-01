@@ -16,7 +16,6 @@ enum {
                DWC_WAKE|DWC_LOST|DWC_MISS_IN|DWC_MISS_OUT
 };
 static UsbFunction udc;
-UsbDevicePort *volatile native_usb_device;
 static struct {
     unsigned mask,iso,pending,stopping,disabling,errors,flush;
     uint64_t timeout,pulse,check,sleep;
@@ -96,7 +95,7 @@ static int dwc_configure(const UsbDeviceProfile *profile){
     return 1;
 }
 static const UsbDeviceEndpoint *dwc_endpoint(unsigned a){
-    if(!usb_valid_ep(a))return 0;
+    if(!udc.port.connected||!usb_valid_ep(a))return 0;
     UsbDeviceEndpoint *ep=&udc.ep[usb_slot(a)];
     return ep->size?ep:0;
 }

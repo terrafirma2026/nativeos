@@ -11,7 +11,7 @@ The [host API](host/host.h) and [device API](device/device.h) share [transfer ty
 | Host | xHCI, including root and external hubs | IN receives from a peripheral. OUT sends to it. |
 | Device | DWC2 on Pi 4 USB-C | IN sends to the attached computer. OUT receives from it. |
 
-An endpoint address belongs to one device on one bus. A hub routes traffic to the addressed child. It has its own control endpoint and interrupt IN status endpoint. EP0 stays with the owner of each bus. Host discovery does not connect the device port or select a device profile. Moving data between roles requires an explicit application and separate DMA ownership.
+Use [device controller discovery](DEVICE.md#discover-a-controller) to find ready peripheral ports on any target. An endpoint address belongs to one device on one bus. A hub routes traffic to the addressed child. It has its own control endpoint and interrupt IN status endpoint. EP0 stays with the owner of each bus. Host discovery does not connect the device port or select a device profile. Moving data between roles requires an explicit application and separate DMA ownership.
 
 ## Transfers
 

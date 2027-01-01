@@ -1,6 +1,19 @@
 # USB device functions
 
-See the [shared USB transfer engine](README.md) for host pipes, hubs and DMA ownership. Include [device.h](device/device.h) from built-in C code. Call `usb_device_port()` on the I/O foreground after controller discovery. A null result means no device controller is ready. The Pi 4 backend uses USB-C. The USB-A host stack runs independently.
+## Discover a controller
+
+Built-in C code uses the same [device API](device/device.h) on all targets. Call `usb_device_port()` on the I/O foreground to get the first ready controller. Walk additional ports with `usb_device_next(port)`. Discovery returns null on a host-only system. Check each port's capabilities and connection state before choosing one.
+
+The [registry](device/registry.c) preserves discovery order. A ready controller can be disconnected, connected without a selected configuration, or actively configured by the external host. Cable removal resets the session and leaves the controller available. A failed controller leaves the registry. The current peripheral backend is [Pi 4 DWC2](device/dwc2.h) on USB-C. USB-A uses the independent [host stack](README.md).
+
+## Add a controller driver
+
+1. Keep one zero-initialized `UsbDevicePort` per controller. Fill its capabilities and callbacks. Supply `wake` if remote wakeup is advertised.
+2. Call `usb_device_register(port)` once the device role is ready. Registration also works for control-only functions. A successful registration returns one.
+3. Stop accepting submissions and call `usb_device_unregister(port)` before teardown or changing roles. Keep the port record alive while callers hold references. The driver still owns the DMA buffers until hardware confirms a stop.
+4. Reacquire pipes after detach, reconfiguration or controller removal. A pipe from an earlier registration cannot submit or cancel work on a replacement.
+
+The [registry test](../../tests/usb/device_registry_test.c) covers multiple controllers, removal and re-registration without board-specific defines.
 
 ## Register a function
 
