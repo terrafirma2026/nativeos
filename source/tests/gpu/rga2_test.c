@@ -6,7 +6,12 @@
 #define PANEL_TEST 1
 static int due;
 #define DISPLAY_DUE() due
+#include "drivers/gpu/output.h"
 #include "display/raster.h"
+#include "ui/adapters/displays.h"
+static struct {Display mode;} gpu_fb[2];
+static unsigned gpu_count;
+#include "drivers/gpu/layout.h"
 #include "boards/orange-pi-5-plus/board.h"
 #include "boot/arm64/tree.h"
 #include "core/dma.h"
@@ -18,6 +23,9 @@ enum { W=640,H=360 };
 enum { PITCH=W+16,IW=259,IH=130,IP=271 };
 static _Alignas(4096) uint32_t pixels[PITCH*H],image[IP*IH];
 static uint32_t reference[PITCH*H],wall[W*H],cached[IP*IH];
+enum { W2=800,H2=480,P2=832 };
+static _Alignas(4096) uint32_t other[P2*H2],expected[P2*H2];
+static unsigned block_second;
 static Canvas memory;
 static uint32_t cru[1024],pmu[256],regs[96];
 static unsigned arm_count,reads,starts,fills,copies,fail,irq_enabled,denied;
@@ -35,6 +43,8 @@ static int gic_route(unsigned irq,int enable){
 static int arm_dma_window(const void *p,uint64_t n){
     uintptr_t offset=(uintptr_t)p-(uintptr_t)image;
     if(offset<sizeof image)return n<=sizeof image-offset;
+    offset=(uintptr_t)p-(uintptr_t)other;
+    if(offset<sizeof other)return !block_second&&n<=sizeof other-offset;
     offset=(uintptr_t)p-(uintptr_t)pixels;
     return offset<sizeof pixels&&n<=sizeof pixels-offset;
 }
@@ -98,16 +108,19 @@ static void execute(unsigned n){
         uint32_t *q=list[k].word;
         unsigned w=1+(q[19]&65535),h=1+(q[19]>>16);
         uint32_t *dst=(uint32_t *)(uintptr_t)q[15],*src=(uint32_t *)(uintptr_t)q[2];
-        assert(w>=2&&w<=W&&h>=2&&h<=H&&q[18]==PITCH);
-        assert(dst>=pixels&&dst+(h-1)*PITCH+w<=pixels+PITCH*H);
-        assert((dst-pixels)%PITCH+w<=W&&!q[27]&&!q[28]&&!q[29]&&!q[30]&&!q[31]);
+        unsigned second=(uintptr_t)dst-(uintptr_t)other<sizeof other;
+        unsigned pitch=second?P2:PITCH,width=second?W2:W,height=second?H2:H;
+        uintptr_t offset=(uintptr_t)dst-(uintptr_t)(second?other:pixels);
+        assert(w>=2&&w<=width&&h>=2&&h<=height&&q[18]==pitch);
+        assert(!(offset&3)&&offset<4*height*pitch&&offset/4+(h-1)*pitch+w<=pitch*height);
+        assert((offset/4)%pitch+w<=width&&!q[27]&&!q[28]&&!q[29]&&!q[30]&&!q[31]);
         assert(!q[1]&&!q[14]&&!q[20]);
         if(!q[0]){
             assert(src>=image&&src+(h-1)*IP+w<=image+IP*IH&&q[6]==IP&&q[7]==q[19]);
             copies++;
         }else{assert(q[0]==2&&!src);fills++;}
         for(unsigned y=0;y<h;y++)
-            for(unsigned x=0;x<w;x++)dst[y*PITCH+x]=src?src[y*IP+x]:q[11];
+            for(unsigned x=0;x<w;x++)dst[y*pitch+x]=src?src[y*IP+x]:q[11];
     }
 }
 static int io_await(int (*fn)(void *,Engine *),void *ctx,void *owner){
@@ -122,9 +135,9 @@ static int io_await(int (*fn)(void *,Engine *),void *ctx,void *owner){
         e.now=110;
         return fn(ctx,&e);
     }
-    execute(count);
+    execute(fail==8?1:count); // Inject a failure after writing only one head.
     regs[3]=((count-1)<<20)|((count-(fail==2))<<8);
-    regs[4]|=4|(fail==3?2:0);
+    regs[4]|=4|(fail==3||fail==8?2:0);
     regs[7]=fail==4?2:0;
     assert(rga_irq(148)&&!regs[4]);
     return fn(ctx,&e);
@@ -137,7 +150,7 @@ static void attach(const void *dt){
     regs[10]=0x03263318;
     arm_count=reads=starts=fills=copies=0;
     gpu_bind((GpuBackend){0});
-    rga_discover(dt,&screen);
+    rga_discover(dt,&gpu_fb[0].mode,&gpu_fb[1].mode);
     assert(arm_count==1&&rga.irq==148&&rga.base==0xfdb80000&&!reads);
 }
 static void scene(void){
@@ -153,10 +166,98 @@ static void scene(void){
 }
 static void paint(uint32_t *p){
     screen=(Display){p,W,H,PITCH,0};
+    gpu_count=outputs.count=1;
+    gpu_fb[0].mode=screen;
+    gpu_fb[1].mode=(Display){0};
+    outputs.heads[0]=(GpuHead){.fb=screen};
+    outputs.wall_w=outputs.wall_h=0;
     canvas_init((uint32_t *)&memory);
     canvas_background(wall);
     memset(p,0xc5,sizeof pixels);
     scene();
+}
+static void pair(int cpu,int stacked){
+    paint(cpu?reference:pixels);
+    uint32_t *right=cpu?expected:other;
+    memset(right,0xc5,sizeof other);
+    gpu_fb[1].mode=(Display){right,W2,H2,P2,0};
+    gpu_count=2;
+    outputs.wall_w=W;outputs.wall_h=H;
+    MonitorList l={.count=2,.index={1,0},.monitors={
+        {.id=2,.width=W2,.height=H2,.active=1,.selectable=1,.primary=1},
+        {.id=1,.width=W,.height=H,.active=1,.selectable=1,
+         .x=stacked?-16:-W,.y=stacked?-H:-16}}};
+    assert(apply_layout(&l,l.monitors,2));
+}
+static void pair_scene(int stacked,int update){
+    begin_frame();
+    gpu_fill(0,0,screen.width,screen.height,0x164273);
+    begin_layer();
+    gpu_blend(78,211,470,17,0xff8833,80);
+    if(!update)return;
+    begin_layer();
+    gpu_blit((Damage){stacked?29:W-131,stacked?H-67:29,IW,IH},(GpuImage){image,IP,IW,IH},0);
+    begin_layer();
+    gpu_fill(32,48,224,112,0x456789);
+}
+static void dual(const void *dt){
+    for(int stacked=0;stacked<2;stacked++){
+        pair(1,stacked);
+        pair_scene(stacked,1);
+        assert(present_frame(1,raster_span));
+        for(int mode=0;mode<3;mode++){
+            fail=0;
+            pair(0,stacked);
+            attach(dt);
+            block_second=mode==1;
+            rga_start();
+            assert(raster2d.targets==(block_second?1:3));
+            assert(!rga_copyable(pixels,PITCH,(Damage){0,0,128,32}));
+            assert(!rga_copyable(other,P2,(Damage){0,0,128,32}));
+            pair_scene(stacked,0);
+            assert(present_frame(1,raster_span)&&starts==1);
+            unsigned previous=fills;
+            pair_scene(stacked,1);
+            writes=0;
+            fail=mode==2?8:0;
+            assert(present_frame(0,raster_span)&&starts==2&&fills==previous+(mode!=2));
+            assert(copies==(mode?1:2));
+            if(!mode)assert(!writes);
+            if(mode==2)assert(!graphics.render&&!irq_enabled);
+            assert(!memcmp(pixels,reference,sizeof pixels)&&!memcmp(other,expected,sizeof other));
+            graphics_shutdown();
+            block_second=0;
+        }
+    }
+    fail=0;
+    pair(0,0);
+    attach(dt);rga_start();
+    // No submitted DMA on a disconnected output or an overflowing plan.
+    outputs.count=0;
+    begin_frame();gpu_fill(0,0,W,H,0x123);
+    Damage many[TILE_LIMIT+1];
+    for(unsigned i=0;i<=TILE_LIMIT;i++)many[i]=(Damage){0,0,200,100};
+    assert(graphics.render(&screen,recording,NULL,many,1)==GPU_DECLINED);
+    outputs.count=2;
+    assert(graphics.render(&screen,recording,NULL,many,TILE_LIMIT+1)==GPU_DECLINED&&!starts);
+    for(unsigned i=0;i<=TILE_LIMIT;i++)assert(many[i].w==200&&many[i].h==100);
+    // One-command full-screen fills on both independent destinations.
+    begin_frame();
+    gpu_fill(0,0,screen.width,screen.height,0x7812);
+    writes=0;
+    assert(present_frame(1,raster_span)&&starts==1&&fills==2&&!writes);
+    // A cropped per-screen wallpaper must never be indexed as a linear desktop.
+    begin_frame();
+    assert(present_frame(1,raster_span)&&starts==1);
+    // Switch to the second output alone without reopening the accelerator.
+    outputs.count=1;outputs.primary=0;
+    screen=outputs.heads[0].fb;
+    outputs.heads[0].x=outputs.heads[0].y=0;
+    begin_frame();gpu_fill(0,0,W2,H2,0x591234);
+    assert(present_frame(1,raster_span)&&starts==2&&fills==3);
+    assert(other[0]==0x591234&&other[(H2-1)*P2+W2-1]==0x591234);
+    graphics_shutdown();
+    puts("PASS RGA dual horizontal/vertical seams, mixed CPU eligibility, failure, split damage and detach");
 }
 static void test(const void *dt){
     rk_resources(dt);
@@ -193,7 +294,9 @@ static void test(const void *dt){
         rga_start();
         assert(graphics.render&&irq_enabled&&arm_device[rga.slot].driver);
         Damage d[MAX_LAYERS*2]={{-2,-2,W+2,H+2},{0,0,20,20}};
-        assert(graphics.render(&screen,recording,wall,d,2)==GPU_DECLINED&&!starts);
+        outputs.heads[0].fb.pitch++;
+        assert(graphics.render(&screen,recording,wall,d,2)==GPU_DECLINED&&!starts&&d[0].x==-2&&d[1].w==20);
+        outputs.heads[0].fb.pitch--;
         due=1;
         assert(graphics.render(&screen,recording,wall,d,1)==GPU_DECLINED&&d[0].x==-2&&!starts);
         due=0;
@@ -225,9 +328,10 @@ static void test(const void *dt){
     assert(node>=0&&!fdt_setprop_u32(changed,node,"iommus",123));
     memset(&rga,0,sizeof rga);
     arm_count=reads=0;
-    rga_discover(changed,&screen);
+    rga_discover(changed,&screen,&(Display){0});
     rga_start();
     assert(arm_count==1&&!rga.base&&!reads&&!graphics.render);
+    dual(dt);
     printf("PASS RK3588 RGA2E %dx%d CPU match, DMA, pitch, IRQs, reset fencing and unsupported IOMMU\n",W,H);
 }
 int main(int argc,char **argv){

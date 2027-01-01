@@ -69,17 +69,14 @@ static int bcm_done(void *ctx,Engine *e){
 static int bcm_render(const Display *out,const SceneList *scene,const uint32_t *base,
                       Damage *damage,unsigned n){
     if(blitter.fault)return GPU_FAULT;
-    if(n!=1||executing!=&desktop_job)return GPU_DECLINED;
-    Damage original=*damage,r=tile_clip(out,original);
-    GpuTile tiles[TILE_LIMIT];
-    unsigned count;
-    int left=tile_plan(scene,r,damage,tiles,&count);
+    if(executing!=&desktop_job)return GPU_DECLINED;
     EngineChannel *ch=&blitter.channel;
     volatile uint32_t *regs=blitter.reg;
-    if(left<0||io_busy(ch)||channel_busy(ch)||(regs[0]&(BCM_ACTIVE|BCM_ERROR))||
-       !bcm_encode(blitter.list,out,scene,base,tiles,count)){
-        *damage=original;return GPU_DECLINED;
-    }
+    TilePlan plan;
+    if(io_busy(ch)||channel_busy(ch)||(regs[0]&(BCM_ACTIVE|BCM_ERROR))||
+       !tile_plan(&plan,scene,out,damage,n)||
+       !bcm_encode(blitter.list,out,scene,base,plan.tiles,plan.count)||DISPLAY_DUE())
+        return GPU_DECLINED;
     unsigned ticket=channel_begin(ch,channel_deadline(ticks(),ticks_ms(100)));
     blitter.event=0;
     regs[0]=BCM_END|BCM_IRQ;
@@ -90,7 +87,7 @@ static int bcm_render(const Display *out,const SceneList *scene,const uint32_t *
         channel_retire(ch,ticket);
         regs[0]=BCM_END|BCM_IRQ;
         if(!blitter.batches++)arm_log("Framebuffer DMA complete\n");
-        return left;
+        return tile_commit(&plan,damage);
     }
     channel_cancel(ch,ticket);
     regs[0]=1u<<31;
@@ -104,7 +101,6 @@ static int bcm_render(const Display *out,const SceneList *scene,const uint32_t *
     // Retain the descriptor page on failure. A later interrupt cannot
     // retire a new operation on this channel.
     arm_log("Framebuffer DMA stopped\n");
-    *damage=original;
     return GPU_DECLINED;
 }
 static void bcm_start(void){

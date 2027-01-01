@@ -16,11 +16,10 @@ static int render(const Display *d,const SceneList *s,const uint32_t *base,Damag
     submits++;
     if(fault)return GPU_FAULT;
     if(n!=1||damage->w<W||damage->h<H)return GPU_DECLINED;
-    GpuTile tiles[TILE_LIMIT];
-    unsigned batch;
-    int left=tile_plan(s,*damage,damage,tiles,&batch);
-    assert(left>=0&&batch);
-    for(unsigned i=0;i<batch;i++){
+    TilePlan plan;
+    assert(tile_plan(&plan,s,d,damage,n));
+    GpuTile *tiles=plan.tiles;
+    for(unsigned i=0;i<plan.count;i++){
         Damage r=tiles[i].rect;
         if(tiles[i].op&&tiles[i].op->kind==IMAGE)copies++;
         unsigned pitch=0;
@@ -29,7 +28,7 @@ static int render(const Display *d,const SceneList *s,const uint32_t *base,Damag
             for(int x=0;x<r.w;x++)d->pixels[(r.y+y)*d->pitch+r.x+x]=
                 src?src[y*pitch+x]:tiles[i].op?tiles[i].op->ink:0;
     }
-    return left;
+    return tile_commit(&plan,damage);
 }
 static void scene(int x){
     begin_frame();
@@ -89,13 +88,33 @@ static void images(void){
     gpu_blit((Damage){-3,-2,IW,IH},im,0);
     gpu_blit((Damage){256,0,128,128},im,0);
     gpu_blit((Damage){384,0,IW,IH},im,1);
-    assert(present_frame(1,raster_span)&&copies==2);
+    assert(present_frame(1,raster_span)&&copies==1);
     for(int y=0;y<128;y++)for(int x=0;x<256;x++)
         assert(pixels[y*PITCH+x]==src[(y+2)*IP+x+3]);
     assert(pixels[256+74]==src[74*IW/128]&&pixels[384]==wall[384]);
     graphics_shutdown();
 }
+static void plan_regions(void){
+    screen=(Display){NULL,3840,2160,3840,0};
+    canvas_init((uint32_t *)&memory);
+    begin_frame();
+    gpu_fill(0,0,3840,2160,0x123456);
+    TilePlan p;
+    Damage full={0,0,3840,2160};
+    assert(tile_plan(&p,recording,&screen,&full,1)&&p.count==1&&!p.left);
+    begin_layer();
+    gpu_blend(110,25,630,182,344,200);
+    assert(tile_plan(&p,recording,&screen,&full,1)&&p.count==2&&p.left==4);
+    assert(p.tiles[0].rect.x==768&&p.tiles[0].rect.h==256);
+    assert(!p.tiles[1].rect.x&&p.tiles[1].rect.y==256);
+    Damage changes[]={{-8,512,264,100},{1024,0,480,64},{47,55,20,24}};
+    assert(tile_plan(&p,recording,&screen,changes,3)&&p.count==2&&p.left==1);
+    assert(p.tiles[0].rect.w==256&&p.cpu[0].x==47&&changes[0].x==-8);
+    assert(tile_commit(&p,changes)==1&&changes[0].x==47);
+    puts("PASS 4K solid and mixed rows, multi-region clipping and deferred CPU damage");
+}
 int main(void){
+    plan_regions();
     for(unsigned i=0;i<W*H;i++)wall[i]=i;
     start(reference);
     scene(3);assert(present_frame(0,raster_span));

@@ -81,7 +81,7 @@ static void board_start(const void *dt){
     rk_resources(dt);
     hdmi_discover(dt);
     vop_discover(dt);
-    rga_discover(dt,&hw.fb);
+    rga_discover(dt,&hw.fb,&arm_extra);
     inventory(dt);
     usb_hosts(dt);
     usb2_discover(dt);

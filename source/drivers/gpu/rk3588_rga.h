@@ -7,13 +7,19 @@ enum {
     RGA_CLEAR=0xf0|(1<<19)|(1<<24)|(1<<27)
 };
 static struct {
-    uintptr_t base,firmware;
+    uintptr_t base;
+    Display firmware[BOARD_OUTPUTS];
     unsigned irq,slot,gates;
     volatile unsigned count;
     volatile int result;
     int routed;
 } rga;
-static void rga_discover(const void *dt,const Display *fb){
+static void rga_firmware(const void *dt,unsigned slot,const Display *fb){
+    uintptr_t addr=(uintptr_t)fb->pixels;
+    uint64_t bytes=(uint64_t)fb->height*fb->pitch*4;
+    if(dma_range32(fb->pixels,bytes)&&tree_ram_span(dt,addr,addr+bytes))rga.firmware[slot]=*fb;
+}
+static void rga_discover(const void *dt,const Display *first,const Display *second){
     int n=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-rga");
     uintptr_t b=rk_window(dt,n,0,0xfdb80000,0x180);
     if(!b||arm_count>=ARM_DEVICES)return;
@@ -33,9 +39,16 @@ static void rga_discover(const void *dt,const Display *fb){
            fdt32_to_cpu(clock[2*i+1])!=clocks[i]||fdt32_to_cpu(reset[2*i+1])!=370-i)return;
     rga.base=b;
     rga.irq=irq;
-    uintptr_t addr=(uintptr_t)fb->pixels;
-    uint64_t bytes=(uint64_t)fb->height*fb->pitch*4;
-    if(dma_range32(fb->pixels,bytes)&&tree_ram_span(dt,addr,addr+bytes))rga.firmware=addr;
+    rga_firmware(dt,0,first);
+    rga_firmware(dt,1,second);
+}
+int rga_target(const Display *d){
+    uint64_t bytes=(uint64_t)d->pitch*d->height*4;
+    if(!rga.base||!dma_range32(d->pixels,bytes)||((uintptr_t)d->pixels&3)||
+       !display_geometry(d->width,d->height,d->pitch,bytes)||d->pitch>8192)return 0;
+    if(arm_dma_window(d->pixels,bytes))return 1;
+    for(unsigned i=0;i<BOARD_OUTPUTS;i++)if(display_same(d,rga.firmware+i))return 1;
+    return 0;
 }
 int rga_idle(void){
     return !(read32(rga.base)&0x59)&&!(read32(rga.base+12)&1);
@@ -51,11 +64,8 @@ void rga_close(void){
     if(rga.gates)rk_bits(rk.cru+0x8b4,rga.gates,rga.gates);
     rga.gates=0;
 }
-int rga_open(const Display *d,unsigned *key){
-    uint64_t bytes=(uint64_t)d->pitch*d->height*4;
-    if(!rga.base||rga.routed||!dma_range32(d->pixels,bytes)||((uintptr_t)d->pixels&3)||
-       (rga.firmware!=(uintptr_t)d->pixels&&!arm_dma_window(d->pixels,bytes))||
-       !display_geometry(d->width,d->height,d->pitch,bytes)||d->pitch>8192||
+int rga_open(unsigned *key){
+    if(!rga.base||rga.routed||
        !rk_powered(1u<<18,1u<<8)||!rk_clocks(44,5)||
        (read32(rk.cru+0xab0)&0x50)||(read32(rk.cru+0xab4)&0x380))return 0;
     // Do not disturb the video domain, shared roots or another owner's job.

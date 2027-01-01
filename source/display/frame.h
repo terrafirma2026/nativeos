@@ -9,6 +9,10 @@ typedef struct {
     int red_first;
 } Display;
 static Display screen;
+static inline int display_same(const Display *a,const Display *b){
+    return a->pixels==b->pixels&&a->pitch==b->pitch&&a->width==b->width&&
+           a->height==b->height&&a->red_first==b->red_first;
+}
 // The compositor consumes complete, 32-bit scanlines in either channel order.
 static inline int display_geometry(unsigned w,unsigned h,unsigned pitch,uint64_t bytes){
     return w>=640&&h>=360&&w<=DISPLAY_LIMIT&&h<=DISPLAY_LIMIT&&pitch>=w&&(uint64_t)pitch*h*4<=bytes;
