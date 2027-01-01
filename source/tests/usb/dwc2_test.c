@@ -2,11 +2,12 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdint.h>
-typedef struct {unsigned vendor,product,role,speed,interval;} PiHid;
+#include "drivers/usb/device/dwc2_bus.h"
 static struct {unsigned usb_irq,usb_vid,usb_pid,usb,gic,cpu,peripheral;} hw={
     .usb_irq=105,.usb=0x1000,.gic=1,.cpu=1,.peripheral=1};
 static struct {const char *driver;} arm_device[1];
-static unsigned pi_controller,arm_count=1,irqs,keycode;
+unsigned dwc2_controller;
+static unsigned arm_count=1,irqs,keycode;
 static void arm_keys(const uint8_t *p){keycode=p[2];}
 static void arm_pointer(int x,int y,int b,int w){(void)x;(void)y;(void)b;(void)w;}
 static void arm_hid_changed(void){}
@@ -171,8 +172,8 @@ static void boot_input(void){
     host_control(FIRST,id,8);host_control(ADDRESS,0,0);host_deadline(ADDRESSED);
     host_control(DEVICE,id,sizeof id);host_control(CONFIG,cfg,9);host_control(SIZE,cfg,sizeof cfg);
     host_control(SET_CONFIG,0,0);host_control(PROTOCOL,0,0);
-    assert(pi_hid.vendor==0x1234&&pi_hid.product==0x5678&&pi_hid.role==1);
-    host_deadline(READY);host_channel(18,0);assert(usb.due==clock_us+pi_hid.interval);
+    assert(dwc2_hid.vendor==0x1234&&dwc2_hid.product==0x5678&&dwc2_hid.role==1);
+    host_deadline(READY);host_channel(18,0);assert(usb.due==clock_us+dwc2_hid.interval);
     host_deadline(READY);packet[2]=4;host_channel(3,0);assert(keycode==4);
     puts("PASS DWC2 boot keyboard debounce, multi-packet control, interrupt NAK and input");
 }

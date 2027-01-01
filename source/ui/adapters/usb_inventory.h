@@ -1,16 +1,38 @@
 #include "filesystem/usb_format.h"
-static unsigned xhci_count(void){
+// Query only attached drivers. Discovery and register access stay off the UI path.
+static void xhci_info(const XHost *h,PciInfo *device){
+    device->ports=h->ports;
+    device->status=h->state==X_RUNNING?DEVICE_RUNNING:DEVICE_STOPPED;
+    device->reason=xirq_error(h->state);
+}
+#ifdef NATIVE_ARM64
+static void usb_controller_info(unsigned i,PciInfo *device){
+    for(unsigned j=0;j<xhost_count;j++)if(xhosts[j].controller==i){
+        device->driver="xHCI";
+        xhci_info(xhosts+j,device);
+        return;
+    }
+#ifdef BOARD_OHCI
+    for(unsigned j=0;j<ohci_count;j++)if(i==ohci_bus[j].slot){
+        device->ports=ohci[j].ports;
+        device->status=ohci[j].running?DEVICE_RUNNING:DEVICE_STOPPED;
+        return;
+    }
+#endif
+}
+#endif
+static unsigned hw_usb_count(void){
     unsigned n=0;
+#ifdef BOARD_DWC2
+    n+=dwc2_hid.role!=0;
+#endif
     for(unsigned i=0;i<xhost_count;i++)n+=xhosts[i].used;
+#ifdef BOARD_OHCI
+    for(unsigned i=0;i<ohci_count;i++)n+=ohci[i].ports;
+#endif
     return n;
 }
-static UsbInfo xhci_device(unsigned i){
-    const XSlot *s=NULL;
-    for(unsigned j=0;j<xhost_count;j++){
-        const XHost *hc=xhosts+j;
-        if(i<hc->used){s=hc->slots_used[i];break;}
-        i-=hc->used;
-    }
+static UsbInfo xhci_device(const XSlot *s){
     if(!s||!s->port||s->retiring)return (UsbInfo){0};
     UsbInfo u={.controller=s->host->controller,.port=s->port,.route=s->route,.vid=s->vid,.pid=s->pid,.cls=s->cls,
         .protocol=s->protocol,.ready=s->ready,.ejected=s->ejected,.capacity=s->capacity,
@@ -25,7 +47,32 @@ static UsbInfo xhci_device(unsigned i){
     }
     return u;
 }
-#ifndef BOARD_USB_INVENTORY
-static unsigned hw_usb_count(void){return xhci_count();}
-static UsbInfo hw_usb(unsigned i){return xhci_device(i);}
+static UsbInfo hw_usb(unsigned i){
+#ifdef BOARD_DWC2
+    if(dwc2_hid.role){
+        if(!i)return (UsbInfo){.controller=dwc2_controller,.port=1,.vid=dwc2_hid.vendor,.pid=dwc2_hid.product,
+            .cls=USB_HID,.protocol=dwc2_hid.role,.ready=1,.speed=dwc2_hid.speed,
+            .interval_us=dwc2_hid.interval,.boot=dwc2_hid.role};
+        i--;
+    }
 #endif
+    for(unsigned j=0;j<xhost_count;j++){
+        const XHost *h=xhosts+j;
+        if(i<h->used)return xhci_device(h->slots_used[i]);
+        i-=h->used;
+    }
+#ifdef BOARD_OHCI
+    for(unsigned j=0;j<ohci_count;j++){
+        const OhHost *h=ohci+j;
+        if(i>=h->ports){i-=h->ports;continue;}
+        const OhHid *s=h->hid[i];
+        if(!s||!s->roles)break;
+        unsigned boot=(!s->keys.bytes?HID_KEYS:0)|(!s->mouse.layout.count?HID_POINTER:0);
+        return (UsbInfo){.controller=h->slot,.port=i+1,.vid=s->vid,.pid=s->pid,.cls=USB_HID,
+            .protocol=s->roles,.ready=1,.speed=(s->ep0&8192)?2:1,.boot=boot&s->roles,
+            .interval_us=1000*s->input[!s->input[0].interval].interval,
+            .report_rate=s->mouse.rate};
+    }
+#endif
+    return (UsbInfo){0};
+}

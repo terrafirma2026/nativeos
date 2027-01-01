@@ -2,7 +2,7 @@
 #include "dma.h"
 #include "tree.h"
 #include "../../boot/arm64/start.h"
-unsigned pi_controller;
+unsigned dwc2_controller;
 static PiDevices hw;
 #include "drivers/board/pl011.h"
 #include "drivers/board/arm_serial.h"
@@ -33,7 +33,7 @@ static void inventory(const void *dt){
     if(arm_temperature())arm_log("Thermal sensor ready\n");
     device("VideoCore mailbox",hw.mbox,0x030000,0,"VideoCore");
     card_register((CardHost){.base=hw.sd,.irq=hw.sd_irq,.kind=CARD_SD},hw.workspace);
-    pi_controller=arm_count;
+    dwc2_controller=arm_count;
     device("USB OTG",hw.usb,0x0c0380,hw.usb_irq,NULL);
     device("Broadcom GENET",hw.genet,0x020000,hw.genet_irq,NULL);
     int node=-1;

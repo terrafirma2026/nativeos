@@ -1,6 +1,7 @@
 // Read controller-owned state on core 0. No MMIO, descriptor requests,
 // PCI rescans or filesystem calls that perform I/O in the paint path.
 _Static_assert((int)MAX_DEVICES<=HW_PCI_LIMIT,"Device Manager capacity");
+#include "usb_inventory.h"
 static unsigned hw_pci_count(void){return device_count;}
 #ifdef NATIVE_X64_HOST
 static int module_inventory(unsigned index,PciInfo *p);
@@ -18,9 +19,8 @@ static PciInfo hw_pci(unsigned i){
         p.irq=nv_irq_mode;p.status=nv.stage==20?DEVICE_READY:DEVICE_FAILED;
     }else if(binding.kind==DRIVER_USB){
         XHost *hc=binding.usb;
-        p.irq=hc->mode;p.ports=hc->ports;
-        p.status=hc->state==X_RUNNING?DEVICE_RUNNING:DEVICE_STOPPED;
-        p.reason=xirq_error(hc->state);
+        p.irq=hc->mode;
+        xhci_info(hc,&p);
     }else if(binding.kind==DRIVER_WIFI){
         p.irq=wifi.irq;p.status=sta.phase==STA_UP?DEVICE_RUNNING:DEVICE_NO_LINK;
     }else if(binding.kind==DRIVER_HDA){
@@ -60,4 +60,3 @@ static PciInfo hw_pci(unsigned i){
 #endif
     return p;
 }
-#include "usb_inventory.h"

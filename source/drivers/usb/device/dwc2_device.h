@@ -163,7 +163,7 @@ static void dwc_ready(void){
         .endpoint=dwc_endpoint,.submit=dwc_submit,.enqueue=dwc_enqueue,.frame=dwc_frame,.cancel=dwc_cancel,.halt=dwc_halt,.wake=dwc_wake};
     if(!usb_device_register(&udc.port))return;
     usb.phase=DWC_READY;
-    arm_device[pi_controller].driver="DWC2 device";
+    arm_device[dwc2_controller].driver="DWC2 device";
     arm_log("DWC2 device ready\n");
     if(!hw.usb_vid)return;
     id[8]=hw.usb_vid;id[9]=hw.usb_vid>>8;id[10]=hw.usb_pid;id[11]=hw.usb_pid>>8;
@@ -240,7 +240,7 @@ static void dwc_device_step(unsigned irq){
         usb_write(DWC_MASK,0);usb_write(DWC_CTL,DWC_DISCONNECT);
         usb_device_unregister(&udc.port);
         usb.due=0;usb.phase=OFF;
-        arm_device[pi_controller].driver="DWC2 unavailable";
+        arm_device[dwc2_controller].driver="DWC2 unavailable";
         udc.port.connected=0;
         arm_log("DWC2 endpoint stop timeout\n");
         usb_notify(&udc,USB_DEV_ERROR,0,0);return;

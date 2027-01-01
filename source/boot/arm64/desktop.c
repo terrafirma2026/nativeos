@@ -45,14 +45,14 @@ static void network_turn(void){
         task_start_pages(&remote_job,&remote_job,ws_remote_end,32);
 #endif
 }
-static void board_device_info(unsigned,PciInfo *);
+#include "ui/adapters/usb_inventory.h"
 static unsigned hw_pci_count(void){return arm_count;}
 static PciInfo hw_pci(unsigned i){
     if(i>=arm_count)return (PciInfo){0};
     ArmDevice *p=arm_device+i;
     PciInfo info={.address=i,.id=p->id,.cls=p->cls,.driver=p->driver,.irq=p->irq,
                   .status=p->driver?DEVICE_DETECTED:DEVICE_UNBOUND};
-    board_device_info(i,&info);
+    if((p->cls>>8)==0x0c03)usb_controller_info(i,&info);
     return info;
 }
 static void sample_workers(uint64_t elapsed);
@@ -73,8 +73,6 @@ static void sample_workers(uint64_t elapsed){
     }
 }
 #include "ui/adapters/usb.h"
-#include "ui/adapters/usb_inventory.h"
-#include "inventory.h"
 static int ui_diagnostic(unsigned code,unsigned char *buf,unsigned cap){
     (void)code;
     return copy_text((char *)buf,cap,model_name)-(char *)buf;

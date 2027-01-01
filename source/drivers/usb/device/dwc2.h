@@ -1,6 +1,6 @@
 // One OTG controller, one role selected at boot. USB-A uses separate xHCI.
 #include "drivers/usb/host/config.h"
-PiHid pi_hid;
+Dwc2Hid dwc2_hid;
 // Through READY the timer starts work. Later phases wait for a channel IRQ.
 enum { OFF,DEBOUNCE,RESET,RECOVER,ADDRESSED,READY,
        FIRST,ADDRESS,DEVICE,CONFIG,SIZE,SET_CONFIG,PROTOCOL,INPUT };
@@ -42,7 +42,7 @@ static void usb_irq(void){
 }
 static void usb_start(void){
     if(!hw.usb||!hw.usb_irq||!hw.gic||!hw.cpu)return;
-    if(pi_controller>=arm_count||usb_read(0x40)>>16!=0x4f54)return;
+    if(dwc2_controller>=arm_count||usb_read(0x40)>>16!=0x4f54)return;
     if(udc.port.generation){
         if(udc.port.connected||!usb_device_unregister(&udc.port))return;
         usb.phase=OFF;usb.due=0;
@@ -50,7 +50,7 @@ static void usb_start(void){
     if(hw.peripheral){dwc_device_start();return;}
     if(!(usb_read(DWC_STATUS)&1))return;
     if(!gic_route(hw.usb_irq,1))return;
-    arm_device[pi_controller].driver="DWC2";
+    arm_device[dwc2_controller].driver="DWC2";
     usb_write(DWC_AHB,0x21);
     usb_write(0x418,1);
     usb_write(0x50c,2);
@@ -93,9 +93,9 @@ static void dwc_host_step(unsigned event){
     if(event&(1u<<31)){
         unsigned channel=usb_read(0x500);
         if(channel&DWC_RUN)usb_write(0x500,channel|DWC_DISABLE);
-        if(pi_hid.role==2)arm_pointer(0,0,0,0);
+        if(dwc2_hid.role==2)arm_pointer(0,0,0,0);
         arm_keys((uint8_t[8]){0});
-        pi_hid=(PiHid){0};arm_hid_changed();
+        dwc2_hid=(Dwc2Hid){0};arm_hid_changed();
         if(usb_read(0x440)&1)usb_schedule(DEBOUNCE,100000);
         return;
     }
@@ -143,8 +143,8 @@ static void dwc_host_step(unsigned event){
         break;
     case ADDRESS:usb.address=1;usb_schedule(ADDRESSED,3000);break;
     case DEVICE:
-        pi_hid.vendor=usb_word(usb.data+8);
-        pi_hid.product=usb_word(usb.data+10);
+        dwc2_hid.vendor=usb_word(usb.data+8);
+        dwc2_hid.product=usb_word(usb.data+10);
         dwc_host_control(CONFIG,0x680,0x200,0,9);break;
     case CONFIG:{
         unsigned n=usb_word(usb.data+2);
@@ -164,8 +164,8 @@ static void dwc_host_step(unsigned event){
     }
     case SET_CONFIG:dwc_host_control(PROTOCOL,0x0b21,0,usb.iface.number,0);break;
     case PROTOCOL:
-        pi_hid.role=usb.iface.protocol;pi_hid.speed=usb.speed;
-        pi_hid.interval=125u<<usb.iface.interval;arm_hid_changed();
+        dwc2_hid.role=usb.iface.protocol;dwc2_hid.speed=usb.speed;
+        dwc2_hid.interval=125u<<usb.iface.interval;arm_hid_changed();
         arm_log(usb.iface.protocol==1?"USB keyboard ready\n":"USB mouse ready\n");
         usb.pid=0;usb_schedule(READY,1);break;
     }

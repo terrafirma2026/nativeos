@@ -3,16 +3,14 @@
 #include "platform/types.h"
 #include "drivers/pci/device.h"
 #define ARM_DEVICES 24
-#define BOARD_USB_INVENTORY
+#define BOARD_DWC2
+#include "drivers/usb/device/dwc2_bus.h"
 #define USB_WORKSPACE
 #define BOARD_NETWORK
 const char *board_media(void);
 #define BOARD_MODEL "Raspberry Pi 4 Model B"
 #define BOARD_VENDOR "Raspberry Pi"
 #define BOARD_PROCESSOR "Arm Cortex-A72"
-extern unsigned pi_controller;
-typedef struct {unsigned vendor,product,role,speed,interval;} PiHid;
-extern PiHid pi_hid;
 volatile uint32_t *pi_display_channel(void);
 void pi_display_irq(void);
 unsigned pi_display_batches(void);
