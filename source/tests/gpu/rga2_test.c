@@ -257,15 +257,80 @@ static void text_test(const void *dt){
         if(!mode){
             MaliDraw draws[4];
             unsigned budget=4096;
-            assert(!mali_text(recording,r,outputs.heads,0,draws,4,&budget)); // needs five
+            assert(!mali_layers(recording,r,outputs.heads,0,draws,4,&budget)); // needs five
             budget=2;
-            assert(!mali_text(recording,r,outputs.heads,0,draws,4,&budget)&&!budget);
+            assert(!mali_layers(recording,r,outputs.heads,0,draws,4,&budget)&&!budget);
             recording->ops[recording->used-1].arg=15<<7;
             assert(graphics.render(&screen,recording,wall,&r,1)==GPU_DECLINED);
         }
         graphics_shutdown();
     }
     puts("PASS hinted text, clipped margins, translucent base, overlap, atlas and budget limits");
+}
+// A clipped title bar, border, translucent selection and contrasted label.
+// The second wash folds into the first. A label across a seam must decline.
+static void panel_scene(unsigned alpha,int seam){
+    begin_frame();
+    gpu_fill(0,0,W,H,0x203040);
+    begin_layer();
+    gpu_fill(4,0,112,60,0x708090);
+    gpu_fill(5,1,110,58,0x31405b);
+    gpu_blend(14,8,80,30,0x0780ef,alpha);
+    gpu_blend(14,8,80,30,0xb03ca8,256-alpha);
+    const Glyph *g=glyph_face(33,13);
+    emit_op(seam?11:18,12,g->w,g->h,LETTER,(13<<7)|33,0xf8f0ee);
+}
+static void panels(const void *dt){
+    paint(pixels);attach(dt);rga_start();
+    mali_frames=mali_targets=1;
+    Damage area={0,0,128,64};
+    for(unsigned alpha=1;alpha<256;alpha++){
+        panel_scene(alpha,0);
+        MaliDraw draws[5];
+        unsigned budget=64;
+        assert(mali_layers(recording,area,outputs.heads,0,draws,5,&budget)==5);
+        assert(draws[4].stride&&draws[4].bg==tint(tint(0x31405b,0x0780ef,alpha),0xb03ca8,256-alpha));
+        budget=64;assert(!mali_layers(recording,area,outputs.heads,0,draws,4,&budget));
+        budget=7;assert(!mali_layers(recording,area,outputs.heads,0,draws,5,&budget));
+        unsigned before=frame_count;
+        assert(!graphics.render(&screen,recording,wall,&area,1)&&frame_count==before+1);
+        for(int y=0;y<64;y++){
+            uint32_t row[128]={0};
+            assert(raster_span(recording,0,y,128,row,wall+y*W)==row);
+            assert(!memcmp(row,pixels+y*PITCH,sizeof row));
+            assert(pixels[y*PITCH+128]==0xc5c5c5c5);
+        }
+    }
+    panel_scene(128,1);
+    unsigned before=frame_count;
+    assert(graphics.render(&screen,recording,wall,&area,1)==GPU_DECLINED&&frame_count==before);
+    graphics_shutdown();
+    puts("PASS Mali ordered window layers, all 255 opacity values, glyph seam and partial batch rejection");
+}
+static void panel_seam(int stacked){
+    int x=stacked?64:W-64,y=stacked?H-32:64;
+    Damage a={x,y,128,64};
+    begin_frame();
+    gpu_fill(x,y,128,64,0x281035);
+    gpu_fill(x+4,y+4,120,56,0x223080);
+    gpu_blend(x+12,y+12,104,40,0x972deb,130);
+    const Glyph *g=glyph_face(55,14);
+    emit_op(x+64-g->w/2,y+32-g->h/2,g->w,g->h,LETTER,(14<<7)|55,0xe4fbee);
+    unsigned before=frame_count,seen=letters;
+    for(mali_targets=1;mali_targets<3;mali_targets++)
+        assert(graphics.render(&screen,recording,wall,&a,1)==GPU_DECLINED&&frame_count==before);
+    assert(!graphics.render(&screen,recording,wall,&a,1)&&frame_count==before+1&&letters==seen+2);
+    for(int j=0;j<64;j++){
+        uint32_t row[128]={0};
+        assert(raster_span(recording,x,y+j,128,row,row)==row);
+        for(unsigned i=0;i<outputs.count;i++){
+            const GpuHead *head=outputs.heads+i;
+            Damage clip=tile_intersect((Damage){x,y+j,128,1},head->x,head->y,&head->fb);
+            if(!clip.w)continue;
+            const uint32_t *dst=head->fb.pixels+(clip.y-head->y)*head->fb.pitch+clip.x-head->x;
+            assert(!memcmp(row+(clip.x-x),dst,4*clip.w));
+        }
+    }
 }
 static void pair_text(int stacked){
     pair_scene(stacked,1);
@@ -415,7 +480,7 @@ static void test(const void *dt){
     rga_start();
     assert(arm_count==1&&!rga.base&&!reads&&!graphics.render);
     dual(dt);
-    fail=0;text_test(dt);
+    fail=0;text_test(dt);panels(dt);
     for(int stacked=0;stacked<2;stacked++){
         pair(1,stacked);pair_text(stacked);
         assert(present_frame(1,raster_span));
@@ -432,9 +497,10 @@ static void test(const void *dt){
         pair_scene(stacked,0);assert(present_frame(1,raster_span)&&frame_count==1);
         letters=0;pair_text(stacked);assert(present_frame(0,raster_span)&&copies&&letters);
         assert(!memcmp(pixels,reference,sizeof pixels)&&!memcmp(other,expected,sizeof other));
+        panel_seam(stacked);
         graphics_shutdown();assert(!mali_frames&&!irq_enabled);
     }
-    puts("PASS shared Mali fills and RGA copies match CPU across both monitor arrangements");
+    puts("PASS shared Mali layers, split glyphs and RGA copies match CPU across both monitor arrangements");
     printf("PASS RK3588 RGA2E %dx%d CPU match, DMA, pitch, IRQs, reset fencing and unsupported IOMMU\n",W,H);
 }
 int main(int argc,char **argv){

@@ -17,41 +17,63 @@ unsigned arm_mali_views(Display *views,unsigned key){
     }
     return mask;
 }
-// Reserve the first command for a uniform backdrop. Only commit the
-// batch if every visible glyph is independent and uses the hinted atlas.
-static unsigned mali_text(const SceneList *s,Damage r,const GpuHead *head,unsigned slot,
-                          MaliDraw *draw,unsigned room,unsigned *budget){
-    if(room<2||r.w<32||r.h<8)return 0;
+// A blend or glyph needs a single known background. The nearest
+// intersecting draw must be an opaque rectangle covering the whole clip.
+static int mali_backdrop(const MaliDraw *draw,unsigned n,Damage a,unsigned *budget){
+    while(n){
+        if(!*budget)return -1;
+        --*budget;
+        const MaliDraw *b=draw+--n;
+        if(!overlaps(a,(Damage){b->x,b->y,b->w,b->h}))continue;
+        if(b->stride||b->x>(unsigned)a.x||b->y>(unsigned)a.y||
+           b->x+b->w<(unsigned)(a.x+a.w)||b->y+b->h<(unsigned)(a.y+a.h))return -1;
+        return n;
+    }
+    return -1;
+}
+// Stop at the first opaque backdrop, then replay the visible stack in
+// paint order. No framebuffer reads, extra shaders or transient mappings.
+static unsigned mali_layers(const SceneList *s,Damage r,const GpuHead *head,unsigned slot,
+                            MaliDraw *draw,unsigned room,unsigned *budget){
+    if(!room||r.w<32||r.h<8)return 0;
+    const DrawOp *stack[MALI_DRAWS],*op;
     TileCursor c={s->nlayers,0};
-    unsigned n=1;
-    const DrawOp *wash=NULL,*op;
-    while((op=tile_next(s,r,&c,budget))){
-        if(op->kind==FILL){
-            if(n==1||!tile_covered(r,op))return 0;
-            unsigned bg=wash?tint(op->ink,wash->ink,wash->arg):op->ink;
-            if(bg>>24)return 0; // transparent samples must preserve byte four
-            draw[0]=(MaliDraw){slot,r.x-head->x,r.y-head->y,r.w,r.h,bg,0,0,0};
-            for(unsigned i=1;i<n;i++)draw[i].bg=bg;
-            return n;
-        }
-        if(op->kind==BLEND&&!wash&&tile_covered(r,op)){wash=op;continue;}
-        unsigned em=op->arg>>7,id=op->arg&127;
-        if(wash||op->kind!=LETTER||n==room||em<11||em>14||id>=96)return 0;
-        const Glyph *g=glyph_face(id,em);
-        if(g->w!=op->w||g->h!=op->h)return 0;
+    unsigned depth=0,n=0;
+    do{
+        if(depth==MALI_DRAWS||!(op=tile_next(s,r,&c,budget)))return 0;
+        if(op->kind!=FILL&&op->kind!=BLEND&&op->kind!=LETTER)return 0;
+        stack[depth++]=op;
+    }while(op->kind!=FILL||!tile_covered(r,op));
+    while(depth){
+        op=stack[--depth];
         int x=op->x>r.x?op->x:r.x,y=op->y>r.y?op->y:r.y;
-        int end=op->x+g->w,bottom=op->y+g->h;
+        int end=op->x+op->w,bottom=op->y+op->h;
         if(end>r.x+r.w)end=r.x+r.w;
         if(bottom>r.y+r.h)bottom=r.y+r.h;
         Damage a={x-head->x,y-head->y,end-x,bottom-y};
-        for(unsigned i=1;i<n;i++){
-            const MaliDraw *b=draw+i;
-            if(overlaps(a,(Damage){b->x,b->y,b->w,b->h}))return 0;
+        MaliDraw d={slot,a.x,a.y,a.w,a.h,op->ink,0,0,0};
+        if(op->kind!=FILL){
+            int j=mali_backdrop(draw,n,a,budget);
+            if(j<0)return 0;
+            MaliDraw *b=draw+j;
+            if(op->kind==BLEND){
+                d.ink=tint(b->ink,op->ink,op->arg);
+                // A wash over exactly one rectangle folds into its fill.
+                if(b->w==d.w&&b->h==d.h){b->ink=d.ink;continue;}
+            }else{
+                unsigned em=op->arg>>7,id=op->arg&127;
+                if(em<11||em>14||id>=96||b->ink>>24)return 0;
+                const Glyph *g=glyph_face(id,em);
+                if(g->w!=op->w||g->h!=op->h)return 0;
+                d.bg=b->ink;
+                d.offset=g->at+(y-op->y)*g->w+x-op->x;
+                d.stride=g->w;
+            }
         }
-        unsigned at=g->at+(y-op->y)*g->w+x-op->x;
-        draw[n++]=(MaliDraw){slot,a.x,a.y,a.w,a.h,op->ink,0,at,g->w};
+        if(n==room)return 0;
+        draw[n++]=d;
     }
-    return 0;
+    return n;
 }
 static int mali_frame_done(void *ctx,Engine *turn){
     (void)ctx;(void)turn;

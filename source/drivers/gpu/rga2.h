@@ -76,25 +76,36 @@ static int rk_render(const Display *out,const SceneList *scene,const uint32_t *b
     if(executing!=&desktop_job||!outputs.count||outputs.count>BOARD_OUTPUTS||
        channel_busy(ch)||io_busy(ch)||!tile_classify(&plan,scene,out,damage,n))return GPU_DECLINED;
     MaliDraw draws[MALI_DRAWS];
-    unsigned used=0,ndraw=0;
+    unsigned slots[BOARD_OUTPUTS],used=0,ndraw=0;
+    for(unsigned i=0;i<outputs.count;i++){
+        int slot=rk_slot(&outputs.heads[i].fb);
+        if(slot<0)return GPU_DECLINED;
+        slots[i]=slot;
+    }
+    if(mali_frames==1&&plan.left){
+        unsigned left=0;
+        for(unsigned j=0;j<plan.left;j++){
+            Damage r=plan.cpu[j];
+            unsigned start=ndraw;
+            // Commit the whole rectangle or leave it intact for the CPU.
+            // The two clips of a glyph use the same desktop-relative origin.
+            for(unsigned i=0;i<outputs.count;i++){
+                const GpuHead *head=outputs.heads+i;
+                Damage clip=tile_intersect(r,head->x,head->y,&head->fb);
+                if(!clip.w)continue;
+                if(DISPLAY_DUE())return GPU_DECLINED;
+                unsigned added=(mali_targets&(1u<<slots[i]))?
+                    mali_layers(scene,clip,head,slots[i],draws+ndraw,MALI_DRAWS-ndraw,&plan.budget):0;
+                if(!added){ndraw=start;break;}
+                ndraw+=added;
+            }
+            if(ndraw==start)plan.cpu[left++]=r;
+        }
+        plan.left=left;
+    }
     for(unsigned i=0;i<outputs.count;i++){
         const GpuHead *head=outputs.heads+i;
-        int slot=rk_slot(&head->fb);
-        if(slot<0)return GPU_DECLINED;
-        if(mali_frames==1&&(mali_targets&(1u<<slot))&&plan.budget&&ndraw+1<MALI_DRAWS){
-            unsigned left=0;
-            for(unsigned j=0;j<plan.left;j++){
-                Damage r=plan.cpu[j],clip=tile_intersect(r,head->x,head->y,&head->fb);
-                unsigned added=0;
-                if(clip.w==r.w&&clip.h==r.h&&plan.budget){
-                    if(DISPLAY_DUE())return GPU_DECLINED;
-                    added=mali_text(scene,r,head,slot,draws+ndraw,MALI_DRAWS-ndraw,&plan.budget);
-                }
-                if(added)ndraw+=added;
-                else plan.cpu[left++]=r;
-            }
-            plan.left=left;
-        }
+        unsigned slot=slots[i];
         for(unsigned j=0;j<plan.count;j++){
             GpuTile t=plan.tiles[j];
             t.rect=tile_intersect(t.rect,head->x,head->y,&head->fb);
