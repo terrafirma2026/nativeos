@@ -6,46 +6,58 @@
 enum { TIMER_BATCH=8, TIMER_CHANGED=2 };
 enum { TIMER_RAN=1, TIMER_WOKE=2 };
 typedef struct NativeTimer NativeTimer;
+typedef struct TimerQueue TimerQueue;
 typedef void (*TimerCallback)(NativeTimer *self,uint64_t late_ticks);
 struct NativeTimer {
     uint64_t due;
     NativeTimer *next;
     TimerCallback fire;
+    NativeTimer *prev;
+    TimerQueue *queue;
 };
-typedef struct {
-    NativeTimer *head,*ready;
+struct TimerQueue {
+    NativeTimer *head,*ready,*tail;
     uint64_t fired,last_late,worst_late;
     unsigned dispatching,woke;
-} TimerQueue;
-static inline int timer_unlink(NativeTimer **p,NativeTimer *t){
-    while(*p&&*p!=t)p=&(*p)->next;
-    if(!*p)return 0;
-    *p=t->next;t->next=NULL;
-    return 1;
+};
+// A timer stays owned across the ready snapshot. Its callback runs detached
+// so that rearming cannot corrupt the batch or another core's queue.
+static inline void timer_unlink(TimerQueue *q,NativeTimer *t){
+    if(t->prev)t->prev->next=t->next;
+    else if(q->head==t)q->head=t->next;
+    else q->ready=t->next;
+    if(t->next)t->next->prev=t->prev;
+    else if(q->tail==t)q->tail=t->prev;
 }
 static inline int queue_cancel(TimerQueue *q,NativeTimer *t){
-    if(!t)return 0;
+    if(!t||t->queue!=q)return 0;
     int first=q->head==t;
-    int removed=timer_unlink(&q->head,t)||timer_unlink(&q->ready,t);
-    return first?TIMER_CHANGED:removed;
+    timer_unlink(q,t);
+    t->queue=NULL;
+    t->next=t->prev=NULL;
+    return first?TIMER_CHANGED:1;
 }
-// Compare against the same now even when one deadline is already late.
-// Equal deadlines retain submission order. Tick zero is a valid timestamp.
+// Compare against one sample even when a deadline is overdue. Appending
+// monotonically increasing or equal deadlines takes constant time.
 static inline int queue_set(TimerQueue *q,uint64_t now,uint64_t due,NativeTimer *t){
-    if(!t)return 0;
     int64_t left=(int64_t)(due-now);
-    if(left==INT64_MIN)return 0;
+    if(!t||left==INT64_MIN)return 0;
     int first=q->head==t;
-    // Find the insertion link while looking for the old occurrence.
-    // If the timer moves earlier, only its unvisited suffix needs a search.
-    NativeTimer **p=&q->head;
-    while(*p&&*p!=t&&(int64_t)((*p)->due-now)<=left)p=&(*p)->next;
-    if(*p==t){
-        *p=t->next;
-        while(*p&&(int64_t)((*p)->due-now)<=left)p=&(*p)->next;
-    }else if(!timer_unlink(p,t)&&q->ready)timer_unlink(&q->ready,t);
-    t->due=due;t->next=*p;*p=t;
-    if(q->head==t?left>0:first)return TIMER_CHANGED;
+    if(t->queue){
+        if(t->queue!=q)return 0;
+        timer_unlink(q,t);
+    }
+    NativeTimer *prev=q->tail;
+    if(prev&&(int64_t)(prev->due-now)>left){
+        prev=NULL;
+        for(NativeTimer *p=q->head;p&&(int64_t)(p->due-now)<=left;p=p->next)prev=p;
+    }
+    NativeTimer **at=prev?&prev->next:&q->head;
+    t->due=due;t->prev=prev;t->next=*at;t->queue=q;
+    if(*at)(*at)->prev=t;
+    else q->tail=t;
+    *at=t;
+    if(prev?first:left>0)return TIMER_CHANGED;
     return 1;
 }
 // Keep a snapshot of this batch. Callbacks may cancel other ready timers,
@@ -60,13 +72,17 @@ static inline int queue_take(TimerQueue *q,uint64_t now){
     for(unsigned i=1;i<TIMER_BATCH&&tail->next&&!tick_before(now,tail->next->due);i++)
         tail=tail->next;
     q->head=tail->next;tail->next=NULL;
+    if(q->head)q->head->prev=NULL;
+    else q->tail=NULL;
     return 1;
 }
 static inline int queue_run_tracked(TimerQueue *q,uint64_t (*stamp)(void),TimerCallback *worst){
     int result=TIMER_RAN;
     while(q->ready){
         NativeTimer *t=q->ready;
-        q->ready=t->next;t->next=NULL;
+        q->ready=t->next;
+        if(q->ready)q->ready->prev=NULL;
+        t->next=NULL;t->queue=NULL;
         TimerCallback fire=t->fire;
         if(!fire){q->woke=1;result=TIMER_WOKE;continue;}
         uint64_t late=stamp()-t->due;

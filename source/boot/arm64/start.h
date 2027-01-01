@@ -12,7 +12,7 @@ uint64_t hz;
 static uint64_t start;
 uint64_t arm_ms(void){return (arm_ticks()-start)*1000/hz;}
 
-static void board_start(const void *tree);
+static __attribute__((cold,minsize)) void board_start(const void *tree);
 void arm_main(const void *tree){
     __asm__ volatile("mrs %0,cntfrq_el0":"=r"(hz));
     start=arm_ticks();

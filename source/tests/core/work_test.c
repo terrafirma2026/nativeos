@@ -46,11 +46,14 @@ static void directed(void){
     assert(!io_window(250,1000)&&!pump(250,1000));
     for(unsigned i=0;i<128;i++)assert(w[i].called==1+(i==62));
     assert(!w[62].wake&&!io_busy(w+62)&&io_window(250,1000)==250);
+    assert(io_last==&w[127].work);
+    io_signal(&w[127].wake);
+    assert(io_last==&w[126].work&&pump(251,1000)==249&&io_last==&w[127].work);
     w[1].done=1;
     assert(!pump(501,1000)&&w[0].work.result==IO_TIMEOUT&&w[1].work.result==IO_DONE);
     assert(!w[0].wake&&!w[1].wake&&io_window(501,1000)==1);
-    assert(!pump(700,1000)&&!io_live());
-    for(unsigned i=0;i<128;i++)assert(!w[i].wake&&w[i].called==2);
+    assert(!pump(700,1000)&&!io_live()&&!io_last);
+    for(unsigned i=0;i<128;i++)assert(!w[i].wake&&w[i].called==2+(i==127));
     puts("PASS 128 parked owners, unrelated wakes, duplicate signal, expiry and reuse");
 }
 typedef struct {IoWork job;unsigned lane;uintptr_t irq;unsigned calls;} DeviceWait;

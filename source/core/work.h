@@ -8,10 +8,10 @@ typedef struct IoWork {
     void *ctx,*owner;
     int result;
     UINT64 due;
-    struct IoWork **prev,**signal,**slot;
+    struct IoWork *prev,**signal,**slot;
 } IoWork;
 static IoWork *io_work;
-static IoWork *io_incoming,*io_sleep,**io_listener;
+static IoWork *io_incoming,*io_sleep,*io_last,**io_listener;
 static IoWork *io_slots[WAKE_COUNT];
 volatile uint32_t io_notices;
 static UINT64 io_due;
@@ -26,13 +26,19 @@ static inline int io_listen(IoWork **signal){
 }
 static inline int io_live(void){return io_work||io_sleep;}
 static void io_insert(IoWork *w,UINT64 due){
-    IoWork **p=&io_sleep;
-    while(*p&&(int64_t)((*p)->due-due)<=0)p=&(*p)->next;
+    // Most waits extend the current horizon. Keep equal deadlines FIFO.
+    IoWork *prev=io_last;
+    if(prev&&(int64_t)(prev->due-due)>0){
+        prev=NULL;
+        for(IoWork *p=io_sleep;p&&(int64_t)(p->due-due)<=0;p=p->next)prev=p;
+    }
+    IoWork **at=prev?&prev->next:&io_sleep;
     w->due=due;
-    w->prev=p;
-    w->next=*p;
-    if(*p)(*p)->prev=&w->next;
-    *p=w;
+    w->prev=prev;
+    w->next=*at;
+    if(*at)(*at)->prev=w;
+    else io_last=w;
+    *at=w;
     if(io_listener!=&io_sleep){
         w->signal=io_listener;
         *io_listener=w;
@@ -40,8 +46,10 @@ static void io_insert(IoWork *w,UINT64 due){
 }
 static __attribute__((noinline)) void io_ready(IoWork *w){
     if(w->signal){*w->signal=NULL;w->signal=NULL;}
-    *w->prev=w->next;
+    if(w->prev)w->prev->next=w->next;
+    else io_sleep=w->next;
     if(w->next)w->next->prev=w->prev;
+    else io_last=w->prev;
     w->prev=NULL;
     IoWork **list=io_granted?&io_incoming:&io_work;
     w->next=*list;
@@ -61,9 +69,11 @@ static void io_collect(void){
     }
 }
 
-// One intrusive index spans ready, incoming, running and parked work.
+// Keep one claim directly. Only concurrent claims need a bucket lookup.
+// Both kinds span ready, incoming, running and parked work.
 // Compare full keys on collision. The back link retires the claim without
 // repeating the lookup, even if a sibling left the chain first.
+static void *io_primary;
 static IoWork *io_owners[64];
 static inline IoWork **io_owner(void *owner){
     uint32_t key=(uint32_t)((uintptr_t)owner>>3)*0x9e3779b9u;
@@ -77,23 +87,29 @@ static inline IoWork **io_owner(void *owner){
 static __attribute__((noinline)) int io_conflict(void *owner){
     if(pending_io&&pending_io->owner==owner)return 1;
     if(io_granted&&(!io_in_task||owner==io_granted))return owner!=io_granted;
-    return *io_owner(owner)!=NULL;
+    return io_primary==owner||*io_owner(owner)!=NULL;
 }
 static inline int io_busy(void *owner){
     return owner&&(io_live()||pending_io)&&io_conflict(owner);
 }
-static __attribute__((noinline)) int io_submit(IoWork *w,IoStep step,void *ctx,void *owner){
+static inline int io_submit(IoWork *w,IoStep step,void *ctx,void *owner){
     if(!owner||!step||w->owner||(io_granted&&!io_in_task)||(pending_io&&pending_io->owner==owner))return 0;
-    IoWork **slot=io_owner(owner);
-    if(*slot)return 0;
+    if(!io_live()){
+        io_primary=owner;
+        w->slot=NULL;
+    }else{
+        if(io_primary==owner)return 0;
+        IoWork **slot=io_owner(owner);
+        if(*slot)return 0;
+        w->slot=slot;
+        *slot=w;
+    }
     IoWork **queue=io_granted?&io_incoming:&io_work;
     w->next=*queue;
     w->step=step;
     w->ctx=ctx;
     w->owner=owner;
     w->result=IO_PENDING;
-    w->slot=slot;
-    *slot=w;
     io_again=1;
     *queue=w;
     return 1;
@@ -128,10 +144,11 @@ static void io_advance(Engine *e){
         int rc=w->step(w->ctx,&turn);
         io_granted=NULL;
         if(rc){
-            *w->slot=w->link;
-            if(w->link)w->link->slot=w->slot;
+            if(w->slot){
+                *w->slot=w->link;
+                if(w->link){w->link->slot=w->slot;w->link=NULL;}
+            }else io_primary=NULL;
             w->owner=NULL;
-            w->link=NULL;
             *at=w->next;
             w->next=NULL;
             w->result=rc;

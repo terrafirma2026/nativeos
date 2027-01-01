@@ -70,7 +70,7 @@ The SSH commands `jitter` and `limits` return to the executor between observatio
 
 The [engine](core/engine.h) uses two 64-bit values per pass, the current timestamp and the time until the next deadline. The [dispatcher](core/dispatch.h) combines the earliest queued timer with USB, audio, Wi-Fi, DHCP, TCP and lease deadlines on core 0. Each worker has a local timer and uses the same [queue implementation](core/timers/queue.h). C and assembly share the [worker page layout](core/cpu/page.h). A turn takes up to eight due timers. Remaining due work keeps the CPU runnable.
 
-Core 0 stays awake between events. It executes `PAUSE` and checks volatile interrupt latches until a one-shot timer or device interrupt signals work. This wait never polls device registers or rings. The `irq` report and load charts count it as logical idle time. The active clock and RAPL package power readings include it. The `irq latency` command measures timer interrupt entry to foreground resumption during this wait.
+Core 0 stays awake between events. It executes `PAUSE` and checks volatile interrupt latches until a one-shot timer or device interrupt signals work. This wait never polls device registers or rings. The `irq` report and load charts count it as logical idle time. The active clock and RAPL package power readings include it. The `irq latency` command measures timer interrupt entry to foreground resumption during this wait. Use `irq callback` to include foreground dispatch through entry into the scheduled timer callback.
 
 #### Scheduling a one-shot
 

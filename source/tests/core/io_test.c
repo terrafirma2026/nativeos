@@ -558,7 +558,25 @@ static void irq_wait_test(void){
     io_park=NULL;
     puts("PASS IRQ during submission, unrelated wakes, coalescing and wraparound timeout");
 }
+static void callback_pair(void){
+    irq_measure_start();
+    for(unsigned paired=0;paired<2;paired++){
+        uint64_t due=ordered_time();
+        timed_sample.window.next=due;
+        assert(sample_pending(due,8)==-1);
+        if(paired)timed_sample.irq=due;
+        assert(timer_dispatch(due)&&!command_wake.fire);
+        assert(timed_sample.late.count==paired);
+    }
+    assert(sample_pending(ordered_time(),8)==-1);
+    lab_sample_cancel();
+    assert(!command_wake.fire&&!timers.head&&!timers.tail&&irq_wait_mode==IRQ_IDLE);
+    timers=(TimerQueue){0};
+    worst_callback=NULL;
+    puts("PASS timer callback pairing, stale IRQ rejection and interrupted sample cleanup");
+}
 int main(void){
+    callback_pair();
     irq_wait_test();
     hz=1000000;
     partial_start();

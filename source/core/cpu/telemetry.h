@@ -36,6 +36,7 @@ static void performance_write(uint32_t reg,uint64_t desired){
 static struct {
     SampleWindow window;
     Gaps late;
+    uint64_t irq;
     uint32_t smi;
 } timed_sample;
 // Capability checks belong to the boot CPU. Sample only changing counters
@@ -70,6 +71,7 @@ static void cpu_report(uint64_t *v,uint8_t *brand){
 void lab_sample_cancel(void){
     irq_wait_mode=IRQ_IDLE;
     timer_cancel(&command_wake);
+    command_wake.fire=NULL;
 }
 // Only one console command can own this scratch space. These two
 // helpers also pair foreground timestamps during mixed I/O tests.
@@ -84,7 +86,22 @@ static inline void irq_measure_finish(uint64_t out[4]){
     Gaps *g=&timed_sample.late;
     out[0]=g->count;out[1]=percentile(g,50);out[2]=percentile(g,99);out[3]=g->worst;
 }
-static int sample_pending(uint64_t now){
+// Only pair the idle timer ISR that reached this deadline with its
+// actual foreground callback. An earlier IRQ or a software turn can
+// dispatch the timer without a matching stamp. Skip that observation.
+static void sample_callback(NativeTimer *t,uint64_t late){
+    uint64_t entered=ordered_time();
+    (void)late;
+    if(!tick_before(timed_sample.irq,t->due))
+        store_gap(&timed_sample.late,entered-timed_sample.irq);
+    t->fire=NULL;
+    timers.woke=1;
+}
+static int sample_pending(uint64_t now,unsigned mode){
+    if(mode==8){
+        timed_sample.irq=timed_sample.window.next-1;
+        command_wake.fire=sample_callback;
+    }
     timer_set(now,timed_sample.window.next,&command_wake);
     return -1;
 }
@@ -92,17 +109,18 @@ static int sample_pending(uint64_t now){
 // The caller retains and zero-initializes all thirteen result words.
 int lab_sample(unsigned mode,uint64_t *v,int first){
     if(first){
-        if(mode<2||mode>4||!(monitor_cpu.cpu.d&16)||hz<1000000||hz>TSC_MAX_HZ)return 0;
+        if(mode<2||(mode>4&&mode!=8)||!(monitor_cpu.cpu.d&16)||hz<1000000||hz>TSC_MAX_HZ)return 0;
         if(mode==3&&(!monitor_cpu.supported||!(monitor_cpu.power.a&1)))return 0;
-        // Mode 4 reuses the jitter scratch space for paired IRQ timestamps.
+        // Both IRQ measurements reuse the jitter buffer.
         if(mode!=3){
-            if(mode==4)irq_measure_start();
+            if(mode==4||mode==8)irq_measure_start();
             else gap_reset(&timed_sample.late,hz);
             if(monitor_cpu.supported)timed_sample.smi=cpu_counter(0x34);
         }
         timed_sample.window=sample_window(ordered_time(),hz,mode==3?100:GAP_SAMPLES);
-        return sample_pending(timed_sample.window.start);
+        return sample_pending(timed_sample.window.start,mode);
     }
+    if(mode==8&&command_wake.fire)return -1;
     SampleWindow *w=&timed_sample.window;
     uint64_t now=ordered_time(),late;
     if(!w->left)return 0;
@@ -120,7 +138,7 @@ int lab_sample(unsigned mode,uint64_t *v,int first){
         v[7]|=reasons&0xffff;
         v[8]=reasons>>16;v[9]=status&0xffff;
     }
-    if(w->left)return sample_pending(now);
+    if(w->left)return sample_pending(now,mode);
     lab_sample_cancel();
     v[12]=(now-w->start)*1000000/hz;
     if(mode!=3){

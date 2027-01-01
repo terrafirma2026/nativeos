@@ -98,10 +98,10 @@ static void report_limits(Report *r,const uint64_t *v,unsigned samples){
     SAY("Live reasons OR 0x");HEX(v[7],4);SAY(" | sticky log 0x");HEX(v[8],4);
     SAY(" | core status 0x");HEX(v[9],4);ENDL();
 }
-static void report_timing(Report *r,const uint64_t *v,int irq){
-    if(irq){
+static void report_timing(Report *r,const uint64_t *v,unsigned mode){
+    if(mode==4||mode==8){
         if(!v[2]){SAY("No timer IRQs observed during active wait.\r\n");return;}
-        SAY("Core 0 | timer IRQ to foreground while awake | ");DEC(v[2]);SAY(" samples in ");DEC(v[12]);SAY(" us\r\n");
+        SAY(mode==8?"Core 0 | timer IRQ to callback while awake | ":"Core 0 | timer IRQ to foreground while awake | ");DEC(v[2]);SAY(" samples in ");DEC(v[12]);SAY(" us\r\n");
         SAY("Median ");report_interval(r,v[3],v[0]);SAY(" | p99 ");report_interval(r,v[4],v[0]);
         SAY(" | max ");report_interval(r,v[5],v[0]);ENDL();
     }else{
@@ -114,9 +114,9 @@ static void report_timing(Report *r,const uint64_t *v,int irq){
         SAY(" | >=10 us ");DEC(v[7]);SAY(" | >=100 us ");DEC(v[8]);ENDL();
     }
     if(v[9]){SAY("SMIs during sample ");DEC(v[10]);ENDL();}
-    else if(!irq)SAY("SMI counter unavailable\r\n");
+    else if(mode==2)SAY("SMI counter unavailable\r\n");
 }
-// Modes 0..4 follow the processor sampler. Instant read-only queries do
+// Modes 0..4 and 8 follow the processor sampler. Instant read-only queries do
 // not use the command timer and may run while a primary sample is pending.
 int lab_monitor(unsigned mode,int first,uint64_t v[13],unsigned char *dst,unsigned cap){
     Report out={dst,0,cap},*r=&out;
@@ -130,7 +130,7 @@ int lab_monitor(unsigned mode,int first,uint64_t v[13],unsigned char *dst,unsign
         if(mode==0)report_cpu(r,v,brand);
         else if(mode==1)report_temperature(r,v);
         else if(mode==3)report_limits(r,v,n);
-        else report_timing(r,v,mode==4);
+        else report_timing(r,v,mode);
     }
     return r->n;
 }

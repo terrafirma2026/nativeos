@@ -25,7 +25,7 @@ typedef struct {
     BootKeyboard keyboard;
     HidKeys keys;
     unsigned reports,iface,led,roles,ep0;
-    unsigned root,route,ports,changes,initial,removed;
+    unsigned root,route,ports,changes,initial,removed,reset;
     uint16_t vid,pid;
     OhInput input[2];
 } OhDevice;
@@ -84,9 +84,12 @@ static void oh_release(OhDevice *s){
     }
     usb_changed();
 }
-// Mark descendants immediately, including any held keys. Only the
-// topology task can unlink and free the DMA-visible schedule.
+static void oh_reset_signal(OhHost *h,unsigned root){
+    if(h->current==root&&h->wake&&!channel_live(&h->control))io_signal(&h->wake);
+}
+// Only the topology task can unlink and free the DMA-visible schedule.
 static void oh_branch(OhHost *h,unsigned root,unsigned route,int removed){
+    oh_reset_signal(h,root);
     for(unsigned i=0;i<h->used;i++){
         OhDevice *s=h->dev[i];
         if(s&&s->root==root&&usb_branch(route,s->route)){
@@ -169,8 +172,9 @@ static int oh_input(OhHost *h,unsigned index,OhTd *td){
     in->index^=1;
     if(s->ports){
         s->changes|=hub_bitmap(p->data,n,s->ports);
-        if(s->changes)oh_ready(h,index/2);
-        else oh_post(p,in);
+        if(!s->changes)oh_post(p,in);
+        else if(!s->reset)oh_ready(h,index/2);
+        else if(s->changes&s->reset)oh_reset_signal(h,s->root);
         return 1;
     }
     HidMotion motion;
@@ -220,6 +224,9 @@ static void oh_changes(OhHost *h){
         unsigned st=*port;
         if(!(st&0x1f0000))continue;
         *port=st&0x1f0000;
+        // PRSC or removal on the port being reset. Control transfers
+        // own this same slot only after reset recovery has finished.
+        oh_reset_signal(h,i);
         // Disabling an unsupported device can itself raise PESC. Retry
         // only after a real connect change or loss of an active endpoint.
         int active=0;
@@ -286,7 +293,7 @@ static void oh_endpoint(OhHost *h,unsigned slot,unsigned j,UsbInterface f,unsign
     in->interval=f.interval>=8?32:1u<<(f.interval-3);
     p->ed=(OhEd){(h->ep0&0x207f)|((f.in>>1)<<7)|(2<<11)|(f.bytes<<16),
                  oh_addr(p->td),oh_addr(p->td),0};
-    // Initial hub changes are scanned before arming its interrupt pipe.
+    // The topology task arms the hub pipe when it needs a change report.
     if(role!=OH_HUB)oh_post(p,in);
 }
 static int oh_identify(OhHost *h,unsigned route,unsigned low){
@@ -352,13 +359,23 @@ static int oh_identify(OhHost *h,unsigned route,unsigned low){
     usb_changed();
     return 1;
 }
+static int oh_reset_done(void *ctx){
+    OhHost *h=ctx;
+    if(!h->running||h->retiring)return IO_FAILED;
+    uint32_t st=h->reg[21+h->current];
+    if((st&0x10009)!=1)return IO_FAILED;
+    return st&16?IO_PENDING:st&2?IO_DONE:IO_FAILED;
+}
 static void oh_connect(OhHost *h,unsigned i){
     volatile uint32_t *port=h->reg+21+i;
     if(!(*port&1)||(*port&8))return;
     io_delay(ticks_ms(100)); // USB connection debounce
     if(!h->running||h->retiring||(*port&0x10009)!=1)return;
     *port=16;
-    io_delay(ticks_ms(60)); // root reset and recovery
+    // RHSC wakes the owner. Retain one timeout for a lost interrupt
+    // and the USB recovery interval after the port is enabled.
+    if(park_on(oh_reset_done,h,h,ticks()+ticks_ms(100),INT64_MAX,&h->wake)!=IO_DONE)return;
+    io_delay(ticks_ms(10));
     if(!h->running||h->retiring||(*port&0x1001b)!=3)return;
     if(!oh_identify(h,0,(*port>>9)&1)&&h->running&&!h->retiring)
         *port=1; // disable unaddressed devices before the next reset

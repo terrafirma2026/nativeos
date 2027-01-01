@@ -57,9 +57,16 @@ static void reposition(void){
     assert(queue_set(&q,1,7,&y)==1&&queue_set(&q,1,9,&z)==1);
     assert(queue_set(&q,1,5,&z)==1&&x.next==&z&&z.next==&y);
     assert(queue_set(&q,1,7,&x)==TIMER_CHANGED&&q.head==&z&&y.next==&x);
-    assert(queue_take(&q,7)&&q.ready==&z);
+    TimerQueue other={0};
+    assert(q.tail==&x&&!queue_cancel(&other,&x)&&!queue_set(&other,1,8,&x));
+    assert(queue_take(&q,7)&&q.ready==&z&&!q.tail);
     assert(queue_set(&q,7,9,&y)==TIMER_CHANGED&&q.ready==&z&&z.next==&x);
     assert(queue_set(&q,7,9,&x)==1&&!z.next&&q.head==&y&&y.next==&x&&!x.next);
+    assert(queue_cancel(&q,&x)==1&&q.tail==&y&&!y.next);
+    assert(queue_cancel(&q,&z)==1&&!q.ready&&q.head==&y);
+    queue_run(&q,ordered_time);
+    assert(queue_cancel(&q,&y)==TIMER_CHANGED&&!q.head&&!q.tail);
+    assert(queue_set(&other,7,9,&x)==TIMER_CHANGED&&queue_cancel(&other,&x));
 }
 int main(void){
     conversion();

@@ -46,16 +46,16 @@ void console_parse(Command *c,const char *line,unsigned n){
     }else if(IS(s,"identify"))c->kind=IDENTIFY;
     else if(IS(s,"clear"))c->kind=CLEAR;
     else{
-        static const char *const names[]={"cpu","temp","jitter","limits","irq latency","irq","status","net","clocks"};
+        static const char *const names[]={"cpu","temp","jitter","limits","irq latency","irq","status","net","irq callback","clocks"};
         for(unsigned i=0;i<sizeof names/sizeof *names;i++){
             if(n==strlen(names[i])&&!memcmp(line,names[i],n)){
-                c->kind=READ;c->arg=i==8?5:i;
+                c->kind=READ;c->arg=i==9?5:i;
                 break;
             }
         }
         if(!c->kind&&(c->arg=lab_board_command(line,n,0)))c->kind=BOARD;
     }
-    c->allowed=(c->kind==READ&&c->arg>=5);
+    c->allowed=(c->kind==READ&&c->arg>=5&&c->arg<=7);
     c->io=c->kind==WIFI||c->kind==BOARD||c->kind==BOOT||c->kind==STORE;
     c->provision=c->kind==JOIN;
     c->power=c->kind==REBOOT?1:c->kind==POWER_OFF?2:0;
@@ -153,6 +153,7 @@ int console_step(Command *c,const uint8_t *line,unsigned len,uint8_t *out){
             "limits   External PROCHOT, power and thermal limits\r\n"
             "irq      Local timers, Ethernet interrupts and idle time\r\n"
             "irq latency    Timer IRQ to foreground while awake, 100 ms\r\n"
+            "irq callback   Timer IRQ to callback entry while awake, 100 ms\r\n"
             "jitter   100 ms live timer lateness and SMI count\r\n"
             "net      Ethernet counters\r\n"
             "nvme     NVMe boot device\r\n"

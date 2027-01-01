@@ -1,4 +1,5 @@
-// Boot-core foreground only. A timer belongs to its caller until cancelled
+// Boot-core foreground only. Zero-initialize a timer before first use.
+// A timer belongs to its caller until cancelled
 // or fired. Store it in persistent memory, never on a returning stack frame.
 #ifndef NATIVE_TIMER_H
 #define NATIVE_TIMER_H

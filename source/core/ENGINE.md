@@ -151,8 +151,14 @@ context, and verifies separate driver mappings through replacement and unload.
 ## Ownership
 
 Each online CPU owns one foreground loop, one ordered timer queue and one local
-alarm. Only that CPU changes its list or programs its alarm. Before firmware
-handoff Native reads package, core, thread and APIC IDs from UEFI MP Services.
+alarm. Only that CPU changes its list or programs its alarm. Zero-initialize
+each timer before first use. Cancelling an armed timer takes constant time,
+including while it awaits its turn in the ready batch. The queue releases
+the timer before calling its handler, so that handler can rearm it.
+A different queue cannot claim the timer while it is armed.
+
+Before firmware handoff Native reads package, core, thread and APIC IDs
+from UEFI MP Services.
 CPU 0 is the boot processor. Up to 64 healthy logical CPUs with APIC IDs
 below 255 are addressable. Each additional CPU needs one low startup page
 and four pages for its stack and interrupt table. Native admits a worker
@@ -463,6 +469,11 @@ tick. Compare median, p99, maximum, skipped periods, underruns and timeouts agai
 the same workload. A host benchmark with simulated registers cannot establish
 a physical interrupt bound.
 
+Use `irq callback` to time the path from the timer interrupt to entry
+into the scheduled foreground callback. A sample requires an IRQ stamp
+at or after that callback's deadline. Earlier interrupts and software
+dispatch without a matching IRQ are excluded from the reported count.
+
 The SSH command `irq latency` requests 100 Âµs timer intervals for 100 ms.
 It reports the median, p99 and maximum in TSC ticks and nanoseconds. During
 `io test` the same probe runs alongside NVMe, USB and desktop work. Both use
@@ -531,18 +542,25 @@ keeps the core runnable. Only the active owner consumes its completion ring.
 The bridge accepts one non-reentrant foreground caller. Command waits inside
 independent control tasks yield to their own task record.
 
-Zero-initialize each [`IoWork`](work.h) before its first submission. A single
-64-bucket index tracks exclusive owners across submission, dispatch and
-sleep. A collision compares the complete owner addresses within one bucket.
+Zero-initialize each [`IoWork`](work.h) before its first submission. The first
+owner on an idle engine takes a direct slot. Concurrent owners use a
+64-bucket index across submission, dispatch and sleep. A collision compares
+the complete owner addresses within one bucket.
 Moving a record between queues preserves its claim. Completion unlinks the
 claim directly, so a finished record can be submitted again.
+
+OHCI root port resets wait for a port change interrupt. External hubs use
+their interrupt endpoint and keep sibling changes queued. A 100 ms deadline
+bounds the wait. Connection debounce and post-reset recovery still use
+one-shot timers.
 
 A step with an exclusive completion calls [`io_listen(&wake)`](work.h)
 before returning pending. The foreground calls `io_signal(&wake)` on
 completion or cancellation. The engine unlinks that owner in constant
 time. A deadline also unlinks the owner and gives it a final probe.
-A time-only wait uses `io_listen(NULL)`. Insertion walks the ordered
-deadline list. An unrelated wake checks its head. Use `engine_until` for
+A time-only wait uses `io_listen(NULL)`. Each queue appends equal or
+later deadlines in constant time. Earlier deadlines search from the head.
+An unrelated wake checks only the head. Use `engine_until` for
 an absolute deadline, including one that wraps to zero. Only optional
 timers passed to `engine_due` treat zero as disabled. A step without an
 exclusive wake source remains eligible on each turn. This also applies if
@@ -556,7 +574,7 @@ A transfer completes only after the ring, endpoint and ticket match.
 
 | Area | During a wait | Limit |
 | --- | --- | --- |
-| Timer queues | Up to eight due callbacks per turn on each CPU | Measure interrupt and dispatch latency on the physical Dell |
+| Timer queues | Up to eight due callbacks per turn on each CPU | Earlier deadlines can require a walk. Use `irq callback` for dispatch latency on core 0 |
 | Workers | Explicit core selection, local alarms and reply interrupts | A missing reply still needs a bounded timeout |
 | NVMe | Two groups of up to four reads can complete out of order | An ordered writer or EFI request needs exclusive access |
 | USB | Drain up to 32 events per host per pass. Rotate one topology action across hosts, slots and ports | One action can include multiple serial control transfers. Only confirmed Disable Slot releases pages |
@@ -668,7 +686,7 @@ Paths are relative to `source`.
 | Input during storage waits | `ui/input/progress.h`, `ui/desktop/shell.h` | `tests/ui/progress_test.c`, `tests/vm/boot.h` |
 | TCP wake and file batching | `drivers/network/ethernet/events.h`, `network/transport.c` | `tests/network/ring_test.c`, `services/console/check-dual.sh` |
 
-On x86-64 the queue is 48 bytes, each timer 24 bytes and a DMA channel 16 bytes.
+On x86-64 the queue is 56 bytes, each timer 40 bytes and a DMA channel 16 bytes.
 The worker timer queue, mailbox and FIR history fit in each existing 4 KiB
 startup page. Drivers supply their permanent queue owner records separately. The design adds no per-event heap allocation and no periodic scheduling tick.
 
