@@ -73,9 +73,7 @@ static void dwc_request(void){
     if(n<0){dwc_stall();return;}
     if(udc.action){
         // Hold EP0 status until the affected DMA and IN FIFO flushes finish.
-        unsigned x=udc.setup.index;
-        dwc.pending=udc.action==USB_APPLY_CONFIG?dwc.mask&~DWC_EP0:
-                    udc.action==USB_APPLY_ALT?udc.endpoints[x]:1u<<usb_slot(x);
+        dwc.pending=usb_affected(&udc,dwc.mask&~DWC_EP0);
         for(unsigned bits=dwc.pending;bits;bits&=bits-1)dwc_stop(__builtin_ctz(bits));
         return;
     }
@@ -87,15 +85,10 @@ static void dwc_out(unsigned flags){
     dwc_dma_complete(packet,64);
     if(flags&DWC_SETUP){
         dwc_clear_control();
-        udc.setup=(UsbSetup){packet[0],packet[1],usb_word(packet+2),usb_word(packet+4),usb_word(packet+6)};
-        if(!(udc.setup.type&128)&&udc.setup.length){
-            if((!(udc.setup.type&0x60)&&udc.setup.request!=7)||!udc.profile.control||
-               udc.setup.length>udc.port.caps.max_control)
-                dwc_stall();
-            else{dwc.rx=udc.setup.length;dwc_ep0(DWC_OUT,64);}
-            return;
-        }
-        dwc_request();
+        int out=usb_decode_setup(&udc,packet);
+        if(out<0)dwc_stall();
+        else if(out){dwc.rx=out;dwc_ep0(DWC_OUT,64);}
+        else dwc_request();
     }else if(flags&DWC_DONE){
         if(!dwc.rx){dwc_ep0(DWC_OUT,8);return;}
         unsigned n=64-(usb_read(DWC_OUT+16)&127);

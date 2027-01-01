@@ -55,7 +55,7 @@ static int usb_tree(const UsbDeviceCaps *c,UsbDescriptor tree,int high,uint16_t 
         }else if(p[1]==5){
             if(p[0]<7||!left)return 0;
             int n=usb_payload(p,high,alt,c->transactions);
-            if(n<0||(unsigned)n>c->max_bytes)return 0;
+            if(n<0||(unsigned)n>c->max_bytes||!(c->types&(1u<<(p[3]&3))))return 0;
             unsigned i=usb_slot(p[2]),bit=1u<<i;
             if(!(available&bit)||(seen&bit)||(owner[i]&&owner[i]!=iface+1))return 0;
             seen|=bit;owner[i]=iface+1;left--;
@@ -78,6 +78,33 @@ static int usb_requirements(const UsbDeviceCaps *c,const UsbDeviceProfile *p,uin
            a[5]!=p->high[k].data[5]||a[4]!=p->high[k].data[4]))return 0;
     }
     return 1;
+}
+// Controllers share the same aligned arena layout. Keep raw payloads
+// until FIFO capacity checks have used them.
+static unsigned usb_arena_bytes(const uint16_t *need){
+    unsigned bytes=0;
+    for(unsigned i=1;i<32;i++)bytes+=(need[i]+63)&~63u;
+    return bytes;
+}
+static void usb_bind_profile(UsbFunction *f,const UsbDeviceProfile *p,const uint16_t *need){
+    f->profile=*p;
+    unsigned offset=0;
+    for(unsigned i=1;i<32;i++){
+        f->ep[i]=(UsbDeviceEndpoint){0};
+        if(!need[i])continue;
+        f->ep[i].data=p->arena+offset;
+        offset+=(need[i]+63)&~63u;
+    }
+}
+static unsigned usb_affected(const UsbFunction *f,unsigned mask){
+    return f->action==USB_APPLY_CONFIG?mask:
+           f->action==USB_APPLY_ALT?f->endpoints[f->setup.index]:1u<<usb_slot(f->setup.index);
+}
+static int usb_decode_setup(UsbFunction *f,const uint8_t *p){
+    f->setup=(UsbSetup){p[0],p[1],usb_word(p+2),usb_word(p+4),usb_word(p+6)};
+    if((p[0]&128)||!f->setup.length)return 0;
+    if((!(p[0]&0x60)&&p[1]!=7)||!f->profile.control||f->setup.length>f->port.caps.max_control)return -1;
+    return f->setup.length;
 }
 static const uint8_t *usb_device_config(const UsbFunction *f,unsigned value){
     const UsbDescriptor *list=f->port.high?f->profile.high:f->profile.full;

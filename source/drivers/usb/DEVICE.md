@@ -4,7 +4,7 @@
 
 Built-in C code uses the same [device API](device/device.h) on all targets. Call `usb_device_port()` on the I/O foreground to get the first ready controller. Walk additional ports with `usb_device_next(port)`. Discovery returns null on a host-only system. Check each port's capabilities and connection state before choosing one.
 
-The [registry](device/registry.c) preserves discovery order. A ready controller can be disconnected, connected without a selected configuration, or actively configured by the external host. Cable removal resets the session and leaves the controller available. A failed controller leaves the registry. The current peripheral backend is [Pi 4 DWC2](device/dwc2.h) on USB-C. USB-A uses the independent [host stack](README.md).
+The [registry](device/registry.c) preserves discovery order. A ready controller can be disconnected, connected without a selected configuration, or actively configured by the external host. Cable removal resets the session and leaves the controller available. A failed controller leaves the registry. Both [Pi 4 DWC2](device/dwc2.h) and [Orange Pi 5 Plus DWC3](dwc3/peripheral.h) use this registry. USB-A uses the independent [host stack](README.md).
 
 ## Add a controller driver
 
@@ -17,10 +17,10 @@ The [registry test](../../tests/usb/device_registry_test.c) covers multiple cont
 
 ## Register a function
 
-1. Check the port's `caps`. Bits 1 through 15 of `in` and `out` indicate available endpoint numbers. Check `tx_fifos`, `fifo_words` and `max_control` too.
+1. Check the port's `caps`. Bits 1 through 15 of `in` and `out` indicate available endpoint numbers. Check `types & (1u << USB_PIPE_BULK)` for bulk support and the corresponding bit for interrupt or isochronous data. Check `tx_fifos`, `fifo_words` and `max_control` too.
 2. Build a `UsbDeviceProfile` with an assigned vendor and product ID in its 18-byte device descriptor. Supply `count` complete configuration trees in `full` and, for a high-speed port, `high`. Match configuration values and interface counts by array index. Keep the trees and callback context alive and immutable while connected.
-3. Supply a dedicated DMA arena aligned to 64 bytes. Reserve the largest service payload for each endpoint address across all configurations and speeds, rounded up to 64 bytes per address. IN and OUT have separate buffers. On the Pi, use low RAM below 1 GiB. The port copies the profile structure and retains the pointers.
-4. Call `port->configure(&profile)` while disconnected, then `port->connect(1)`. Both return one on success. The host selects the configuration. Only declared endpoints in the selected alternate settings open. Configuration zero closes them all.
+3. Supply a dedicated DMA arena aligned to 64 bytes. Reserve the largest service payload for each endpoint address across all configurations and speeds, rounded up to 64 bytes per address. IN and OUT have separate buffers. Use low RAM below 1 GiB on Pi 4. On Orange Pi 5 Plus, allocate from the ARM DMA pool. The port copies the profile structure and retains the pointers.
+4. Call `port->configure(&profile)` while disconnected, then `port->connect(1)`. A one means accepted. On DWC3, connection completes asynchronously. The host selects the configuration. Only declared endpoints in the selected alternate settings open. Configuration zero closes them all.
 
 Selecting a configuration activates each interface's default alternate. A later `SET_INTERFACE` changes only that interface. DWC2 blocks new submissions on affected endpoints and holds the control status stage until their DMA and IN FIFO flushes finish. Other interfaces can continue to transfer. A new SETUP cancels the pending control change. Stops already requested still complete.
 
@@ -44,7 +44,7 @@ Call `submit(out_address, ep->payload)` to arm a receive. After a successful sub
 
 ## Queue DMA transfers
 
-Use `port->enqueue(address, &request)` for a stream. Each endpoint direction has its own FIFO of caller-owned requests. Queue depth depends on the memory the caller supplies. The driver arms the next request before invoking the completed request's `done` callback. It uses the supplied data buffer directly. The engine allocates no payload storage.
+Use `port->enqueue(address, &request)` for a stream. Each endpoint direction has its own FIFO of caller-owned requests. Queue depth depends on the memory the caller supplies. The driver schedules the next request on completion. It uses the supplied data buffer directly. The engine allocates no payload storage.
 
 - Zero-initialize each `UsbTransfer`. Set `data`, `bytes`, `done` and optionally `context`. Use separate DMA-accessible buffers aligned and padded to 64-byte cache lines. Keep the request and its entire buffer unchanged until `done`. A zero return leaves the request with its current owner.
 - A bulk request can span multiple packets up to the smaller of `caps.max_bytes` and `caps.max_packets * ep->size`. Queue a separate zero-byte IN request with a valid buffer when the protocol needs a terminating zero-length packet.
@@ -65,7 +65,7 @@ Use `port->enqueue(address, &request)` for a stream. Each endpoint direction has
 
 Callbacks run in the foreground. Keep them short. Defer profile and connection changes until the callback returns. A reset or detach invalidates every active endpoint at once. Keep queued requests, callback contexts and data alive through their individual returns, which can span several turns. Reacquire endpoint pointers after configuration or interface changes. A controller stop timeout withdraws the port. Keep the arena reserved on that fault until hardware reset.
 
-Use `cancel(address)` to request an asynchronous stop. Wait for the event before reusing storage. Call `halt(address, 1)` or `halt(address, 0)` on an idle bulk or interrupt endpoint. Cancel outstanding packets before `connect(0)`. A disconnect returns zero while DMA or callback returns are outstanding. Remote wake requires configuration attribute bit 5, host permission and at least 5 ms of suspend. A successful `wake()` starts a timed pulse.
+Use `cancel(address)` to request an asynchronous stop. Wait for the event before reusing storage. Call `halt(address, 1)` or `halt(address, 0)` on an idle bulk or interrupt endpoint. Cancel outstanding packets before `connect(0)`. DWC2 rejects a disconnect while DMA or callback returns are outstanding. DWC3 reports detach after hardware confirms the stop. Remote wake requires configuration attribute bit 5, host permission and at least 5 ms of suspend. A successful `wake()` starts a timed pulse.
 
 ## Control transfers and limits
 
@@ -76,3 +76,5 @@ Optional `SET_DESCRIPTOR` writes are passed to the function. Accept only descrip
 DWC2 currently supports EP0 at 64 bytes, up to 896 bytes of callback data, 16 interfaces, alternate settings 0–31 and one hardware DMA request per direction per endpoint. Configuration descriptors stream directly from the supplied trees. Non-control IN endpoints require dedicated transmit FIFOs. USB 3 requires a different backend. Class protocols belong in the function using this API.
 
 The [register tests](../../tests/usb/dwc2_test.c) simulate both device mode and boot-keyboard host mode. They cover interrupted control transfers, concurrent stops and timer deadlines. Physical enumeration, throughput and isochronous timing still need a Pi and an external host.
+
+[Orange Pi 5 Plus DWC3](dwc3/discover.h) requires a firmware-selected device role with VBUS present at discovery and connection. It supports USB 2 full and high speed, EP0 at 64 bytes, configuration trees and control payloads up to 2,048 bytes, bulk and single-transaction interrupt transfers. It reserves one DMA page for the event ring, transfer descriptors and control data. The [register tests](../../tests/usb/dwc3_test.c) simulate both speeds, reset, cancellation and controller faults. SuperSpeed, isochronous data, remote wake and live role switching remain unsupported on this backend.

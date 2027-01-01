@@ -287,7 +287,7 @@ static int gic_route(unsigned id,int on){if(route_fail)return 0;
     else gic_mask(id);
     return 1;
 }return id==188||id==204||id==208||id==355||id==235||id==237||id==210||id==211||(id==429&&!no_alarm)||id==252||id==253||id==310||id==392||id==393;}
-static uint32_t usb_grf[2][49],usb_regs[3][0x300/4];
+static uint32_t usb_grf[2][49],usb_regs[3][0xa00/4];
 static unsigned usb_reads[2];
 static unsigned read32(uintptr_t addr){
     if(addr-0xfe378000<sizeof random_regs){
@@ -334,7 +334,7 @@ static void arm_dma_free(void *);
 static struct {int routed;} rga;
 #include "services/reports/mali.h"
 #include "services/reports/commands.h"
-#include "drivers/usb/xhci/dwc3.h"
+#include "drivers/usb/dwc3/discover.h"
 Usb2Bus ehci_bus[USB2_BUSES];
 unsigned ehci_count;
 Usb2Bus ohci_bus[USB2_BUSES];

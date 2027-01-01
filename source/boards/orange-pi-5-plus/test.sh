@@ -33,6 +33,8 @@ for size in SMALL 4K; do
     cc -I. -O2 -Wall -Werror -Wno-unused-function -no-pie -D"RGA_TEST_$size" tests/gpu/rga2_test.c -lfdt -o "$out/rga2_test"
     "$out/rga2_test" "${trees[@]}"
 done
+cc -I. -O2 -Wall -Werror tests/usb/dwc3_test.c drivers/usb/device/registry.c -o "$out/dwc3_test"
+"$out/dwc3_test"
 bash boot/arm64/build.sh "$here" cortex-a55 "$out/opi5plus" native.img -DARM_VIRT_TEST
 python3 -B "$here/check.py" "$out/opi5plus/native.img"
 python3 -B "$here/check.py" "$out/opi5plus/native.img" --ohci

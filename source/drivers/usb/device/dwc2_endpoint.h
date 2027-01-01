@@ -36,6 +36,7 @@ static UsbDeviceCaps dwc_caps(void){
     UsbDeviceCaps c={.fifo_words=widths>>16,.max_control=sizeof packet-128,
                      .max_bytes=(1u<<(11+(size>8?8:size)))-1,
                      .max_packets=(1u<<(4+(count>6?6:count)))-1,.transactions=3,
+                     .types=(1<<USB_PIPE_BULK)|(1<<USB_PIPE_INTERRUPT)|(1<<USB_PIPE_ISO),
                      .high_speed=!!(cfg&(3u<<6)),.remote_wake=1};
     // Shared Tx FIFOs need different cancellation semantics. Expose only independent FIFOs.
     if(extra&(1u<<25))c.tx_fifos=(extra>>26)&15;
@@ -51,12 +52,10 @@ static UsbDeviceCaps dwc_caps(void){
 static int dwc_plan(const UsbDeviceProfile *p,uint16_t *stride){
     const UsbDeviceCaps *caps=&udc.port.caps;
     if(!usb_requirements(caps,p,stride)||!dwc_dma_range(p->arena,p->bytes))return 0;
-    unsigned dynamic=usb_read(0x48)&(1u<<19),tx=0,rx=64,words=0,bytes=0;
+    unsigned dynamic=usb_read(0x48)&(1u<<19),tx=0,rx=64,words=0,bytes=usb_arena_bytes(stride);
     uint16_t depth[16];
     for(unsigned i=1;i<32;i++)if(stride[i]){
         unsigned n=(stride[i]+3)/4;
-        stride[i]=(stride[i]+63)&~63u;
-        bytes+=stride[i];
         if(i>=16){
             if(rx<n+64)rx=n+64;
             continue;
@@ -83,15 +82,9 @@ static int dwc_plan(const UsbDeviceProfile *p,uint16_t *stride){
 static int dwc_configure(const UsbDeviceProfile *profile){
     uint16_t stride[32]={0};
     if(usb.phase!=DWC_READY||udc.port.connected||udc.returns.first||!dwc_plan(profile,stride))return 0;
-    udc.profile=*profile;
-    unsigned offset=0,fifo=0;
-    for(unsigned i=1;i<32;i++){
-        udc.ep[i]=(UsbDeviceEndpoint){0};
-        if(!stride[i])continue;
-        udc.ep[i].data=profile->arena+offset;
-        offset+=stride[i];
-        if(i<16)dwc.fifo[i]=++fifo;
-    }
+    usb_bind_profile(&udc,profile,stride);
+    unsigned fifo=0;
+    for(unsigned i=1;i<16;i++)if(stride[i])dwc.fifo[i]=++fifo;
     return 1;
 }
 static const UsbDeviceEndpoint *dwc_endpoint(unsigned a){

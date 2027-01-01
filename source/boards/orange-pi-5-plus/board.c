@@ -32,14 +32,18 @@ static unsigned timer_seen,usb_seen_irq;
 #include "drivers/storage/sd/rk3588.h"
 #endif
 #include "drivers/network/ethernet/rtl8125.h"
+#include "drivers/usb/dwc3/discover.h"
+#include "drivers/usb/dwc3/peripheral.h"
 static inline int board_irq_ready(void){return 1;}
-static inline int board_pending(void){return hdmi_pending()||mali.event||rga.result||rtc_bus.result||thermal.pending||ir_pending()||audio_pending()||rtl_pending();}
+static inline int board_pending(void){return d3_pending()||hdmi_pending()||mali.event||rga.result||rtc_bus.result||thermal.pending||ir_pending()||audio_pending()||rtl_pending();}
 static inline uint64_t board_deadline(uint64_t due){
+    if(d3.due&&d3.due<due)due=d3.due;
     if(au.due&&au.due<due)due=au.due;
     if(mali.due&&mali.due<due)due=mali.due;
     return hdmi_deadline(arm_net_deadline(rtl_deadline(due)));
 }
 static inline void board_dispatch(void){
+    if(d3_pending()||d3.due)d3_service();
     if(au.due)audio_step();
     if(ir_pending())ir_dispatch();
     rtl_step();
@@ -49,7 +53,6 @@ static inline void board_dispatch(void){
 }
 #include "drivers/board/arm_serial.h"
 
-#include "drivers/usb/xhci/dwc3.h"
 #include "drivers/pci/arm_nvme.h"
 Usb2Bus ehci_bus[USB2_BUSES];
 unsigned ehci_count;
@@ -69,7 +72,7 @@ static inline void virt_irq_trace(unsigned id){
 }
 #endif
 static inline void board_irq(unsigned id){
-    if(ir_irq(id)||audio_irq(id)||card_irq(id)||arm_nvme_irq(id)||hdmi_irq(id)||thermal_irq(id)||mali_irq(id)||rk_rng_irq(id))return;
+    if(d3_irq(id)||ir_irq(id)||audio_irq(id)||card_irq(id)||arm_nvme_irq(id)||hdmi_irq(id)||thermal_irq(id)||mali_irq(id)||rk_rng_irq(id))return;
     if(!rk_i2c_irq(&rtc_bus,id)&&!rtl_irq(id)&&!rga_irq(id)&&!ehci_irq(id)&&!ohci_irq(id))usb_host_irq(id);
 }
 #include "../../boot/arm64/events.h"
@@ -96,11 +99,12 @@ static void board_start(const void *dt){
 #ifndef ARM_VIRT_TEST
     rk_pci_discover(dt);
 #endif
-    usb_hosts(dt);
+    dwc3_discover(dt);
     usb2_discover(dt);
     memory();
     if(!gic_start()||!gic_route(hw.uart_irq,1)){arm_log("GIC unavailable\n");return;}
     uart_start();
+    d3_attach();
     arm_nvme_discover(dt,workspace==ARM_NVME);
 #ifndef ARM_VIRT_TEST
     rk_ethernet(dt,rtl_attach);

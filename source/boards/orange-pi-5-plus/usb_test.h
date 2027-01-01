@@ -69,7 +69,7 @@ static void check_companions(const void *dt,void *alt){
 static void scan_usb(const void *dt,unsigned expected,unsigned accessed){
     unsigned first=arm_count;
     host_count=usb_reads[0]=usb_reads[1]=0;
-    usb_hosts(dt);
+    dwc3_discover(dt);
     assert(host_first==first&&arm_count==first+2&&host_count==expected);
     for(unsigned i=0;i<2;i++)assert(!!usb_reads[i]==((accessed>>i)&1));
     for(unsigned i=0;i<host_count;i++){
@@ -131,6 +131,27 @@ static void check_hosts(const void *dt){
         regs[0x2c0/4]=1u<<31;scan_usb(dt,1,3);regs[0x2c0/4]=0;
     }
     scan_usb(dt,2,3);
+    // A peripheral never consumes a host slot. An active or unpowered
+    // controller stays in inventory without a driver.
+    uint32_t *p=usb_regs[0];
+    p[0x110/4]=0x2000;p[0x14c/4]=4|(8<<12)|(4<<18);
+    p[0x70c/4]=1u<<22;
+    scan_usb(dt,1,3);
+    assert(!d3_port.base);
+    usb_grf[0][0xc0/4]=64;
+    unsigned reg[]={0x704,0x70c,0x408,0x40c,0x720,0x14c,0x140};
+    unsigned bad[]={1u<<31,0,256,4,1,4|(8<<12)|(8<<18),1};
+    for(unsigned i=0;i<sizeof reg/sizeof *reg;i++){
+        uint32_t *v=p+reg[i]/4,old=*v;
+        *v=bad[i];scan_usb(dt,1,3);assert(!d3_port.base);*v=old;
+    }
+    scan_usb(dt,1,3);
+    assert(d3_session()&&d3_port.base==0xfc000000&&d3_port.irq==252&&d3_port.in==4&&d3_port.out==4);
+    assert(d3_port.slot==arm_count+1&&hosts[0].bar[0]==0xfc400000);
+    usb_grf[0][0xc0/4]=128;
+    p[0x110/4]=0x1000;scan_usb(dt,2,3);
+    assert(!d3_port.base);
+    puts("PASS USB-C peripheral handoff, live owner exclusion and parallel xHCI host");
     uint32_t irq[2]={1,1};
     assert(board_usb_irq(0,irq)&&board_usb_irq(1,irq+1));
     assert(usb_host_irq(arm_device[host_first+1].irq)&&irq[1]==3&&irq[0]==1);
@@ -152,14 +173,14 @@ static void check_hosts(const void *dt){
     memcpy(usb_regs[2],usb_regs[1],sizeof usb_regs[2]);
     unsigned count=arm_count;
     host_count=0;
-    usb_hosts(alt);
+    dwc3_discover(alt);
     assert(arm_count==count+3&&host_count==2); // PCIe still owns PHY2
     int owner=-1;
     do owner=fdt_node_offset_by_compatible(alt,owner,"rockchip,rk3588-pcie");
     while(owner>=0&&prop(alt,owner,"linux,pci-domain")!=3);
     assert(owner>=0&&!fdt_setprop_string(alt,owner,"status","disabled"));
     arm_count=count;host_count=0;
-    usb_hosts(alt);
+    dwc3_discover(alt);
     assert(arm_count==count+3&&host_count==3&&!hosts[2].next_class);
     arm_count=count;host_count=0;
     check_companions(dt,alt);

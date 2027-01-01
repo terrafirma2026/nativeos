@@ -1,6 +1,6 @@
 // Firmware owns PHY setup, VBUS and USB-C role negotiation. Prove the
 // controller bus is live before reading even the DesignWare ID register.
-static int rk_usb_phy(const void *dt,int n,unsigned port){
+static unsigned rk_usb_phy(const void *dt,int n,unsigned port){
     const fdt32_t *p=rk_cells(dt,n,"phys",port==2?2:3);
     unsigned pipe=port==2?0:1;
     if(!p||fdt32_to_cpu(p[pipe+1])!=4)return 0;
@@ -18,7 +18,7 @@ static int rk_usb_phy(const void *dt,int n,unsigned port){
             if(!owner)return 0;
         }
         return rk_powered(RK_PHP)&&rk_clocks(32,128)&&rk_clocks(34,256)&&
-               rk_clocks(35,0x780)&&rk_clocks(38,512)&&!(read32(rk.cru+0xa8c)&128);
+               rk_clocks(35,0x780)&&rk_clocks(38,512)&&!(read32(rk.cru+0xa8c)&128)?D3_HOST:0;
     }
     int otg=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(p[0]));
     if(!enabled_node(dt,otg)||!rk_window(dt,phy,0,0xfed80000+port*0x10000,0x10000))return 0;
@@ -28,13 +28,20 @@ static int rk_usb_phy(const void *dt,int n,unsigned port){
     if(!grf||!rk_ready(dt,n,RK_USB)||!rk_clocks(74,1)||!rk_clocks(1,2)||
        !rk_clocks(42,5|(0x70u<<(3*port)))||(read32(rk.cru+0xaa8)&(4|(16u<<(3*port))))||
        (read32(rk.cru+0xb20)&(256u<<port)))return 0;
-    // UTMI A-valid is required when adopting the connector on USB-C.
-    return !(read32(grf)&1)&&!(read32(grf+12)&2048)&&(port||(read32(grf+0xc0)&128));
+    if((read32(grf)&1)||(read32(grf+12)&2048))return 0;
+    // UTMI levels describe VBUS. Only GCTL selects the data role.
+    if(port)return D3_HOST;
+    d3_port.vbus=grf+0xc0;
+    unsigned v=read32(d3_port.vbus);
+    return (v&128?D3_HOST:0)|(v&64?D3_DEVICE:0);
 }
-static int rk_usb_ready(const void *dt,int n,uintptr_t base,unsigned irq){
+static unsigned rk_usb_roles(const void *dt,int n,uintptr_t base,unsigned irq){
     unsigned port=base==0xfc000000?0:base==0xfc400000?1:base==0xfcd00000?2:3;
     if(port>=3||irq!=252+port)return 0;
-    if(!match(dt,n,"dr_mode","host")&&(port||!match(dt,n,"dr_mode","otg")))return 0;
+    unsigned roles=match(dt,n,"dr_mode","host")?D3_HOST:
+        port?0:match(dt,n,"dr_mode","otg")?D3_HOST|D3_DEVICE:
+        match(dt,n,"dr_mode","peripheral")?D3_DEVICE:0;
+    if(!roles)return 0;
     const fdt32_t *clk=rk_cells(dt,n,"clocks",port==2?10:6);
     const fdt32_t *reset=rk_cells(dt,n,"resets",2);
     if(!clk||!reset||reset[0]!=clk[0]||fdt32_to_cpu(reset[1])!=(port==2?308:338+port))return 0;
@@ -42,5 +49,5 @@ static int rk_usb_ready(const void *dt,int n,uintptr_t base,unsigned irq){
     static const uint16_t ids[][5]={{404,403,402},{407,406,405},{362,361,360,363,370}};
     for(unsigned i=0;i<(port==2?5:3);i++)
         if(clk[2*i]!=clk[0]||fdt32_to_cpu(clk[2*i+1])!=ids[port][i])return 0;
-    return rk_usb_phy(dt,n,port);
+    return roles&rk_usb_phy(dt,n,port);
 }

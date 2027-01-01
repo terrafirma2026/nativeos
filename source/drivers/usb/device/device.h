@@ -22,6 +22,7 @@ typedef struct {
     uint16_t in,out,fifo_words,max_control;
     uint8_t tx_fifos,high_speed,remote_wake,transactions;
     unsigned max_bytes,max_packets;
+    uint8_t types; // bit per supported USB_PIPE_* data type
 } UsbDeviceCaps;
 typedef struct {
     uint8_t *data;

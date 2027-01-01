@@ -2,16 +2,16 @@
 
 The [USB 2.0 specification](https://www.usb.org/document-library/usb-20-specification) defines transfers, descriptors and bus behaviour. The [xHCI specification](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf) defines host rings, endpoint contexts and the controller's scheduling contract. Queue depth and callback budgets are NativeOS policy. This implementation is under development. It has no USB-IF compliance result.
 
-The [host API](host/host.h) and [device API](device/device.h) share [transfer types](transfer.h) and [pipes](pipe.h). The [host engine](host/engine.h) handles wakeups, keyboard repeat, lock LEDs, pointer rates and shutdown for [xHCI](xhci) and [OHCI](ohci/ohci.h). Both controllers use the [same HID parser and protocol selection](classes/hid/bind_hid.h). [DWC2](device/dwc2.h) handles device mode. Built-in classes cover [HID](classes/hid), [audio](classes/audio) and [storage](classes/storage).
+The [host API](host/host.h) and [device API](device/device.h) share [transfer types](transfer.h) and [pipes](pipe.h). The [host engine](host/engine.h) handles wakeups, keyboard repeat, lock LEDs, pointer rates and shutdown for [xHCI](xhci) and [OHCI](ohci/ohci.h). Both controllers use the [same HID parser and protocol selection](classes/hid/bind_hid.h). [DWC2](device/dwc2.h) and [DWC3](dwc3/peripheral.h) share the [device engine](device/device_control.h). Built-in classes cover [HID](classes/hid), [audio](classes/audio) and [storage](classes/storage).
 
-The [RK3588 handoff](xhci/rk3588.h) checks each controller before the [DWC3 driver](xhci/dwc3.h) passes it to xHCI. A dual-role connector can join the same host engine when firmware supplies a powered host. See [Orange Pi USB ports](../../boards/orange-pi-5-plus/README.md#usb-hosts) for requirements. The [installation test](../../boards/orange-pi-5-plus/install_test.py) moves a drive between hosts and checks that NativeOS finds its workspace after restart.
+The [RK3588 handoff](dwc3/rk3588.h) checks power, clocks and PHY state. [DWC3 discovery](dwc3/discover.h) routes a powered host to xHCI and an idle peripheral to the device registry. Firmware selects the USB-C role before boot. See [Orange Pi USB ports](../../boards/orange-pi-5-plus/README.md#usb-hosts) for requirements. The [installation test](../../boards/orange-pi-5-plus/install_test.py) moves a drive between hosts and checks that NativeOS finds its workspace after restart.
 
 ## Two independent roles
 
 | Role | Controller | Where data goes |
 | --- | --- | --- |
 | Host | xHCI, including root and external hubs. [OHCI](ohci/ohci.h) for keyboards and mice on RK3588, directly or through full-speed hubs. [EHCI](ehci/ehci.h) for direct high-speed storage on RK3588 | IN receives from a peripheral. OUT sends to it. |
-| Device | DWC2 on Pi 4 USB-C | IN sends to the attached computer. OUT receives from it. |
+| Device | Pi 4 DWC2 and Orange Pi 5 Plus DWC3 on USB-C | IN sends to the attached computer. OUT receives from it. |
 
 Use [device controller discovery](DEVICE.md#discover-a-controller) to find ready peripheral ports on any target. An endpoint address belongs to one device on one bus. A hub routes traffic to the addressed child. It has its own control endpoint and interrupt IN status endpoint. EP0 stays with the owner of each bus. Host discovery does not connect the device port or select a device profile. Moving data between roles requires an explicit application and separate DMA ownership.
 
@@ -84,7 +84,7 @@ The [event handler](xhci/controller.h) matches each transfer to its slot, endpoi
 
 ## Scope and qualification
 
-The [device API](DEVICE.md) describes DWC2 limits, configuration trees and lifecycle. The Pi's separate DWC2 host path is a limited boot-input implementation. The general host path uses xHCI. Built-in host binding currently examines configuration zero and selects supported classes. The xHCI route representation permits five downstream hops and port numbers 1 through 15. High-speed hubs use a shared transaction translator setting. Full multi-TT, all composite combinations, hub power management, wider storage and audio class coverage and sustained periodic timing remain outside the verified scope.
+The [device API](DEVICE.md) describes DWC2 and DWC3 limits, configuration trees and lifecycle. The Pi's separate DWC2 host path is a limited boot-input implementation. The general host path uses xHCI. Built-in host binding currently examines configuration zero and selects supported classes. The xHCI route representation permits five downstream hops and port numbers 1 through 15. High-speed hubs use a shared transaction translator setting. Full multi-TT, all composite combinations, hub power management, wider storage and audio class coverage and sustained periodic timing remain outside the verified scope.
 
 Before claiming conformance, exercise USB Chapter 9 requests, class-specific behaviour, mixed-speed nested hubs, periodic bandwidth admission, simultaneous transfers, suspend and wake, removal under load and controller recovery. The [USB-IF compliance program](https://www.usb.org/usb2) also covers electrical behaviour and interoperability. A simulated register trace cannot establish either.
 

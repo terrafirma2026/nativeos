@@ -35,11 +35,15 @@ For an inactive device, the [PCI driver](../../drivers/pci/direct.h) sizes the m
 
 Use the fixed USB 3 host for Live media. NativeOS can also use the dual-role USB-C port if firmware has already selected host mode and the PHY reports VBUS. Connect the adapter before boot. NativeOS leaves USB-C negotiation and power switching to firmware.
 
-The [RK3588 driver](../../drivers/usb/xhci/rk3588.h) checks clock gates, reset, power and PHY ownership before probing the controller. Ready hosts use the [shared xHCI engine](../../drivers/usb/xhci/dwc3.h) with independent interrupts and DMA queues. The third controller stays disabled in the supplied board description because PCIe uses its lane.
+The [RK3588 driver](../../drivers/usb/dwc3/rk3588.h) checks clock gates, reset, power and PHY ownership before probing the controller. Ready hosts use the [shared xHCI engine](../../drivers/usb/dwc3/discover.h) with independent interrupts and DMA queues. The third controller stays disabled in the supplied board description because PCIe uses its lane.
 
 For a keyboard or mouse, you can also use a USB 2 port wired to a ready [OHCI controller](../../drivers/usb/ohci/ohci.h). Connect the device directly or through a [full-speed hub](../../drivers/usb/ohci/hub.h). Firmware must enable the USB domain, clocks and PHY. The [USB 2 driver](../../drivers/usb/host/rk3588_usb2.h) pairs EHCI and OHCI by physical port. A controller without its companion stays visible in Device Manager. NativeOS leaves an active firmware schedule alone. The [shared HID code](../../drivers/usb/classes/hid/bind_hid.h) handles report descriptors, boot protocol and combined receivers.
 
 A ready [EHCI controller](../../drivers/usb/ehci/ehci.h) can mount a directly connected high-speed storage drive using USB bulk-only transport, LUN 0 and 512-byte sectors. Use xHCI for high-speed hubs and audio. USB 2 has been tested in QEMU and register simulations only.
+
+### USB-C device mode
+
+Connect an external host before boot and have firmware leave the USB-C controller idle in peripheral mode. The [DWC3 driver](../../drivers/usb/dwc3/peripheral.h) exposes the port through the [same device API](../../drivers/usb/DEVICE.md) as the Pi 4. A built-in function must supply its descriptors and request a connection. The fixed host ports remain independent. Full-speed and high-speed control, bulk and interrupt transfers have register simulation coverage only.
 
 ## Infrared remote
 

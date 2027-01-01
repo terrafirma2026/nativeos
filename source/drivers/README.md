@@ -8,7 +8,7 @@ Start with [the registry](registry.h) to match a PCI device, [binding](bind.h) t
 | ARM64 PCIe | [Direct endpoints](pci/direct.h), [DesignWare bridges](pci/designware.h), [RK3588 ports](pci/rk3588.h) | [NVMe and both Ethernet links](../boards/orange-pi-5-plus/pci_test.h) |
 | Storage | [NVMe](storage/nvme), [SATA AHCI](storage/ahci), [SD](storage/sd) | [Storage](../tests/storage), [worker queues](../tests/cpu/owner_test.c) |
 | Network adapters | [Ethernet](network/ethernet), [Wi-Fi](network/wifi) | [Network](../tests/network), [Wi-Fi](../tests/wifi) |
-| USB | [Host](usb/host), [xHCI](usb/xhci), [device mode](usb/DEVICE.md), [classes](usb/classes) | [USB](../tests/usb) |
+| USB | [Host](usb/host), [xHCI](usb/xhci), [DWC3](usb/dwc3), [device mode](usb/DEVICE.md), [classes](usb/classes) | [USB](../tests/usb) |
 | Graphics | [Display drivers](gpu/README.md), [Intel](gpu/intel) | [Graphics](../tests/gpu) |
 | Audio | [HD Audio](audio/README.md), [USB audio](usb/classes/audio), [RK3588 I²S](audio/rk3588.h), [ES8388](audio/es8388.h) | [Audio](../tests/audio), [Orange Pi](../boards/orange-pi-5-plus/audio_test.h) |
 | DMA | [PL330](dma/pl330.h) | [Sequencer](../tests/dma) |
