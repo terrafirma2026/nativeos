@@ -559,21 +559,41 @@ static void irq_wait_test(void){
     puts("PASS IRQ during submission, unrelated wakes, coalescing and wraparound timeout");
 }
 static void callback_pair(void){
-    irq_measure_start();
-    for(unsigned paired=0;paired<2;paired++){
-        uint64_t due=ordered_time();
-        timed_sample.window.next=due;
-        assert(sample_pending(due,8)==-1);
-        if(paired)timed_sample.irq=due;
-        assert(timer_dispatch(due)&&!command_wake.fire);
-        assert(timed_sample.late.count==paired);
-    }
-    assert(sample_pending(ordered_time(),8)==-1);
+    uint64_t v[13]={0};
+    hz=1000000;
+    monitor_cpu.cpu.d=16;
+    clock_irqs=UINT64_MAX;
+    assert(lab_sample(8,v,1)==-1);
     lab_sample_cancel();
     assert(!command_wake.fire&&!timers.head&&!timers.tail&&irq_wait_mode==IRQ_IDLE);
+    // The first stamped interrupt wraps the sequence number. The fifth
+    // callback has a stamp followed by another IRQ outside the wait.
+    for(unsigned i=0;i<5;i++){
+        uint64_t due=ordered_time();
+        timed_sample.window.next=due;
+        assert(sample_pending(due,8)==-1&&irq_wait_mode==IRQ_MEASURE);
+        if(i!=1)clock_irqs++;
+        if(i==0||i==2||i==4){
+            timed_sample.stamped=clock_irqs;
+            timed_sample.irq=due-(i==2);
+        }
+        if(i==4)clock_irqs++;
+        assert(timer_dispatch(due)&&!command_wake.fire&&irq_wait_mode==IRQ_IDLE);
+    }
+    assert(timed_sample.late.count==1&&timed_sample.direct==1);
+    assert(timed_sample.early==1&&timed_sample.missing==2);
+    timed_sample.window.count=4;
+    timed_sample.window.left=1;
+    assert(lab_sample(8,v,0)==5&&v[1]==5&&v[2]==1&&v[6]==1&&v[7]==1&&v[8]==2);
+    assert(v[1]+v[11]==GAP_SAMPLES);
+    assert(lab_sample(8,v,1)==-1&&!timed_sample.direct&&!timed_sample.early&&
+           !timed_sample.missing&&!timed_sample.late.count);
+    lab_sample_cancel();
+    monitor_cpu.cpu.d=0;
+    clock_irqs=0;
     timers=(TimerQueue){0};
     worst_callback=NULL;
-    puts("PASS timer callback pairing, stale IRQ rejection and interrupted sample cleanup");
+    puts("PASS callback accounting, IRQ wrap, stale stamps, missed periods and cancellation");
 }
 int main(void){
     callback_pair();

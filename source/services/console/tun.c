@@ -484,6 +484,7 @@ int lab_sample(unsigned mode,uint64_t *v,int first){
  assert(timer_phase==2);
  timer_phase=0;
  if(mode==4||mode==8){
+  if(mode==8){v[1]=965;v[6]=13;v[7]=6;v[8]=1;v[11]=35;}
   v[0]=2500000000ULL;v[2]=945;v[3]=500;v[4]=1550;v[5]=1830;v[12]=100001;
   return 965;
  }

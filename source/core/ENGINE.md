@@ -470,9 +470,20 @@ the same workload. A host benchmark with simulated registers cannot establish
 a physical interrupt bound.
 
 Use `irq callback` to time the path from the timer interrupt to entry
-into the scheduled foreground callback. A sample requires an IRQ stamp
-at or after that callback's deadline. Earlier interrupts and software
-dispatch without a matching IRQ are excluded from the reported count.
+into the scheduled foreground callback. Each arm records the core's timer
+IRQ count. Each callback falls into exactly one of these groups.
+
+| Counter | Timer IRQs between arming and callback entry |
+| --- | --- |
+| Paired | The latest timer IRQ has a stamp at or after the deadline. |
+| Direct | No timer IRQ occurred. The foreground reached the deadline itself. |
+| Early | The latest stamp precedes the deadline. It can belong to another timer. |
+| Unstamped | The latest IRQ has no matching idle-wait stamp. |
+
+Only paired callbacks contribute latency samples. A device interrupt alone
+does not increment the timer count. A skipped period has no callback.
+The four groups must sum to the callback count, and that count plus missed
+periods must equal 1,000 per command.
 
 The SSH command `irq latency` requests 100 Âµs timer intervals for 100 ms.
 It reports the median, p99 and maximum in TSC ticks and nanoseconds. During

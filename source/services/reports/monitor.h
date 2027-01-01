@@ -100,7 +100,11 @@ static void report_limits(Report *r,const uint64_t *v,unsigned samples){
 }
 static void report_timing(Report *r,const uint64_t *v,unsigned mode){
     if(mode==4||mode==8){
-        if(!v[2]){SAY("No timer IRQs observed during active wait.\r\n");return;}
+        if(mode==8){
+            SAY("Callbacks ");DEC(v[1]);SAY(" | paired ");DEC(v[2]);SAY(" | direct ");DEC(v[6]);
+            SAY(" | early ");DEC(v[7]);SAY(" | unstamped ");DEC(v[8]);SAY(" | missed periods ");DEC(v[11]);ENDL();
+        }
+        if(!v[2]){SAY("No matching timer IRQ timestamps.\r\n");return;}
         SAY(mode==8?"Core 0 | timer IRQ to callback while awake | ":"Core 0 | timer IRQ to foreground while awake | ");DEC(v[2]);SAY(" samples in ");DEC(v[12]);SAY(" us\r\n");
         SAY("Median ");report_interval(r,v[3],v[0]);SAY(" | p99 ");report_interval(r,v[4],v[0]);
         SAY(" | max ");report_interval(r,v[5],v[0]);ENDL();

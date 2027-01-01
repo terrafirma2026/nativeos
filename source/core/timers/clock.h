@@ -79,8 +79,11 @@ static UINT64 clock_wait(UINT64 start,UINT64 delay){
         elapsed=resumed-entered;
         // A device IRQ alone cannot complete a timer measurement.
         if(__builtin_expect(irq_waiting==IRQ_STAMPED,0)){
-            if(command_wake.fire)timed_sample.irq=irq_stamp;
-            else store_gap(&timed_sample.late,resumed-irq_stamp);
+            if(command_wake.fire){
+                // The ISR stamps only the first timer in this wait.
+                timed_sample.stamped=before+1;
+                timed_sample.irq=irq_stamp;
+            }else store_gap(&timed_sample.late,resumed-irq_stamp);
             if(timed_sample.late.count==GAP_SAMPLES)irq_wait_mode=IRQ_IDLE;
         }
         irq_waiting=0;

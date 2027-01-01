@@ -874,6 +874,14 @@ static void vm_check(void){
     if(!sample[2]||sample[2]>GAP_SAMPLES||!sample[3]||sample[3]>sample[4]||
        sample[4]>sample[5]||sample[5]>sample[1]||irq_waiting||irq_wait_mode!=IRQ_IDLE)
         stop("VM timer wake timing");
+    if(lab_sample(8,sample,1)!=-1)stop("VM callback arm");
+    while(lab_sample(8,sample,0)<0){
+        engine_dispatch();engine_wait(0,0);
+    }
+    if(!sample[1]||sample[1]+sample[11]!=GAP_SAMPLES||
+       sample[2]+sample[6]+sample[7]+sample[8]!=sample[1]||
+       command_wake.fire||command_wake.queue||irq_wait_mode!=IRQ_IDLE)
+        stop("VM callback accounting");
     UINT64 offline_end=ticks()+hz/2;
     while(ticks()<offline_end){engine_dispatch();engine_wait(offline_end,0);}
     if(panel.points<points+2||panel.ip||panel.ssh||panel.phase!=NET_LINK)stop("Offline desktop");
