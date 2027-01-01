@@ -4,7 +4,7 @@
 enum { MALI_FAULT=3, MALI_POWER=1u<<10, MALI_UPDATED=1u<<16, MALI_CLEAN=1u<<17,
        MALI_CONTEXT=1u<<20, MALI_GROUP=1u<<30 };
 enum { MALI_IDLE, MALI_UP, MALI_MAP, MALI_UNMAP, MALI_FLUSH, MALI_DOWN,
-       MALI_BIND, MALI_UNBIND, MALI_BOOT, MALI_PING, MALI_RUN, MALI_TERMINATE, MALI_HALT, MALI_STOP, MALI_FENCED };
+       MALI_BIND, MALI_UNBIND, MALI_BOOT, MALI_PING, MALI_RUN, MALI_READY, MALI_TERMINATE, MALI_HALT, MALI_STOP, MALI_FENCED };
 typedef struct {
     uintptr_t base;
     uint64_t shaders,l2;
@@ -16,6 +16,8 @@ typedef struct {
     volatile unsigned event;
     const char *result;
 } MaliCsf;
+int mali_frames;
+unsigned mali_targets;
 // Counter registers are two 32-bit reads. A carry between halves
 // invalidates the first low word. One retry handles that boundary.
 static uint64_t mali_cycles(const MaliCsf *m){
@@ -73,6 +75,8 @@ static void mali_finish(MaliCsf *m,const char *error){
     if(!mali_unroute(m))error="IRQ shutdown failed";
     m->due=0;
     m->event=0;
+    if(mali_frames==2)mali_frames=-1;
+    else if(mali_frames>0)mali_frames=0;
     int mismatch=0;
     if(!error){
         dma_acquire();
@@ -83,7 +87,7 @@ static void mali_finish(MaliCsf *m,const char *error){
     }
     m->phase=error?MALI_FENCED:MALI_IDLE;
     m->result=error?error:!csf?"MMU and L2 passed":
-              mismatch?"CSF pixel mismatch":m->fw.queue.pixels?"CSF blit passed":
+              mismatch?"CSF pixel mismatch":m->fw.queue.targets?"Mali stopped":m->fw.queue.pixels?"CSF blit passed":
               m->fw.queue.vm.root?"CSF queue passed":"CSF ping passed";
     if(csf&&!error){
         m->version=m->fw.version;
@@ -136,6 +140,10 @@ static const char *mali_begin(MaliCsf *m,unsigned key,const uint8_t *data,unsign
     if(!mali_unused(m))return "busy";
     unsigned bits=m->mmu&255,levels=mali_levels(bits);
     if(data){
+        if(job==CSF_JOB_DISPLAY){
+            m->fw.queue.targets=arm_mali_views(m->fw.queue.views,key);
+            if(!m->fw.queue.targets)return "No eligible scanout";
+        }
         if(!csf_sections(&m->fw,data,size,bits,key,job))return "CSF layout or DMA allocation failed";
     }else if(!m->vm.root){
         // One persistent scratch page in the CSF shared window plus its path.
@@ -182,6 +190,13 @@ static void mali_mcu_wait(MaliCsf *m,unsigned phase){
     else if(phase==MALI_STOP)write32(b+0x700,0);
     else csf_request(&m->fw,b,phase==MALI_HALT);
 }
+static void mali_terminate(MaliCsf *m){
+    m->fw.queue.gi[0]&=~7u;
+    m->phase=MALI_TERMINATE;
+    m->due=arm_ticks()+hz;
+    mali_frames=0;
+    csf_group_notify(&m->fw,m->base);
+}
 static void mali_mcu_step(MaliCsf *m,unsigned event){
     uintptr_t b=m->base;
     MaliFirmware *fw=&m->fw;
@@ -203,12 +218,22 @@ static void mali_mcu_step(MaliCsf *m,unsigned event){
         write32(b+0x28,MALI_FAULT|CSF_CHANGED);
         write32(b+0x1008,CSF_GLOBAL|1);
         csf_submit(fw,b);
-    }else if((m->phase==MALI_RUN||m->phase==MALI_TERMINATE)&&(event&MALI_GROUP)){
+    }else if((m->phase>=MALI_RUN&&m->phase<=MALI_TERMINATE)&&(event&MALI_GROUP)){
         int retiring=m->phase==MALI_TERMINATE;
-        int result=csf_group_event(fw,b,retiring);
+        int result=csf_group_event(fw,b);
         if(result<0||state!=1){mali_finish(m,"CSF stream fault");return;}
         if(result&&retiring){mali_mcu_wait(m,MALI_HALT);return;}
-        if(result){m->phase=MALI_TERMINATE;m->due=arm_ticks()+hz;}
+        if(result&&m->phase==MALI_RUN){
+            MaliQueue *q=&fw->queue;
+            dma_acquire();
+            if(q->targets&&!q->stopping&&(q->sequence>1||valhall_copied(q))){
+                m->phase=MALI_READY;
+                m->due=UINT64_MAX; // IRQ only while idle
+                m->result="Mali desktop ready";
+                mali_targets=q->targets;
+                mali_frames=1;
+            }else mali_terminate(m);
+        }
         if(arm_ticks()>=m->due){mali_finish(m,"CSF queue timeout");return;}
         write32(b+0x28,MALI_FAULT|CSF_CHANGED);
         write32(b+0x1008,CSF_GLOBAL|1);
@@ -224,7 +249,7 @@ static void mali_mcu_step(MaliCsf *m,unsigned event){
     else{
         if(event&CSF_CHANGED)write32(b+0x28,MALI_FAULT|CSF_CHANGED);
         if((event&(CSF_GLOBAL|MALI_GROUP))&&m->phase!=MALI_STOP)
-            write32(b+0x1008,CSF_GLOBAL|(m->phase==MALI_RUN||m->phase==MALI_TERMINATE));
+            write32(b+0x1008,CSF_GLOBAL|(m->phase>=MALI_RUN&&m->phase<=MALI_TERMINATE));
     }
 }
 static void mali_step(MaliCsf *m){

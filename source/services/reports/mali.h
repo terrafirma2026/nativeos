@@ -16,7 +16,9 @@ unsigned board_gpu_report(unsigned char *out,unsigned cap,int check){
     ENDL();SAY("Last check | ");SAY(check?mali_begin(&mali,mali_slot,NULL,0,0):mali.result?mali.result:"idle");
     SAY(" | completed ");DEC(mali.count);
     if(mali.version){ENDL();SAY("CSF interface ");HEX(mali.version,8);}
-    ENDL();SAY("Compute | offscreen blit only");
+    ENDL();SAY("Mali desktop | ");
+    SAY(mali_frames<0?"fenced":mali_frames?"active":"inactive");
+    if(mali_frames>0){SAY(" | submitted ");DEC(mali.fw.queue.sequence-1);}
     return r->n;
 }
 #undef DEC

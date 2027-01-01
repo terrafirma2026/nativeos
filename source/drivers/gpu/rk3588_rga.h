@@ -8,18 +8,12 @@ enum {
 };
 static struct {
     uintptr_t base;
-    Display firmware[BOARD_OUTPUTS];
     unsigned irq,slot,gates;
     volatile unsigned count;
     volatile int result;
     int routed;
 } rga;
-static void rga_firmware(const void *dt,unsigned slot,const Display *fb){
-    uintptr_t addr=(uintptr_t)fb->pixels;
-    uint64_t bytes=(uint64_t)fb->height*fb->pitch*4;
-    if(dma_range32(fb->pixels,bytes)&&tree_ram_span(dt,addr,addr+bytes))rga.firmware[slot]=*fb;
-}
-static void rga_discover(const void *dt,const Display *first,const Display *second){
+static void rga_discover(const void *dt){
     int n=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-rga");
     uintptr_t b=rk_window(dt,n,0,0xfdb80000,0x180);
     if(!b||arm_count>=ARM_DEVICES)return;
@@ -37,16 +31,9 @@ static void rga_discover(const void *dt,const Display *first,const Display *seco
            fdt32_to_cpu(clock[2*i+1])!=clocks[i]||fdt32_to_cpu(reset[2*i+1])!=370-i)return;
     rga.base=b;
     rga.irq=irq;
-    rga_firmware(dt,0,first);
-    rga_firmware(dt,1,second);
 }
 int rga_target(const Display *d){
-    uint64_t bytes=(uint64_t)d->pitch*d->height*4;
-    if(!rga.base||!dma_range32(d->pixels,bytes)||((uintptr_t)d->pixels&3)||
-       !display_geometry(d->width,d->height,d->pitch,bytes)||d->pitch>8192)return 0;
-    if(arm_dma_window(d->pixels,bytes))return 1;
-    for(unsigned i=0;i<BOARD_OUTPUTS;i++)if(display_same(d,rga.firmware+i))return 1;
-    return 0;
+    return rga.base&&d->pitch<=8192&&rk_plane(d);
 }
 int rga_idle(void){
     return !(read32(rga.base)&0x59)&&!(read32(rga.base+12)&1);

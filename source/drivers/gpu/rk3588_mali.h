@@ -44,6 +44,7 @@ const char *board_csf_start(const uint8_t *data,unsigned size,int job){
     if(!mali.due&&mali.phase!=MALI_FENCED)mali_fw_drop(&mali.fw);
     return result;
 }
+#include "mali_frame.h"
 static int mali_irq(unsigned id){
     if(!mali.due||(id!=mali.irq&&id!=mali.mmu_irq&&(!mali.fw.vm.root||id!=mali.job_irq)))return 0;
     if(!mali_access())return mali_interrupt(&mali,id);
@@ -54,11 +55,12 @@ static int mali_irq(unsigned id){
     return 1;
 }
 static void mali_service(void){
-    if(!mali.event&&arm_ticks()<mali.due)return;
+    if(!mali.event&&(mali.due==UINT64_MAX||arm_ticks()<mali.due))return;
     if(mali_access()){
         mali_unroute(&mali);
         mali.due=mali.event=0;
         mali.phase=MALI_FENCED;
+        mali_frames=mali_frames==2?-1:0;
         mali.result="power lost";
         arm_device[mali_slot].driver=NULL;
         return;

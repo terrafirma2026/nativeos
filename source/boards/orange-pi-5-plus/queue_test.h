@@ -70,6 +70,7 @@ static uint64_t *queue_run(uint32_t *p,int legacy){
     assert(barrier);
     return sync;
 }
+#include "frame_test.h"
 static void check_queue(void){
     assert(lab_board_command("gpu queue",9,1)==75&&!lab_board_command("gpu queue",9,0));
     uint64_t before=available;
@@ -132,6 +133,7 @@ static void check_queue(void){
         assert(!mc_route&&available==before&&mali.count==count+!bad_copy);
         assert(strstr(mali.result,bad_copy?"pixel mismatch":blit?"blit passed":"queue passed"));
     }
+    check_frames();
     puts("PASS Valhall compute grid, shader execution model, image permissions, bad pixels and padding");
     puts("PASS CSF command decode, DMA fence, AS1, stream selection, late IRQ, faults and teardown");
 }

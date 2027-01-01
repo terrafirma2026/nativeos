@@ -102,7 +102,7 @@ static uint32_t *mock_reg(uintptr_t addr){
     return gpio+(addr-0xfec20000)/4;
 }
 static void write32(uintptr_t addr,uint32_t value){
-    if(addr==0xfb080000){
+    if(addr==0xfb080000||addr==0xfb090000){
         assert(value==1&&mc[0x700/4]==2&&mc[0x704/4]==1&&mc_route==7);
         mc_bells++;return;
     }
@@ -340,6 +340,14 @@ static void check_hdmi(void *dt){
 #include "vop_test.h"
 static void *arm_dma_pages(uint32_t key,unsigned pages){return dma_pages(key,pages);}
 static void arm_dma_free(void *p){assert(pages_put((uintptr_t)p));}
+static Display test_planes[2];
+unsigned arm_mali_views(Display *views,unsigned key){
+    unsigned mask=0;
+    for(unsigned i=0;i<2;i++)if(test_planes[i].pixels){
+        views[i]=test_planes[i];mask|=1u<<i;
+    }
+    return mask;
+}
 #include "mali_test.h"
 #include "capture_test.h"
 #include "drivers/storage/sd/platform.h"

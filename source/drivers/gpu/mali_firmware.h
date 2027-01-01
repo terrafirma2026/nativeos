@@ -8,9 +8,12 @@ typedef struct {
     uint64_t *ring;
     volatile uint64_t *insert,*extract,*fence;
     volatile uint32_t *pixels;
-    unsigned stream,slots,bytes;
+    unsigned stream,slots;
+    uint64_t bytes,sequence;
+    Display views[BOARD_OUTPUTS];
+    unsigned targets,stopping;
 } MaliQueue;
-enum { CSF_JOB_PING, CSF_JOB_FENCE, CSF_JOB_BLIT };
+enum { CSF_JOB_PING, CSF_JOB_FENCE, CSF_JOB_BLIT, CSF_JOB_DISPLAY };
 enum { CSF_IO=0x07ffe000, CSF_RING=0x200000, CSF_FENCE=CSF_RING+4096, CSF_CODE=CSF_FENCE+4096 };
 typedef struct {
     MaliVm vm;
@@ -31,8 +34,18 @@ static uint32_t csf_word(const uint8_t *p){
 // Count distinct table pages for the 32-bit MCU on the first pass. The
 // second pass populates the same ranges in one DMA allocation.
 static int csf_sections(MaliFirmware *fw,const uint8_t *data,unsigned size,unsigned bits,unsigned key,int job){
-    if((unsigned)job>CSF_JOB_BLIT||size<20||csf_word(data)!=0xc3f13a6e||data[5])return 0;
+    if((unsigned)job>CSF_JOB_DISPLAY||size<20||csf_word(data)!=0xc3f13a6e||data[5])return 0;
     unsigned end=csf_word(data+16);
+    MaliQueue *q=&fw->queue;
+    unsigned levels=mali_levels(bits);
+    if(job==CSF_JOB_DISPLAY){
+        if(!q->targets)return 0;
+        for(unsigned i=0;i<BOARD_OUTPUTS;i++)if(q->targets&(1u<<i)){
+            uint64_t bytes=valhall_span(q->views+i);
+            if(!bytes)return 0;
+            levels+=(bytes+0x1fffff)>>21;
+        }
+    }
     if(end<20||end>size)return 0;
     unsigned spans[64]={0},groups=0,tables=mali_levels(bits)-2,pages=0;
     int code=0,shared=0;
@@ -82,7 +95,7 @@ static int csf_sections(MaliFirmware *fw,const uint8_t *data,unsigned size,unsig
         unsigned extra=0;
         if(job){
             if(!(spans[1]&(1u<<31)))tables++; // AS0 queue I/O, last 8 KiB of shared VA
-            extra=mali_levels(bits)+4+(job==CSF_JOB_BLIT?3:0);
+            extra=levels+4+(job>=CSF_JOB_BLIT?3:0);
             if(tables+extra>IO_PAGES-pages)return 0;
         }
         dst=arm_dma_pages(key,pages+tables+extra);
@@ -91,8 +104,6 @@ static int csf_sections(MaliFirmware *fw,const uint8_t *data,unsigned size,unsig
         dst+=tables*4096;
     }
     if(job){
-        MaliQueue *q=&fw->queue;
-        unsigned levels=mali_levels(bits);
         memset(dst,0,8192);
         q->insert=(void *)dst;q->extract=(void *)(dst+4096);
         if(!mali_vm_data(&fw->vm,CSF_IO,dst)||!mali_vm_data(&fw->vm,CSF_IO+4096,dst+4096)||
@@ -101,7 +112,7 @@ static int csf_sections(MaliFirmware *fw,const uint8_t *data,unsigned size,unsig
         memset(dst,0,8192);
         q->ring=(void *)dst;q->fence=(void *)(dst+4096);
         if(!mali_vm_page(&q->vm,CSF_RING,dst,0,0)||!mali_vm_data(&q->vm,CSF_FENCE,dst+4096))return 0;
-        if(job==CSF_JOB_BLIT)return valhall_prepare(q,dst+8192);
+        if(job>=CSF_JOB_BLIT)return valhall_prepare(q,dst+8192);
     }
     return 1;
 }

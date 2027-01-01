@@ -83,6 +83,7 @@ static void write32(uintptr_t p,uint32_t v){
     }else *r=v;
 }
 #include "drivers/board/rk3588.h"
+#include "drivers/gpu/rk3588_planes.h"
 #include "drivers/gpu/rk3588_rga.h"
 static int desktop_job,*executing=&desktop_job;
 static int io_busy(void *owner){return 0;}
@@ -96,6 +97,24 @@ static void io_delay(uint64_t ticks){
 static void arm_log(const char *line){}
 static void *dma_pages(uint32_t key,unsigned n);
 static int io_await(int (*fn)(void *,Engine *),void *ctx,void *owner);
+int mali_frames;
+unsigned mali_targets;
+static unsigned frame_count;
+int board_mali_active(void){return mali_frames>0;}
+const char *board_mali_stop(void){mali_frames=0;return "off";}
+int board_mali_submit(const MaliFill *f,unsigned count){
+    assert(mali_frames==1&&count>0&&count<=MALI_FILLS);
+    for(unsigned i=0;i<count;i++,f++){
+        assert(f->slot<gpu_count&&(mali_targets&(1u<<f->slot)));
+        Display d=gpu_fb[f->slot].mode;
+        assert(f->x+f->w<=d.width&&f->y+f->h<=d.height);
+        for(unsigned y=0;y<f->h;y++)
+            for(unsigned x=0;x<f->w;x++)d.pixels[(f->y+y)*d.pitch+f->x+x]=f->ink;
+    }
+    frame_count++;
+    mali_frames=2;
+    return 1;
+}
 #include "drivers/gpu/rga2.h"
 static _Alignas(4096) RgaCommand list[TILE_LIMIT];
 static void *dma_pages(uint32_t key,unsigned n){
@@ -125,6 +144,12 @@ static void execute(unsigned n){
 }
 static int io_await(int (*fn)(void *,Engine *),void *ctx,void *owner){
     Engine e={10,INT64_MAX};
+    if(owner==&mali_frames){
+        if(fn==mali_stopped)return fn(ctx,&e);
+        assert(fn(ctx,&e)==IO_PENDING);
+        mali_frames=1;
+        return fn(ctx,&e);
+    }
     assert(ctx==owner&&channel_live(ctx)&&!rga_irq(147));
     assert(fn(ctx,&e)==IO_PENDING&&e.delay==100);
     unsigned count=1+((regs[1]>>3)&1023);
@@ -150,7 +175,8 @@ static void attach(const void *dt){
     regs[10]=0x03263318;
     arm_count=reads=starts=fills=copies=0;
     gpu_bind((GpuBackend){0});
-    rga_discover(dt,&gpu_fb[0].mode,&gpu_fb[1].mode);
+    rk_planes(dt,&gpu_fb[0].mode,&gpu_fb[1].mode);
+    rga_discover(dt);
     assert(arm_count==1&&rga.irq==148&&rga.base==0xfdb80000&&!reads);
 }
 static void scene(void){
@@ -335,10 +361,30 @@ static void test(const void *dt){
     assert(node>=0&&!fdt_setprop_u32(changed,node,"iommus",123));
     memset(&rga,0,sizeof rga);
     arm_count=reads=0;
-    rga_discover(changed,&screen,&(Display){0});
+    rk_planes(changed,&screen,&(Display){0});
+    rga_discover(changed);
     rga_start();
     assert(arm_count==1&&!rga.base&&!reads&&!graphics.render);
     dual(dt);
+    for(int stacked=0;stacked<2;stacked++){
+        pair(1,stacked);pair_scene(stacked,1);
+        assert(present_frame(1,raster_span));
+        pair(0,stacked);attach(dt);rga_start();
+        Display views[2];
+        assert(arm_mali_views(views,0)==3);
+        block_second=1;assert(arm_mali_views(views,0)==1);
+        rk_boot_plane[1]=gpu_fb[1].mode;
+        assert(arm_mali_views(views,0)==3&&rk_plane(views+1)==2);
+        rk_boot_plane[1].pitch++;
+        assert(arm_mali_views(views,0)==1);
+        block_second=0;
+        frame_count=0;mali_frames=1;mali_targets=3;
+        pair_scene(stacked,0);assert(present_frame(1,raster_span)&&frame_count==1);
+        pair_scene(stacked,1);assert(present_frame(0,raster_span)&&copies);
+        assert(!memcmp(pixels,reference,sizeof pixels)&&!memcmp(other,expected,sizeof other));
+        graphics_shutdown();assert(!mali_frames&&!irq_enabled);
+    }
+    puts("PASS shared Mali fills and RGA copies match CPU across both monitor arrangements");
     printf("PASS RK3588 RGA2E %dx%d CPU match, DMA, pitch, IRQs, reset fencing and unsupported IOMMU\n",W,H);
 }
 int main(int argc,char **argv){

@@ -80,7 +80,8 @@ static void sample_workers(uint64_t elapsed){
 #include "ui/adapters/usb.h"
 static int ui_diagnostic(unsigned code,unsigned char *buf,unsigned cap){
 #ifdef BOARD_MALI
-    if(code>=74&&code<=76)return copy_text((char *)buf,cap,board_csf_command(code-74))-(char *)buf;
+    if(code==78)return copy_text((char *)buf,cap,board_mali_stop())-(char *)buf;
+    if(code>=74&&code<=77)return copy_text((char *)buf,cap,board_csf_command(code-74))-(char *)buf;
     if(code==53||code==73)return board_gpu_report(buf,cap,code==73);
 #else
     (void)code;
@@ -185,8 +186,9 @@ void arm_desktop(const ArmBoard *board){
     timer_set(last,last+hz,&sample_timer);
     for(;;){
         foreground_events();
-        foreground_io();
+        // Publish board IRQ completions before resuming their parked owners.
         device_turn();
+        foreground_io();
         network_turn();
         if(keyboard.due)keyboard_tick(&keyboard,ticks(),hz);
         foreground_desktop(&last,&idle);

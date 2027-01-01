@@ -1,13 +1,14 @@
-// Linear 32-bit scanout. One bounded command list, one DMA ticket and
-// one end-of-list interrupt. Unsupported tiles stay with the compositor.
+// Share one tile plan across Mali fills and RGA2E copies. Submit only
+// disjoint rectangles. Unhandled tiles stay with the CPU compositor.
 #include "tiles.h"
 #include "core/dma.h"
+#include "mali_display.h"
 typedef struct {uint32_t word[32];} RgaCommand;
 enum { RGA_PAGES=(TILE_LIMIT*sizeof(RgaCommand)+4095)/4096 };
 static struct {
     EngineChannel channel;
     RgaCommand *list;
-    unsigned key,targets,failed;
+    unsigned key,targets,failed,closed;
 } raster2d;
 
 static int rga_copyable(const uint32_t *src,unsigned pitch,Damage r){
@@ -62,32 +63,43 @@ static int rga_done(void *ctx,Engine *turn){
 }
 // Output order and origins can change. Only the originally admitted
 // address, pitch and dimensions may be submitted to this DMA engine.
-static int rga_slot(const Display *fb){
+static int rk_slot(const Display *fb){
     for(unsigned i=0;i<gpu_count;i++)if(display_same(fb,&gpu_fb[i].mode))return (int)i;
     return -1;
 }
-static int rga_render(const Display *out,const SceneList *scene,const uint32_t *base,
+static int rk_render(const Display *out,const SceneList *scene,const uint32_t *base,
                       Damage *damage,unsigned n){
-    if(raster2d.failed)return GPU_FAULT;
+    if(raster2d.failed||mali_frames<0||mali_frames==2)return GPU_FAULT;
+    if(!mali_frames&&!raster2d.targets)return GPU_DECLINED;
     EngineChannel *ch=&raster2d.channel;
     TilePlan plan;
     if(executing!=&desktop_job||!outputs.count||outputs.count>BOARD_OUTPUTS||
        channel_busy(ch)||io_busy(ch)||!tile_plan(&plan,scene,out,damage,n))return GPU_DECLINED;
-    unsigned used=0;
+    MaliFill fills[MALI_FILLS];
+    unsigned used=0,nfill=0;
     for(unsigned i=0;i<outputs.count;i++){
         const GpuHead *head=outputs.heads+i;
-        int slot=rga_slot(&head->fb);
+        int slot=rk_slot(&head->fb);
         if(slot<0)return GPU_DECLINED;
         for(unsigned j=0;j<plan.count;j++){
             GpuTile t=plan.tiles[j];
             t.rect=tile_intersect(t.rect,head->x,head->y,&head->fb);
             if(!t.rect.w)continue;
-            if((raster2d.targets&(1u<<slot))&&used<TILE_LIMIT&&
+            if(mali_frames==1&&(mali_targets&(1u<<slot))&&nfill<MALI_FILLS&&
+               (t.op?t.op->kind==FILL:!base)){
+                fills[nfill++]=(MaliFill){slot,t.rect.x-head->x,t.rect.y-head->y,
+                                         t.rect.w,t.rect.h,t.op?t.op->ink:0};
+            }else if((raster2d.targets&(1u<<slot))&&used<TILE_LIMIT&&
                rga_encode(raster2d.list+used,head,&t,scene,base))used++;
             else if(!tile_cpu(&plan,t.rect))return GPU_DECLINED;
         }
     }
-    if(!used||DISPLAY_DUE()||!rga_idle())return GPU_DECLINED;
+    if((!used&&!nfill)||DISPLAY_DUE()||(used&&!rga_idle()))return GPU_DECLINED;
+    if(nfill){
+        if(io_busy(&mali_frames)||!board_mali_submit(fills,nfill))return GPU_DECLINED;
+        if(io_await(mali_frame_done,NULL,&mali_frames)!=IO_DONE)return GPU_FAULT;
+        if(!used)return tile_commit(&plan,damage);
+    }
     rga_reset();
     if(!rga_idle())io_delay(ticks_us(10));
     unsigned ticket=channel_begin(ch,channel_deadline(ticks(),ticks_ms(100)));
@@ -108,21 +120,26 @@ static int rga_render(const Display *out,const SceneList *scene,const uint32_t *
     // software compositor to repaint possibly incomplete regions.
     dma_acquire();
     rga_close();
-    gpu_bind((GpuBackend){.name="Linear framebuffer"});
-    arm_log("RGA stopped, CPU rendering\n");
+    raster2d.closed=1;
+    raster2d.targets=0;
+    if(!board_mali_active())gpu_bind((GpuBackend){.name="Linear framebuffer"});
+    arm_log("RGA stopped\n");
     return GPU_DECLINED;
+}
+static void rk_bind(void){
+    gpu_bind((GpuBackend){.name="Rockchip graphics",.features=GPU_DMA|GPU_FILL,
+                          .render=rk_render,.shutdown=rk_graphics_close});
 }
 static void rga_start(void){
     unsigned targets=0;
     for(unsigned i=0;i<gpu_count;i++)if(rga_target(&gpu_fb[i].mode))targets|=1u<<i;
     if(raster2d.list){
-        if(graphics.render==rga_render)raster2d.targets=targets;
+        if(graphics.render==rk_render&&!raster2d.closed)raster2d.targets=targets;
         return;
     }
     if(!targets||!rga_open(&raster2d.key))return;
     raster2d.list=dma_pages(raster2d.key,RGA_PAGES);
     if(!raster2d.list){rga_close();return;}
     raster2d.targets=targets;
-    gpu_bind((GpuBackend){.name="Rockchip RGA2E",.features=GPU_DMA|GPU_FILL,
-                          .render=rga_render,.shutdown=rga_close});
+    rk_bind();
 }

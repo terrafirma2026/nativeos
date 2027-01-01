@@ -12,6 +12,7 @@ static RkBoard hw;
 #include "drivers/board/rtc_hym8563.h"
 #include "drivers/gpu/rk3588_hdmi.h"
 #include "drivers/board/rk3588_thermal.h"
+#include "drivers/gpu/rk3588_planes.h"
 #include "drivers/gpu/rk3588_rga.h"
 #include "drivers/gpu/rk3588_mali.h"
 #include "services/reports/mali.h"
@@ -83,7 +84,8 @@ static void board_start(const void *dt){
     rk_resources(dt);
     hdmi_discover(dt);
     vop_discover(dt);
-    rga_discover(dt,&hw.fb,&arm_extra);
+    rk_planes(dt,&hw.fb,&arm_extra);
+    rga_discover(dt);
     mali_discover(dt);
 #ifndef ARM_VIRT_TEST
     rk_pci_discover(dt);

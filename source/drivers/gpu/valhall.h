@@ -1,10 +1,10 @@
 // Valhall v10. A linear 32-bit copy uses one invocation per pixel.
 // The code page is read-only and executable. Neither image is executable.
 enum { VA_SOURCE=CSF_CODE+4096, VA_DEST=VA_SOURCE+4096,
-       VA_SPD=CSF_RING+512, VA_TSD=CSF_RING+576,
+       VA_SPD=VA_SOURCE+2688, VA_TSD=VA_SOURCE+2752, VA_ARGS=VA_SOURCE+3072,
        VA_WIDTH=32, VA_HEIGHT=16, VA_SRC_PITCH=40, VA_DST_PITCH=48 };
 _Static_assert(VA_SRC_PITCH>=VA_WIDTH&&VA_DST_PITCH>=VA_WIDTH&&
-               VA_HEIGHT*VA_SRC_PITCH<=1024&&VA_HEIGHT*VA_DST_PITCH<=1024&&
+               VA_HEIGHT*VA_SRC_PITCH*4<=VA_SPD-VA_SOURCE&&VA_HEIGHT*VA_DST_PITCH<=1024&&
                VA_WIDTH%8==0&&VA_HEIGHT%4==0,"blit must fit two pages and whole workgroups");
 static uint32_t valhall_pixel(unsigned x,unsigned y){
     return 0xff012345u^(x*0x00070301u)^(y*0x0001010fu);
@@ -19,6 +19,36 @@ static void valhall_address(uint64_t *p,unsigned reg,uint32_t base,unsigned pitc
     p[2]=0x0110c00000000001ull|rd|((uint64_t)base<<8);
     p[3]=0x0110c100000000c0ull|rd;
     p[4]=0x01a3c00000273c00ull|rd|reg;
+}
+// Each registered plane gets a separate 64 MiB virtual slot. The AS1
+// mappings stay fixed until the queue and command processor have stopped.
+static uint64_t valhall_span(const Display *d){
+    uint64_t n=(uint64_t)d->height*d->pitch*4;
+    if(d->pitch>16384||n>0x4000000||!display_geometry(d->width,d->height,d->pitch,n)||
+       !dma_span32(d->pixels,n))return 0;
+    return n;
+}
+static unsigned valhall_plane(unsigned slot){return (slot+1u)<<26;}
+static int valhall_views(MaliQueue *q,uint8_t *mem){
+    for(unsigned i=0;i<BOARD_OUTPUTS;i++)if(q->targets&(1u<<i)){
+        Display *d=q->views+i;
+        unsigned bytes=valhall_span(d);
+        for(unsigned j=0;j<bytes;j+=4096)
+            if(!mali_vm_data(&q->vm,valhall_plane(i)+j,(uint8_t *)d->pixels+j))return 0;
+    }
+    // Uniforms supply destination, byte stride and packed colour. Each
+    // thread stores one pixel at dst + global_y * stride + global_x * 4.
+    static const uint64_t fill[]={
+        0x00a0c100000a813dull, // IMUL r1, r61, u0.w1
+        0x00a0c40000008001ull, // IADD r4, r1, u0.w0
+        0x0110c500000000c0ull, // MOV zero into high address word
+        0x01a3c40000273c04ull, // SHADDX r4:r5, r4:r5, r60, 2
+        0x0091c60000000082ull, // MOV r6, u1.w0
+        0x0061460218000004ull, // STORE.i32.slot0
+        0x0800c00000000000ull,0x7800c00000000000ull // WAIT0, END
+    };
+    memcpy(mem+256,fill,sizeof fill);
+    return 1;
 }
 static int valhall_prepare(MaliQueue *q,uint8_t *mem){
     memset(mem,0,3*4096);
@@ -38,28 +68,40 @@ static int valhall_prepare(MaliQueue *q,uint8_t *mem){
         for(unsigned x=0;x<VA_WIDTH;x++)src[y*VA_SRC_PITCH+x]=valhall_pixel(x,y);
     memset(mem+8192,0xa5,4096);
     q->pixels=(void *)(mem+8192);
-    // Read-only descriptors beyond the command range in the ring page.
-    uint64_t *spd=q->ring+(VA_SPD-CSF_RING)/8,*tsd=q->ring+(VA_TSD-CSF_RING)/8;
+    // Keep the complete ring available for wraparound. The immutable
+    // descriptors occupy the unused tail of the read-only test image.
+    uint64_t *spd=(void *)(mem+(VA_SPD-CSF_CODE)),*tsd=(void *)(mem+(VA_TSD-CSF_CODE));
     spd[0]=(0x3000ull<<32)|0x18; // R60/R61 preload, compute, 64 registers
     spd[1]=CSF_CODE;
     tsd[0]=31ull<<32; // no workgroup memory
+    if(q->targets){
+        spd[4]=spd[0];spd[5]=CSF_CODE+256;
+        return valhall_views(q,mem);
+    }
     return 1;
 }
-static uint64_t *valhall_dispatch(uint64_t *p){
+static uint64_t *valhall_begin(uint64_t *p,unsigned program){
     *p++=(34ull<<56)|1; // request compute
     *p++=(23ull<<56)|1; // compute scoreboard 1, load/store scoreboard 0
     *p++=1ull<<56; // empty resource table
     *p++=(1ull<<56)|(8ull<<48); // no uniforms
-    *p++=(1ull<<56)|(16ull<<48)|VA_SPD;
+    *p++=(1ull<<56)|(16ull<<48)|program;
     *p++=(1ull<<56)|(24ull<<48)|VA_TSD;
-    const unsigned grid[]={0,7|(3<<10),0,0,0,VA_WIDTH/8,VA_HEIGHT/4,1};
-    for(unsigned i=0;i<8;i++)*p++=(2ull<<56)|((uint64_t)(32+i)<<48)|grid[i];
-    *p++=(4ull<<56)|(2<<14)|1; // RUN_COMPUTE, Z increment 1
-    *p++=(3ull<<56)|(2<<16);
+    return p;
+}
+static uint64_t *valhall_end(uint64_t *p){
     *p++=34ull<<56; // release compute
     *p++=(36ull<<56)|(32ull<<40)|0x233; // flush caches, latest flush ID = r32 (0)
     *p++=(3ull<<56)|(1<<16);
     return p;
+}
+static uint64_t *valhall_dispatch(uint64_t *p){
+    p=valhall_begin(p,VA_SPD);
+    const unsigned grid[]={0,7|(3<<10),0,0,0,VA_WIDTH/8,VA_HEIGHT/4,1};
+    for(unsigned i=0;i<8;i++)*p++=(2ull<<56)|((uint64_t)(32+i)<<48)|grid[i];
+    *p++=(4ull<<56)|(2<<14)|1; // RUN_COMPUTE, Z increment 1
+    *p++=(3ull<<56)|(2<<16);
+    return valhall_end(p);
 }
 // Only inspect pixels after retirement. Include row padding and the tail
 // of the DMA page so a pitch error cannot be mistaken for a valid result.

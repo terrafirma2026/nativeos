@@ -72,10 +72,13 @@ static void check_vop(void *dt){
         assert(video_writes==4&&display_regs[0]==(0x8000u|(0x10001u<<i)));
         assert(available>=1025);
         uint32_t colors[]={0xff0000,0xff00,0xff,0x123456};
+        // The fourth word can be outside the allocation. Reused DMA pages
+        // need not start zeroed. Verify that clipping preserves the guard.
+        uint32_t *last=(uint32_t *)(uintptr_t)p[5]+(h-1)*p[7]+w-3;
+        uint32_t guard=last[3];
         display_write(&d,w-3,h-1,colors,NULL,4);
         display_finish();
-        uint32_t *last=(uint32_t *)(uintptr_t)p[5]+(h-1)*p[7]+w-3;
-        assert(last[0]==colors[0]&&last[1]==colors[1]&&last[2]==colors[2]&&last[3]==0);
+        assert(last[0]==colors[0]&&last[1]==colors[1]&&last[2]==colors[2]&&last[3]==guard);
         board_video(&d,dma_pages);
         assert(video_writes==4&&pages_put((uintptr_t)d.pixels));
     }

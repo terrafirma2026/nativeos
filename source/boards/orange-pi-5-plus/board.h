@@ -14,6 +14,14 @@ void board_net_start(void *(*allocate)(uint32_t,unsigned));
 #endif
 #define BOARD_NVME_WORKSPACE
 #define BOARD_MALI
+enum { MALI_FILLS=32 };
+typedef struct {unsigned slot,x,y,w,h,ink;} MaliFill;
+int board_mali_active(void);
+unsigned arm_mali_views(Display *views,unsigned key);
+int board_mali_submit(const MaliFill *fills,unsigned n);
+const char *board_mali_stop(void);
+extern unsigned mali_targets;
+extern int mali_frames; // 0 inactive, 1 ready, 2 submitted, -1 unsafe
 const char *board_csf_start(const uint8_t *data,unsigned size,int job);
 unsigned board_gpu_report(unsigned char *out,unsigned cap,int check);
 #define BOARD_HDMI_INPUT
@@ -33,6 +41,7 @@ enum { USB_PORTS=3 };
 void board_video(Display *out,void *(*allocate)(uint32_t,unsigned));
 extern Device hosts[USB_PORTS];
 extern unsigned host_count,host_first;
+int rk_plane(const Display *);
 int rga_target(const Display *);
 int rga_open(unsigned *key);
 void rga_close(void);

@@ -58,6 +58,8 @@ unsigned lab_board_command(const char *s,size_t n,int local){
     if(local&&n==7&&!__builtin_memcmp(s,"gpu csf",7))return 74;
     if(local&&n==9&&!__builtin_memcmp(s,"gpu queue",9))return 75;
     if(local&&n==8&&!__builtin_memcmp(s,"gpu blit",8))return 76;
+    if(local&&n==6&&!__builtin_memcmp(s,"gpu on",6))return 77;
+    if(local&&n==7&&!__builtin_memcmp(s,"gpu off",7))return 78;
 #endif
     for(unsigned i=0;i<sizeof reports/sizeof *reports;i++){
         const char *name=reports[i].name;

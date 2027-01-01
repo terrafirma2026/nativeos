@@ -98,6 +98,14 @@ Run `gpu blit` locally to exercise a [Valhall compute shader](../../drivers/gpu/
 
 The [queue model](queue_test.h) reads the stream through the programmed page tables. A [small instruction model](valhall_test.h) executes the copy and tests incorrect pixels and padding. [Firmware tests](csf_test.h) use synthetic sections and simulated replies. Physical shader execution and Arm firmware compatibility remain unverified.
 
+### Desktop fills
+
+With the same firmware, run `gpu on` in the local Console. NativeOS first runs the offscreen copy. When `gpu` reports `Mali desktop ready`, [solid rectangles](../../drivers/gpu/mali_frame.h) can use Mali. The shared tile planner sends eligible image copies and remaining fills to RGA2E when available. The CPU handles text, blends and unsupported regions. These paths have **simulation coverage only**.
+
+The session keeps the queue open and maps eligible scanouts once. A plane needs a page-aligned address below 4 GiB and a span of at most 64 MiB. Firmware buffers must occupy whole pages in known RAM. Existing screens can change position. To include a new framebuffer, run `gpu off`, wait for `gpu` to report `Mali stopped` and run `gpu on` again. A lost frame completion blocks further rendering to avoid overwriting an active GPU target. Restart to recover.
+
+[Frame tests](frame_test.h) execute the fill instructions across two different row strides and wrap the command ring repeatedly. [Compositor tests](../../tests/gpu/rga2_test.c) compare simulated fills, image copies and CPU regions with software-only rendering.
+
 ## HDMI input
 
 The [receiver](../../drivers/gpu/rk3588_rx.h) and [snapshot driver](../../drivers/gpu/rk3588_capture.h) are tested with simulated registers only. The ISO installer tree describes the input, but Live and installed NativeOS use the firmware tree. U-Boot 2025.10 disables the receiver there. These commands require firmware with an enabled receiver, released resets, working clocks and directly routed interrupts. The local `hdmi on` command can wake VO1 independently of VOP. Use `hdmi off` to cancel a pending request. Only a local capture request can claim the receiver’s data and hot-plug pins. NativeOS leaves busy pins and the CEC line alone.
@@ -131,4 +139,4 @@ The first command builds the board payload. The second compiles the Orange Pi de
 
 Pass the built ISO path to test.sh to exercise disposable NVMe, eMMC, microSD and USB installations, drive exclusion, the installed U-Boot script and file persistence in QEMU. QEMU models both card slots with SDHCI. The [DesignWare simulation](../../tests/storage/dw_mmc_test.c) exercises DMA descriptors, interrupt ordering, removal and failed transfers separately. The test builds a temporary virt U-Boot and replaces the installed payload on a disposable SSD with the virt build. It boots the SSD twice and checks for a real NVMe interrupt. The RK3588 PCIe link, address windows and SMMU state are tested separately with simulated registers.
 
-Debug is unavailable on this board. An inventory entry without a bound driver does not enable the hardware. HDMI FRL and Mali desktop acceleration remain unavailable. The power sequences have only been exercised in register simulation. HDMI electrical behavior, incoming pixel order and real DMA completion still require board validation.
+Debug is unavailable on this board. An inventory entry without a bound driver does not enable the hardware. HDMI FRL remains unavailable. Physical Mali acceleration has not been tested. The power sequences have only been exercised in register simulation. HDMI electrical behavior, incoming pixel order and real DMA completion still require board validation.
