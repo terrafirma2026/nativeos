@@ -6,6 +6,7 @@ static int ui_frequency(unsigned target){(void)target;return 0;}
 static int ui_keys(char *out){*out=0;return 0;}
 void *native_pages(unsigned n){return (void *)(UINTN)pages_get(n,0);}
 void native_release(void *p){pages_put((UINTN)p);}
+#include "inference/engine.h"
 void directory_turn(void){device_turn();}
 static unsigned ready_ui;
 volatile unsigned foreground_irqs;
@@ -40,7 +41,7 @@ static int ui_pending(void){
 // Called with interrupts masked. A notification during this turn may
 // belong to a queue we have already serviced.
 static inline int foreground_pending(void){
-    return turn_irqs!=foreground_irqs||ui_pending();
+    return turn_irqs!=foreground_irqs||ui_pending()||infer_ready();
 }
 static void foreground_sample(uint64_t *last,uint64_t *idle){
     uint64_t now=ticks(),elapsed=now-*last;
@@ -64,6 +65,7 @@ static inline void foreground_events(void){
     if(timers.head)timer_dispatch(ticks());
     usb_service();
     audio_service();
+    if(infer_ready()&&!foreground_due())infer_turn();
 }
 static inline void foreground_io(void){
     if(io_live()){

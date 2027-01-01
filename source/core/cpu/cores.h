@@ -47,7 +47,8 @@ int lab_core(unsigned k,unsigned op,uint64_t *v,uint64_t *ticket){
     volatile UINT32 *p=speed_pages[k-1],*command=p+JOB_REQUEST/4;
     v[1]=p[AP_ID/4];
     if(op&&!ticket[1]){
-        if(op!=JOB_STOP&&(w.active||w.ack!=*command)){
+        if((op!=JOB_STOP&&(w.active||w.ack!=*command))||
+           (w.ack!=*command&&(*command&255)==JOB_INFER)){
             if(*ticket)timer_cancel(&command_wake);
             return -1;
         }

@@ -13,7 +13,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 d="$tmp/source"
 export LAB_TEST_DIR="$d"
 mkdir -p "$d/services/console" "$d/build"
-cp -r "$s/"{apps,boot,core,dev,display,drivers,filesystem,network,packages,platform,sdk,tests,ui,native.c,build.sh,version.sh,VERSION} "$d/"
+cp -r "$s/"{apps,boot,core,dev,display,drivers,filesystem,inference,network,packages,platform,sdk,tests,ui,native.c,build.sh,version.sh,VERSION} "$d/"
 cp -r "$s/services/"{*.h,reports} "$d/services/"
 cp -r "$s/services/console/." "$d/services/console/"
 # Only the isolated copy receives the VM harness.
@@ -219,6 +219,7 @@ print("PASS installed PCI drivers, independent EDU MSI delivery and unload")
 print("PASS shared INTx gates, simultaneous sources, stale vector and targeted worker IRQ with simulated registers")
 print("PASS single detached reset, independent timer progress and terminal timeout without a parked task")
 print("PASS worker reply interrupts, concurrent AP jobs, speed change, stops and timed completion")
+print("PASS three-worker dense inference, cancellation and resubmission")
 print("PASS asynchronous NVMe read, exclusive submission and data after dispatch")
 print("PASS direct completion, suspended stack, timer and transport during IO, timeout and resumption")
 print("PASS storage IRQ before worker startup, Start menu opens and closes via xHCI during held NVMe reads")

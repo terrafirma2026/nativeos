@@ -2,6 +2,7 @@
 #include "fir.h"
 #include "../interrupts/vectors.h"
 #include "../owner.h"
+#include "../../inference/tile.h"
 #ifndef WORKER_TEST
 #include "../timers/ordered.h"
 #endif
@@ -105,6 +106,22 @@ unsigned worker_step(uint8_t *page){
     uint32_t cmd=__atomic_load_n((uint32_t *)(page+JOB_REQUEST),__ATOMIC_ACQUIRE);
     if(cmd==w->ack&&!w->active)
         return local->queue.head?worker_timers(page,local,ordered_time()):0;
+    // Leave the command outstanding until the last tile. speed.S then
+    // sends the usual reply IPI. No per-tile interrupt or new wait path.
+    if(__builtin_expect((cmd&255)==JOB_INFER,0)){
+        InferLane *lane=*(InferLane **)(page+AP_INFER);
+        uint64_t start=ordered_time();
+        int more=infer_tile(lane);
+        unsigned seq=w->seq;
+        __atomic_store_n(&w->seq,seq+1,__ATOMIC_RELAXED);
+        __asm__ volatile("":::"memory");
+        w->busy+=ordered_time()-start;
+        if(!more)w->ack=cmd;
+        __atomic_store_n(&w->seq,seq+2,__ATOMIC_RELEASE);
+        if(!more)__atomic_sub_fetch(&lane->batch->remaining,1,__ATOMIC_ACQ_REL);
+        int pending=local->queue.head&&worker_timers(page,local,ordered_time());
+        return more||pending;
+    }
     Worker *dest=w,copy=*w;
     w=&copy;
     if(cmd!=w->ack){

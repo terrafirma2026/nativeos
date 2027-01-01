@@ -129,6 +129,8 @@ static int module_shutdown(void);
 static void module_irq_dispatch(void);
 #include "drivers/stop.h"
 #include "drivers/input/route.h"
+#define INFER_X64 1
+#include "inference/engine.h"
 #include "core/dispatch.h"
 #ifndef NATIVE_PORTABLE
 #include "services/reports/cycles.h"

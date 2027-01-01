@@ -34,6 +34,7 @@ The [media host](media/debug/init) loads shared Alpine tools plus the selected m
 | [boot](boot/README.md) | PC and Pi entry points, disk planning and standalone Dell EFI utilities |
 | [platform](platform) | ACPI, IOMMU, reset and board policy. Check [optiplex.h](platform/optiplex.h) before changing disk or power settings. |
 | [core](core) | [Memory allocation, caching and copies](core/memory), [CPU workers](core/cpu), interrupt delivery and timer deadlines |
+| [inference](inference/README.md) | Shared INT8 dense layers, portable C, AVX2 and asynchronous [C API](sdk/inference.h) |
 | [drivers](drivers/README.md) | [PCI discovery](drivers/pci), [storage](drivers/storage), [network adapters](drivers/network), [USB](drivers/usb), [audio](drivers/audio) and [board peripherals](drivers/board) |
 | [GPU](drivers/gpu/README.md) | Skylake connector sensing, DisplayPort timing trials, QEMU Standard VGA modes, desktop layout and pointer routing |
 | [display](display) | Shared graphics output, font rasterization, scene recording and strip composition |

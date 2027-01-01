@@ -1,10 +1,7 @@
 #pragma once
 #include <stdint.h>
 #define JOB_BATCH 1024
-enum { JOB_IDLE, JOB_PRNG, JOB_FILTER, JOB_BENCH, JOB_STOP };
-#ifdef NATIVE_INT8
-enum { JOB_INT8=JOB_STOP+1 };
-#endif
+enum { JOB_IDLE, JOB_PRNG, JOB_FILTER, JOB_BENCH, JOB_STOP, JOB_INT8, JOB_INFER };
 static inline uint32_t next_sample(uint32_t x){
     x^=x<<13;x^=x>>17;return x^(x<<5);
 }

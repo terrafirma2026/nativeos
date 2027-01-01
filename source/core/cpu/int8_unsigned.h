@@ -2,11 +2,7 @@
 // lossless before VPMADDWD sums adjacent words. Check K pairs per column.
 #pragma once
 #include "int8_avx2.h"
-static inline int u8_safe(int x,int y,unsigned maximum){
-    int positive=(x>0?x:0)+(y>0?y:0);
-    int negative=(x<0?-x:0)+(y<0?-y:0);
-    return maximum*positive<=32767 && maximum*negative<=32768;
-}
+#include "int8_pair.h"
 static int u8_weights(const I8Matrix *m){
     for(unsigned k=0;k<I8_K;k+=2)
         for(unsigned j=0;j<I8_N;j++)

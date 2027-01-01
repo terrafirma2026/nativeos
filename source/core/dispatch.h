@@ -3,7 +3,7 @@
 // Check the same admission rule before dispatch and before sleeping.
 // An alarm can fire while a driver borrows the stack. Retain its ready bit
 // until the outer foreground is clear of both I/O ownership and deadlines.
-static inline int app_ready(void){return elapsed.ready||sandbox_ready();}
+static inline int app_ready(void){return elapsed.ready||sandbox_ready()||infer_ready();}
 static inline int app_can_run(UINT64 now){
     return !executing&&!io_granted&&!pending_io&&
         !desk.borrowed&&!timers.dispatching&&!timers.woke&&
@@ -35,11 +35,13 @@ static int engine_turn(int resume){
     if(power_pending){power_service();return 0;}
     if(module_pending)module_irq_dispatch();
     int local_ready=sandbox_ready();
-    if((elapsed.ready||local_ready)&&app_can_run(timers.head?ticks():0)){
-        // Alternate when both hosts have work. Never run two app events
-        // on a single foreground turn, even after a burst of key presses.
-        static unsigned last_local;
-        if(local_ready&&(!elapsed.ready||!last_local)){
+    int inference=infer_ready();
+    if((elapsed.ready||local_ready||inference)&&app_can_run(timers.head?ticks():0)){
+        // Alternate inference and UI, keeping one callback per turn.
+        static unsigned last_local,last_infer;
+        last_infer=inference&&(!last_infer||(!local_ready&&!elapsed.ready));
+        if(last_infer)infer_turn();
+        else if(local_ready&&(!elapsed.ready||!last_local)){
             sandbox_dispatch();last_local=1;
         }else{
             elapsed_dispatch();last_local=0;

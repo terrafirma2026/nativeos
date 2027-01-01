@@ -1,5 +1,7 @@
 # Native applications and drivers
 
+Applications linked into NativeOS can run INT8 dense models through [inference.h](inference.h). See the [C example and ownership rules](../inference/README.md).
+
 Native runs [Elapsed](elapsed.c) through the [public C interface](native.h). The desktop provides windows, a text label and one-shot alarms. The [built-in PCI registry](../drivers/registry.h) selects hardware independently of the installed driver interface in [driver.h](../dev/tiny/include/driver.h).
 
 ## Integrating with the desktop

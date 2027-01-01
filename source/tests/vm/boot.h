@@ -1,3 +1,4 @@
+#include "inference.h"
 // Hold an unrelated allocation across the copy report, as hot-plug can do.
 static UINT64 vm_other_page;
 static void vm_copy_yield(void){
@@ -1253,6 +1254,7 @@ static void vm_check(void){
         __asm__ volatile("outb %0,$0xe9"::"a"((UINT8)' '));} \
         __asm__ volatile("outb %0,$0xe9"::"a"((UINT8)'!'));stop("Job test failed");}}while(0)
     CHECKJOB(clock_ready&&clock_irqs&&worker_irqs);
+    vm_inference();
     UINT64 replies=worker_irqs;
     for(unsigned j=0;j<worker_count;j++)CHECKJOB(speed_pages[j][AP_TIMER_COUNT/4]>0);
     CHECKJOB(interrupts_enabled()&&ether_irqs>0);
