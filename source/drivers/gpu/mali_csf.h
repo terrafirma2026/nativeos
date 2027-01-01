@@ -1,9 +1,10 @@
 // Valhall CSF v10 GPU_CONTROL. Cache operations do not require the
 // command-stream microcontroller. Do not reset or interrupt a running GPU.
-#include "mali_firmware.h"
-enum { MALI_FAULT=3, MALI_POWER=1u<<10, MALI_UPDATED=1u<<16, MALI_CLEAN=1u<<17 };
+#include "mali_queue.h"
+enum { MALI_FAULT=3, MALI_POWER=1u<<10, MALI_UPDATED=1u<<16, MALI_CLEAN=1u<<17,
+       MALI_CONTEXT=1u<<20, MALI_GROUP=1u<<30 };
 enum { MALI_IDLE, MALI_UP, MALI_MAP, MALI_UNMAP, MALI_FLUSH, MALI_DOWN,
-       MALI_BOOT, MALI_PING, MALI_HALT, MALI_STOP, MALI_FENCED };
+       MALI_BIND, MALI_UNBIND, MALI_BOOT, MALI_PING, MALI_RUN, MALI_TERMINATE, MALI_HALT, MALI_STOP, MALI_FENCED };
 typedef struct {
     uintptr_t base;
     uint64_t shaders,l2;
@@ -52,6 +53,7 @@ static int mali_unused(const MaliCsf *m){
 static MaliVm *mali_vm(MaliCsf *m){return m->fw.vm.root?&m->fw.vm:&m->vm;}
 static unsigned mali_expected(unsigned phase){
     if(phase==MALI_MAP||phase==MALI_UNMAP)return MALI_UPDATED;
+    if(phase==MALI_BIND||phase==MALI_UNBIND)return MALI_CONTEXT;
     return phase==MALI_FLUSH?MALI_CLEAN:MALI_POWER;
 }
 static int mali_unroute(MaliCsf *m){
@@ -77,7 +79,8 @@ static void mali_finish(MaliCsf *m,const char *error){
         else m->count++;
     }
     m->phase=error?MALI_FENCED:MALI_IDLE;
-    m->result=error?error:csf?"CSF ping passed":"MMU and L2 passed";
+    m->result=error?error:!csf?"MMU and L2 passed":
+              m->fw.queue.vm.root?"CSF queue passed":"CSF ping passed";
     if(csf&&!error){
         m->version=m->fw.version;
         mali_fw_drop(&m->fw);
@@ -90,15 +93,17 @@ static void mali_issue(MaliCsf *m,unsigned phase){
     unsigned done=mali_expected(phase);
     m->phase=phase;
     m->due=arm_ticks()+(hz+49)/50;
-    if(done==MALI_UPDATED){
+    if(done==MALI_UPDATED||done==MALI_CONTEXT){
+        int app=done==MALI_CONTEXT,bind=phase==MALI_MAP||phase==MALI_BIND;
+        uintptr_t as=b+(app?0x2440:0x2400);
+        MaliVm *vm=app?&m->fw.queue.vm:mali_vm(m);
         if(read32(b+0x700)||read32(b+0x704)||read32(b+0x2000)||
-           mali_pair(b+0x2400)!=(phase==MALI_MAP?0:(uintptr_t)mali_vm(m)->root)){
-            mali_finish(m,"AS0 ownership changed");return;
+           mali_pair(as)!=(bind?0:(uintptr_t)vm->root)){
+            mali_finish(m,"address space ownership changed");return;
         }
         write32(b+0x28,MALI_FAULT);
-        write32(b+0x2008,MALI_UPDATED|1);
-        if(!mali_as_update(b+0x2400,phase==MALI_MAP?mali_vm(m):NULL))
-            mali_finish(m,"AS0 update failed");
+        write32(b+0x2008,app?0x20003:0x10001);
+        if(!mali_as_update(as,bind?vm:NULL))mali_finish(m,"address space update failed");
         return;
     }
     write32(b+0x28,MALI_FAULT|done);
@@ -108,22 +113,26 @@ static void mali_issue(MaliCsf *m,unsigned phase){
 static int mali_interrupt(MaliCsf *m,unsigned id){
     int mmu=id==m->mmu_irq,job=id==m->job_irq;
     uintptr_t bank=m->base+(job?0x1000:mmu?0x2000:0x20);
-    unsigned mask=job?CSF_GLOBAL:mmu?(MALI_UPDATED|1):(MALI_FAULT|MALI_POWER|MALI_CLEAN|CSF_CHANGED);
+    unsigned mask=job?(CSF_GLOBAL|1):mmu?0x30003:(MALI_FAULT|MALI_POWER|MALI_CLEAN|CSF_CHANGED);
     unsigned status=read32(bank+12)&mask;
     if(!status)return 0;
     write32(bank+8,0);
     write32(bank+4,status|((status&MALI_POWER)?1u<<9:0));
+    // Group 0 and AS1 UPDATE overlap GPU fault and cache bits respectively.
+    if(job)status=(status&CSF_GLOBAL)|((status&1)?MALI_GROUP:0);
+    if(mmu&&(status&0x20000))status=(status&~0x20000u)|MALI_CONTEXT;
     __atomic_fetch_or(&m->event,status,__ATOMIC_RELEASE);
     return 1;
 }
-static const char *mali_begin(MaliCsf *m,unsigned key,const uint8_t *data,unsigned size){
+static const char *mali_begin(MaliCsf *m,unsigned key,const uint8_t *data,unsigned size,int queue){
     if(m->phase==MALI_FENCED)return m->result;
     if(m->due)return "in progress";
     if(!m->id||!m->irq||!m->mmu_irq||!hz||(data&&!m->job_irq))return "unavailable";
+    if(queue&&(!data||!(m->spaces&2)))return "AS1 unavailable";
     if(!mali_unused(m))return "busy";
     unsigned bits=m->mmu&255,levels=mali_levels(bits);
     if(data){
-        if(!csf_sections(&m->fw,data,size,bits,key))return "CSF layout or DMA allocation failed";
+        if(!csf_sections(&m->fw,data,size,bits,key,queue))return "CSF layout or DMA allocation failed";
     }else if(!m->vm.root){
         // One persistent scratch page in the CSF shared window plus its path.
         uint8_t *p=arm_dma_pages(key,levels+1);
@@ -163,7 +172,7 @@ static void mali_mcu_wait(MaliCsf *m,unsigned phase){
     m->phase=phase;
     m->due=arm_ticks()+(phase==MALI_PING||phase==MALI_STOP?(hz+9)/10:hz);
     write32(b+0x28,MALI_FAULT|CSF_CHANGED);
-    write32(b+0x2008,1);
+    write32(b+0x2008,m->fw.queue.vm.root?3:1);
     write32(b+0x1008,phase==MALI_STOP?0:CSF_GLOBAL);
     if(phase==MALI_BOOT)write32(b+0x700,2);
     else if(phase==MALI_STOP)write32(b+0x700,0);
@@ -178,11 +187,27 @@ static void mali_mcu_step(MaliCsf *m,unsigned event){
     // The job and status lines are independent and may arrive in either order.
     if(m->phase==MALI_BOOT&&(event&CSF_GLOBAL))fw->boot_seen=1;
     if(m->phase==MALI_BOOT&&fw->boot_seen&&state==1){
-        if(!csf_global(fw)){mali_finish(m,"CSF interface unavailable");return;}
+        if(!csf_global(fw)||(fw->queue.vm.root&&!csf_queue_open(fw,m->shaders))){
+            mali_finish(m,"CSF interface unavailable");return;
+        }
         mali_mcu_wait(m,MALI_PING);
     }else if(m->phase==MALI_PING&&(event&CSF_GLOBAL)&&state==1&&
-             (fw->out[0]&CSF_PING)==fw->ping){
-        mali_mcu_wait(m,MALI_HALT);
+             (fw->out[0]&csf_ping_mask(fw))==fw->ping){
+        if(!fw->queue.vm.root){mali_mcu_wait(m,MALI_HALT);return;}
+        m->phase=MALI_RUN;
+        m->due=arm_ticks()+hz;
+        write32(b+0x28,MALI_FAULT|CSF_CHANGED);
+        write32(b+0x1008,CSF_GLOBAL|1);
+        csf_submit(fw,b);
+    }else if((m->phase==MALI_RUN||m->phase==MALI_TERMINATE)&&(event&MALI_GROUP)){
+        int retiring=m->phase==MALI_TERMINATE;
+        int result=csf_group_event(fw,b,retiring);
+        if(result<0||state!=1){mali_finish(m,"CSF stream fault");return;}
+        if(result&&retiring){mali_mcu_wait(m,MALI_HALT);return;}
+        if(result){m->phase=MALI_TERMINATE;m->due=arm_ticks()+hz;}
+        if(arm_ticks()>=m->due){mali_finish(m,"CSF queue timeout");return;}
+        write32(b+0x28,MALI_FAULT|CSF_CHANGED);
+        write32(b+0x1008,CSF_GLOBAL|1);
     }else if(m->phase==MALI_HALT&&state==2&&
              (fw->version<0x04010000||(fw->out[0]&0x7000)==0x1000)){
         if(fw->out[4]){mali_finish(m,"CSF halt fault");return;}
@@ -190,11 +215,12 @@ static void mali_mcu_step(MaliCsf *m,unsigned event){
     }else if(m->phase==MALI_STOP&&!state&&!read32(b+0x700)){
         write32(b+0x28,0);
         write32(b+0x24,CSF_CHANGED);
-        mali_issue(m,MALI_UNMAP);
+        mali_issue(m,fw->queue.vm.root?MALI_UNBIND:MALI_UNMAP);
     }else if(arm_ticks()>=m->due)mali_finish(m,"CSF timeout");
     else{
         if(event&CSF_CHANGED)write32(b+0x28,MALI_FAULT|CSF_CHANGED);
-        if((event&CSF_GLOBAL)&&m->phase!=MALI_STOP)write32(b+0x1008,CSF_GLOBAL);
+        if((event&(CSF_GLOBAL|MALI_GROUP))&&m->phase!=MALI_STOP)
+            write32(b+0x1008,CSF_GLOBAL|(m->phase==MALI_RUN||m->phase==MALI_TERMINATE));
     }
 }
 static void mali_step(MaliCsf *m){
@@ -205,18 +231,24 @@ static void mali_step(MaliCsf *m){
         return;
     }
     uintptr_t b=m->base;
-    if((status&MALI_FAULT)||(read32(b+0x20)&MALI_FAULT)||(read32(b+0x2000)&1)){
+    if((status&MALI_FAULT)||(read32(b+0x20)&MALI_FAULT)||(read32(b+0x2000)&(m->fw.queue.vm.root?3:1))){
         mali_finish(m,"GPU or MMU fault");return;
     }
     if(m->phase>=MALI_BOOT){mali_mcu_step(m,status);return;}
     if(status!=mali_expected(m->phase)||mali_pair(b+0x220)||mali_pair(b+0x160)!=(m->phase!=MALI_DOWN)){
         mali_finish(m,"unexpected cache state");return;
     }
-    if(status==MALI_UPDATED&&((read32(b+0x2428)&1)||
-       mali_pair(b+0x2400)!=(m->phase==MALI_MAP?(uintptr_t)mali_vm(m)->root:0))){
-        mali_finish(m,"AS0 incomplete");return;
+    if(status==MALI_UPDATED||status==MALI_CONTEXT){
+        uintptr_t as=b+(status==MALI_CONTEXT?0x2440:0x2400);
+        uint64_t *root=m->phase==MALI_MAP?mali_vm(m)->root:
+                       m->phase==MALI_BIND?m->fw.queue.vm.root:NULL;
+        if((read32(as+0x28)&1)||mali_pair(as)!=(uintptr_t)root){
+            mali_finish(m,"address space incomplete");return;
+        }
     }
-    if(m->phase==MALI_MAP&&m->fw.vm.root){
+    if(m->phase==MALI_UNBIND)mali_issue(m,MALI_UNMAP);
+    else if(m->phase==MALI_MAP&&m->fw.queue.vm.root)mali_issue(m,MALI_BIND);
+    else if((m->phase==MALI_MAP||m->phase==MALI_BIND)&&m->fw.vm.root){
         if(read32(b+0x700)||read32(b+0x704)||read32(b+0x1000))
             mali_finish(m,"CSF ownership changed");
         else mali_mcu_wait(m,MALI_BOOT);

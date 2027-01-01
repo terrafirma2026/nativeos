@@ -56,6 +56,7 @@ unsigned lab_board_command(const char *s,size_t n,int local){
 #ifdef BOARD_MALI
     if(local&&n==9&&!__builtin_memcmp(s,"gpu check",9))return 73;
     if(local&&n==7&&!__builtin_memcmp(s,"gpu csf",7))return 74;
+    if(local&&n==9&&!__builtin_memcmp(s,"gpu queue",9))return 75;
 #endif
     for(unsigned i=0;i<sizeof reports/sizeof *reports;i++){
         const char *name=reports[i].name;

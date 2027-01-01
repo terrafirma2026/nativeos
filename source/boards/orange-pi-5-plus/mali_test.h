@@ -1,11 +1,11 @@
 // Interrupt-level register model, independent of GPU driver constants.
-static uint64_t mc_walk(uint64_t *root,unsigned bits,uint64_t va){
+static uint64_t mc_mapping(uint64_t *root,unsigned bits,uint64_t va,int ro){
     uint64_t *pt=root;
     for(unsigned shift=bits>39?39:30;shift>=12;shift-=9){
         uint64_t pte=pt[(va>>shift)&511];
         if(!pte)return 0;
         if(shift==12){
-            assert((pte&0xffffffff00000fffull)==0x0060000000000e43ull);
+            assert((pte&0xffffffff00000fffull)==(0x0060000000000e43ull|(ro?128:0)));
             return (pte&0xfffff000)|(va&4095);
         }
         assert((pte&4095)==3&&pte>=(uintptr_t)root+4096&&pte<(uintptr_t)root+8*4096);
@@ -13,6 +13,9 @@ static uint64_t mc_walk(uint64_t *root,unsigned bits,uint64_t va){
     }
     assert(0);
     return 0;
+}
+static uint64_t mc_walk(uint64_t *root,unsigned bits,uint64_t va){
+    return mc_mapping(root,bits,va,0);
 }
 static void mc_tables(void){
     MaliVm v;
@@ -54,7 +57,7 @@ static void mc_complete(unsigned status){
     mali_service();
 }
 static const char *mc_start(void){
-    return mali_begin(&mali,mali_slot,NULL,0);
+    return mali_begin(&mali,mali_slot,NULL,0,0);
 }
 static void mc_stage(unsigned stage){
     memset(mc,0,sizeof mc);mc_updates=0;

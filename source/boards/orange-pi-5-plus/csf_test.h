@@ -7,7 +7,7 @@ static const uint32_t csf_fixture[]={
     0x12345678
 };
 static const char *csf_load(void){
-    return board_csf_start((const void *)csf_fixture,sizeof csf_fixture);
+    return board_csf_start((const void *)csf_fixture,sizeof csf_fixture,0);
 }
 static void csf_job(void){
     assert(mc_route==7&&mc[0x1008/4]==0x80000000);
@@ -49,6 +49,7 @@ static void csf_reset_model(uint64_t before){
     mali_fw_drop(&mali.fw);
     assert(available==before);
 }
+#include "queue_test.h"
 static void check_csf(void){
     assert(lab_board_command("gpu csf",7,1)==74&&!lab_board_command("gpu csf",7,0));
     uint64_t before=available;
@@ -59,14 +60,14 @@ static void check_csf(void){
         uint32_t d[sizeof csf_fixture/4];
         memcpy(d,csf_fixture,sizeof d);d[cases[i][0]]=cases[i][1];
         unsigned writes=mc_writes;
-        assert(strstr(board_csf_start((const void *)d,sizeof d),"layout"));
+        assert(strstr(board_csf_start((const void *)d,sizeof d,0),"layout"));
         assert(!mc_route&&available==before&&mc_writes==writes);
     }
     uint32_t overlap[25];
     memcpy(overlap,csf_fixture,sizeof csf_fixture);
     overlap[4]=92;overlap[9]=92;overlap[10]=96;
     memcpy(overlap+17,overlap+5,24);
-    assert(strstr(board_csf_start((void *)overlap,96),"layout")&&available==before);
+    assert(strstr(board_csf_start((void *)overlap,96,0),"layout")&&available==before);
     uint64_t arena=pages_get(IO_PAGES,1);
     assert(arena&&strstr(csf_load(),"DMA")&&!mc_route&&pages_put(arena));
     mc_fail=124;assert(strstr(csf_load(),"Job IRQ")&&!mc_route&&available==before);mc_fail=0;
@@ -121,5 +122,6 @@ static void check_csf(void){
     unsigned reads=mc_reads;
     assert(mali_irq(124));mali_service();cru[0x908/4]=0;
     assert(mc_reads==reads&&strstr(mali.result,"lost"));csf_reset_model(before);
+    check_queue();
     puts("PASS CSF sections, DMA permissions, boot, ping, stale IRQ, halt, disable and lost power");
 }

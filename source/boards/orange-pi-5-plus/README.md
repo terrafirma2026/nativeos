@@ -92,7 +92,9 @@ For driver development, the local Console accepts `gpu csf`. This runs device co
 
 The [loader](../../drivers/gpu/mali_firmware.h) prepares private DMA pages and maps the sections into GPU address space 0. NativeOS starts the command processor, sends one global ping, requests halt and disables the processor before unmapping. After a confirmed cache flush and power-down it releases the temporary pages. Run `gpu` again to read the result and last successful interface version. An unconfirmed stop keeps the pages reserved until restart.
 
-[Tests](csf_test.h) use synthetic sections and simulated replies, including reversed interrupt order and a stale acknowledgement. They do not execute Arm firmware or submit shaders. Real firmware compatibility is unverified.
+For a stronger check, run `gpu queue` locally with the same file. It needs a second GPU address space and a compute stream. The driver submits a 64-byte stream that increments a counter in DMA memory. Success requires the expected counter, a drained stream, termination and shutdown. A missing completion or device fault stops the check and reserves the DMA pages until restart.
+
+The [queue model](queue_test.h) decodes the stream from the programmed page tables. [Tests](csf_test.h) use synthetic sections and simulated replies, including reversed interrupt order and a stale acknowledgement. They do not execute Arm firmware or submit shaders. Real firmware compatibility is unverified.
 
 ## HDMI input
 

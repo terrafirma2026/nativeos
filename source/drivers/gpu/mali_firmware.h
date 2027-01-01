@@ -1,9 +1,18 @@
 // Valhall command-stream firmware. The caller owns an immutable snapshot.
-// Device addresses stay in AS0. No section is ever executed by the host.
+// AS0 runs the MCU. An optional AS1 holds the GPU command stream and fence.
 #include "mali_mmu.h"
 enum { CSF_SHARED=0x4000000, CSF_PING=1u<<8, CSF_GLOBAL=1u<<31, CSF_CHANGED=1u<<19 };
 typedef struct {
     MaliVm vm;
+    volatile uint32_t *gi,*go,*si,*so;
+    uint64_t *ring;
+    volatile uint64_t *insert,*extract,*fence;
+    unsigned stream,slots;
+} MaliQueue;
+enum { CSF_IO=0x07ffe000, CSF_RING=0x200000, CSF_FENCE=CSF_RING+4096, CSF_BYTES=64 };
+typedef struct {
+    MaliVm vm;
+    MaliQueue queue;
     volatile uint32_t *shared,*in,*out;
     unsigned size,version,ping,boot_seen;
 } MaliFirmware;
@@ -18,7 +27,7 @@ static uint32_t csf_word(const uint8_t *p){
 }
 // Count distinct table pages for the 32-bit MCU on the first pass. The
 // second pass populates the same ranges in one DMA allocation.
-static int csf_sections(MaliFirmware *fw,const uint8_t *data,unsigned size,unsigned bits,unsigned key){
+static int csf_sections(MaliFirmware *fw,const uint8_t *data,unsigned size,unsigned bits,unsigned key,int queue){
     if(size<20||csf_word(data)!=0xc3f13a6e||data[5])return 0;
     unsigned end=csf_word(data+16);
     if(end<20||end>size)return 0;
@@ -67,15 +76,32 @@ static int csf_sections(MaliFirmware *fw,const uint8_t *data,unsigned size,unsig
         if(pass)break;
         tables+=__builtin_popcount(groups);
         if(!shared||!code||tables>IO_PAGES-pages)return 0;
-        dst=arm_dma_pages(key,pages+tables);
+        unsigned extra=0;
+        if(queue){
+            if(!(spans[1]&(1u<<31)))tables++; // AS0 queue I/O, last 8 KiB of shared VA
+            extra=mali_levels(bits)+4;
+            if(tables+extra>IO_PAGES-pages)return 0;
+        }
+        dst=arm_dma_pages(key,pages+tables+extra);
         if(!dst)return 0;
         if(!mali_vm_init(&fw->vm,dst,tables,bits)){arm_dma_free(dst);return 0;}
         dst+=tables*4096;
     }
+    if(queue){
+        MaliQueue *q=&fw->queue;
+        unsigned levels=mali_levels(bits);
+        memset(dst,0,8192);
+        q->insert=(void *)dst;q->extract=(void *)(dst+4096);
+        if(!mali_vm_data(&fw->vm,CSF_IO,dst)||!mali_vm_data(&fw->vm,CSF_IO+4096,dst+4096)||
+           !mali_vm_init(&q->vm,dst+8192,levels,bits))return 0;
+        dst+=(2+levels)*4096;
+        memset(dst,0,8192);
+        q->ring=(void *)dst;q->fence=(void *)(dst+4096);
+        return mali_vm_page(&q->vm,CSF_RING,dst,0,0)&&mali_vm_data(&q->vm,CSF_FENCE,dst+4096);
+    }
     return 1;
 }
-// A boot interrupt publishes firmware VAs, never CPU pointers. Only the
-// global input and output words used here may be accessed by this driver.
+// A boot interrupt publishes firmware VAs, never CPU pointers.
 static int csf_global(MaliFirmware *fw){
     dma_acquire();
     uint32_t version=fw->shared[0],in=fw->shared[2]-CSF_SHARED,out=fw->shared[3]-CSF_SHARED;
@@ -86,13 +112,19 @@ static int csf_global(MaliFirmware *fw){
     fw->version=version;
     return 1;
 }
+static unsigned csf_ping_mask(const MaliFirmware *fw){
+    return CSF_PING|(fw->queue.vm.root?4:0); // also request core allocation
+}
+static void csf_notify(uintptr_t b){
+    dma_release();
+    write32(b+0x80000,1);
+}
 static void csf_request(MaliFirmware *fw,uintptr_t b,int halt){
     unsigned state=fw->version>=0x04010000;
-    unsigned mask=halt?(state?0x7000:1):CSF_PING;
-    unsigned value=halt?(state?0x1000:1):((fw->out[0]^CSF_PING)&CSF_PING);
+    unsigned mask=halt?(state?0x7000:1):csf_ping_mask(fw);
+    unsigned value=halt?(state?0x1000:1):(~fw->out[0]&mask);
     if(!halt)fw->ping=value;
     fw->in[1]=halt&&!state?0:mask;
     fw->in[0]=(fw->in[0]&~mask)|value;
-    dma_release();
-    write32(b+0x80000,1);
+    csf_notify(b);
 }

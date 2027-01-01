@@ -108,16 +108,17 @@ static void write32(uintptr_t addr,uint32_t value){
     }
     if(addr-0xfb000000<sizeof mc){
         unsigned off=addr-0xfb000000;
+        unsigned reg=off>=0x2440?off-64:off;
         assert(off==0x304||off==0x28||off==0x24||off==0x1a0||off==0x1e0||off==0x30||
-               off==0x700||off==0x1004||off==0x1008||off==0x2004||off==0x2008||(off>=0x2400&&off<=0x240c)||
-               off==0x2430||off==0x2434||off==0x2418);
+               off==0x700||off==0x1004||off==0x1008||off==0x2004||off==0x2008||(reg>=0x2400&&reg<=0x240c)||
+               reg==0x2430||reg==0x2434||reg==0x2418);
         mc_writes++;
         if(off==mc_drop)return;
-        if(off==0x2418){
-            assert(value==1&&mc[0x2008/4]==0x10001&&(mc_route&3)==3);
-            assert(!mc[0x2428/4]&&!mc[0x2000/4]);
+        if(reg==0x2418){
+            assert(value==1&&mc[0x2008/4]==(off==reg?0x10001:0x20003)&&(mc_route&3)==3);
+            assert(!mc[(off+16)/4]&&!mc[0x2000/4]);
             mc_updates++;
-            mc[0x2428/4]=1;
+            mc[(off+16)/4]=1;
         }
         if(off==0x24)mc[8]&=~value;
         else if(off==0x1004)mc[0x1000/4]&=~value;

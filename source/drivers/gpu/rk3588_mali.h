@@ -35,12 +35,12 @@ static const char *mali_probe(void){
     if(mali.base)arm_device[mali_slot].driver=reason?NULL:"Mali CSF control";
     return reason;
 }
-const char *board_csf_start(const uint8_t *data,unsigned size){
+const char *board_csf_start(const uint8_t *data,unsigned size,int queue){
     if(mali.due)return "in progress";
     if(!data||!size)return "CSF image unavailable";
     const char *reason=mali_probe();
     if(reason)return reason;
-    const char *result=mali_begin(&mali,mali_slot,data,size);
+    const char *result=mali_begin(&mali,mali_slot,data,size,queue);
     if(!mali.due&&mali.phase!=MALI_FENCED)mali_fw_drop(&mali.fw);
     return result;
 }
