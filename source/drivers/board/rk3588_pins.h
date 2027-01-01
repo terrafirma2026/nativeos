@@ -11,7 +11,7 @@ static uintptr_t rk_gpio(unsigned bank){return 0xfec10000+0x10000*bank;}
 static int rk_gpio_node(const void *dt,unsigned bank){
     char name[]="gpio0";name[4]+=bank;
     int node=fdt_path_offset(dt,name);
-    const fdt32_t *c=rk_cells(dt,node,"clocks",4);
+    const fdt32_t *c=dt_cells(dt,node,"clocks",4);
     return c&&rk_clock_source(c[0])&&fdt32_to_cpu(c[1])==113+2*bank&&
            !fdt_node_check_compatible(dt,node,"rockchip,gpio-bank")&&
            rk_window(dt,node,0,rk_gpio(bank),0x7c);

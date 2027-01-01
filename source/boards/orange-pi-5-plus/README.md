@@ -189,6 +189,12 @@ The [HDMI audio driver](../../drivers/audio/rk3588_hdmi.h) needs an enabled HDMI
 
 Input uses the same [PL330 ring and level meter](../../drivers/audio/rk3588.h) as the microphones. DMA completions drive the receiver clock adjustment. A lost video stream, unsupported sample rate, FIFO error or missing completion ends capture. The meter does not record a file or play audio through the speakers. [Register tests](hdmi_audio_test.h) simulate enabled wiring. Actual audio levels and clock tracking still need a board test.
 
+## Analog buttons and sensors
+
+Run `sensors` in Console or over SSH to see the thermal channels, requested fan duty and the state and press count of Mask ROM and Recovery. Reading the report leaves fan control and interrupt settings alone. Holding either button at startup sets its initial state without counting a press. NativeOS assigns neither button a reset or boot action.
+
+The [input driver](../../drivers/input/adc_keys.h) accepts one button per declared analog channel. The [RK3588 SARADC driver](../../drivers/board/rk3588_saradc.h) programs hardware scanning, debounce and threshold interrupts. Holding a button needs no CPU polling. [Simulated tests](adc_test.h) cover both device trees, simultaneous presses, held keys and failed setup. Physical voltages and debounce timing still need board validation.
+
 ## Temperature and cooling
 
 Settings and Task Manager show the hottest valid package or CPU cluster reading. The [TSADC driver](../../drivers/board/rk3588_thermal.h) uses all seven channels for cooling, including the GPU and NPU. It reads firmware-owned automatic sensors without changing their shutdown policy. On a cold start it requires a supported device-tree shutdown route before starting conversions.

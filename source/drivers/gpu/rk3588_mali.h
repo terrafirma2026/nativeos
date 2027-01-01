@@ -17,7 +17,7 @@ static void mali_discover(const void *dt){
     mali_slot=arm_count;
     device("Mali-G610",b,0x030200,irq,NULL);
     unsigned job=named_spi(dt,n,"job");
-    const fdt32_t *c=rk_cells(dt,n,"clocks",6);
+    const fdt32_t *c=dt_cells(dt,n,"clocks",6);
     if(!rk_window(dt,n,0,0xfb000000,0x200000)||!rk_domain(dt,n,RK_GPU)||
        fdt_node_check_compatible(dt,n,"arm,mali-valhall-csf")||!c||
        job!=124||mmu!=125||irq!=126)return;

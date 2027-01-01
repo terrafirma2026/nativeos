@@ -20,7 +20,7 @@ static void rk_pci_discover(const void *dt){
         uintptr_t base=reg_address(dt,n,0);
         if(!base)continue;
         device("PCIe",base,0x060400,spi(dt,n),NULL);
-        const fdt32_t *domain=rk_cells(dt,n,"linux,pci-domain",1);
+        const fdt32_t *domain=dt_cells(dt,n,"linux,pci-domain",1);
         if(!domain)continue;
         unsigned d=fdt32_to_cpu(*domain);
         if(d<sizeof rk_bus/sizeof *rk_bus)rk_bus[d]=rk_bus[d]?-1:n;
@@ -42,7 +42,7 @@ static int rk_direct_dma(const void *dt,int n,unsigned rid){
            !(read32(smmu+0x44)&0x80100000);
 }
 static int rk_port(const void *dt,int n,unsigned domain,DwPort *port){
-    const fdt32_t *bus=rk_cells(dt,n,"bus-range",2);
+    const fdt32_t *bus=dt_cells(dt,n,"bus-range",2);
     unsigned first=domain*16;
     if(!bus||fdt32_to_cpu(bus[0])!=first||fdt32_to_cpu(bus[1])!=first+15)return 0;
     port->buses=first|((first+1)<<8)|((first+15)<<16);

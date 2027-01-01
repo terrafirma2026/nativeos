@@ -18,11 +18,11 @@ static int rk_power_bind(RkPower *p,const void *dt,unsigned id){
     *p=(RkPower){0};
     if(!rk.pmu||!rk.cru||parent<0||(id!=RK_VOP&&id!=RK_VO1))return 0;
     fdt_for_each_subnode(n,dt,parent){
-        if(!enabled_node(dt,n)||!rk_cells(dt,n,"reg",1)||prop(dt,n,"reg")!=id)continue;
+        if(!enabled_node(dt,n)||!dt_cells(dt,n,"reg",1)||prop(dt,n,"reg")!=id)continue;
         if(node>=0)return 0;
         node=n;
     }
-    const fdt32_t *c=rk_cells(dt,node,"clocks",2*count);
+    const fdt32_t *c=dt_cells(dt,node,"clocks",2*count);
     if(!c||fdt_getprop(dt,node,"domain-supply",NULL)||fdt_getprop(dt,node,"power-domains",NULL))return 0;
     unsigned found=0;
     for(unsigned i=0;i<count;i++,c+=2){

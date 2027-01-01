@@ -11,7 +11,7 @@ static int rk_gpio_v2(uintptr_t base){
 // Require the declared controller and pin. Only simple active-high
 // and active-low lines are usable here. Never drive an open-drain pad.
 static int rk_gpio_flags(const void *dt,int node,const char *key,unsigned bank,unsigned pin){
-    const fdt32_t *p=rk_cells(dt,node,key,3);
+    const fdt32_t *p=dt_cells(dt,node,key,3);
     if(!p||fdt32_to_cpu(p[1])!=pin||fdt32_to_cpu(p[2])>1||!rk_gpio_node(dt,bank))return -1;
     int b=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(p[0]));
     char name[]="gpio0";name[4]+=bank;

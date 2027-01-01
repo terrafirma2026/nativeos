@@ -74,13 +74,8 @@ static int rk_clocks(unsigned gate,unsigned bits){
 static void rk_bits(uintptr_t reg,unsigned mask,unsigned value){
     write32(reg,mask<<16|value);
 }
-static const fdt32_t *rk_cells(const void *dt,int n,const char *key,unsigned count){
-    int len;
-    const fdt32_t *p=n>=0?fdt_getprop(dt,n,key,&len):NULL;
-    return p&&len==4*count?p:NULL;
-}
 static int rk_domain(const void *dt,int n,unsigned domain){
-    const fdt32_t *pd=rk_cells(dt,n,"power-domains",2);
+    const fdt32_t *pd=dt_cells(dt,n,"power-domains",2);
     return rk.power_id&&pd&&fdt32_to_cpu(pd[0])==rk.power_id&&fdt32_to_cpu(pd[1])==domain;
 }
 static inline int rk_ready(const void *dt,int n,unsigned domain){

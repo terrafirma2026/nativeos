@@ -28,7 +28,7 @@ static void ddc_discover(const void *dt,int n,unsigned i,uintptr_t base){
     unsigned irq=named_spi(dt,n,"main");
     if(irq!=204+4*i||!rk_domain(dt,n,RK_VO1)||!rk_window(dt,n,0,base,DDC_CLEAR+4)||
        !rk_window(dt,vo,0,0xfd5a8000,0x28)||!rk_window(dt,io,0,0xfd5f0000,0x8094))return;
-    const fdt32_t *clk=rk_cells(dt,n,"clocks",12);
+    const fdt32_t *clk=dt_cells(dt,n,"clocks",12);
     if(!clk||clk[0]!=clk[4]||fdt32_to_cpu(clk[1])!=528+3*i||
        fdt32_to_cpu(clk[5])!=530+3*i||fdt_stringlist_search(dt,n,"clock-names","ref")!=2)return;
     if(!rk_clock_source(clk[0]))return;

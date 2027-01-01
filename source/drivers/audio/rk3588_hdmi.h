@@ -22,7 +22,7 @@ static int hdmi_card(const void *dt,unsigned i,int s,int h){
 }
 static void hdmi_audio_attach(const void *dt){
     int d=fdt_path_offset(dt,"/dma-controller@fed10000");
-    const fdt32_t *dc=rk_cells(dt,d,"clocks",2);
+    const fdt32_t *dc=dt_cells(dt,d,"clocks",2);
     if(!dc||!rk_window(dt,d,0,DMAC2,0x1000)||fdt_node_check_compatible(dt,d,"arm,pl330")||
        !rk_clock_source(dc[0])||fdt32_to_cpu(dc[1])!=112||spi_at(dt,d,0)!=122||spi_at(dt,d,1)!=123||
        !fdt_getprop(dt,d,"arm,pl330-periph-burst",NULL)||fdt_getprop(dt,d,"iommus",NULL)||
@@ -49,8 +49,8 @@ static void hdmi_audio_attach(const void *dt){
         device(links[i].name,port,0x040100,spi(dt,s),NULL);
         int h=in?fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-hdmirx-ctrler"):
                  fdt_path_offset(dt,links[i].codec);
-        const fdt32_t *map=rk_cells(dt,s,"dmas",2),*c=rk_cells(dt,s,"clocks",6);
-        const fdt32_t *hc=rk_cells(dt,h,"clocks",in?14:12);
+        const fdt32_t *map=dt_cells(dt,s,"dmas",2),*c=dt_cells(dt,s,"clocks",6);
+        const fdt32_t *hc=dt_cells(dt,h,"clocks",in?14:12);
         unsigned k=in?2:6;
         if(!map||!c||!hc||!rk_clock_source(hc[k])||fdt32_to_cpu(hc[k+1])!=(in?526:links[i].mclk)||
            !rk_clock_source(c[0])||c[2]!=c[0]||c[4]!=c[0]||c[1]!=c[3]||

@@ -79,6 +79,9 @@ static void sample_workers(uint64_t elapsed){
 }
 #include "ui/adapters/usb.h"
 static int ui_diagnostic(unsigned code,unsigned char *buf,unsigned cap){
+#ifdef BOARD_SENSORS
+    if(code==7)return board_sensor_report(buf,cap);
+#endif
 #ifdef BOARD_MALI
     if(code==78)return copy_text((char *)buf,cap,board_mali_stop())-(char *)buf;
     if(code>=74&&code<=77)return copy_text((char *)buf,cap,board_csf_command(code-74))-(char *)buf;

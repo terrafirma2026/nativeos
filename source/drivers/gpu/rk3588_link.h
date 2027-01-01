@@ -9,13 +9,13 @@ static unsigned hdptx_common(unsigned i){return i?1:0x1000;}
 static void hdptx_discover(const void *dt,int n,unsigned i){
     hdptx[i]=0;
     hdptx_resets&=~(1u<<i);
-    const fdt32_t *phys=rk_cells(dt,n,"phys",1);
+    const fdt32_t *phys=dt_cells(dt,n,"phys",1);
     if(!phys)return;
     int p=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(*phys));
     if(!rk_window(dt,p,0,0xfed60000+0x10000*i,0x220)||
        fdt_node_check_compatible(dt,p,"rockchip,rk3588-hdptx-phy"))return;
     int grf=fdt_node_offset_by_phandle(dt,prop(dt,p,"rockchip,grf"));
-    const fdt32_t *clk=rk_cells(dt,p,"clocks",4);
+    const fdt32_t *clk=dt_cells(dt,p,"clocks",4);
     if(!clk||!rk_clock_source(clk[0])||clk[0]!=clk[2]||fdt32_to_cpu(clk[1])!=672||
        fdt32_to_cpu(clk[3])!=596+i||!rk_window(dt,grf,0,hdptx_grf(i),0x84))return;
     hdptx[i]=0xfed60000+0x10000*i;

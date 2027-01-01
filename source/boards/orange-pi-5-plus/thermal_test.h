@@ -69,7 +69,13 @@ static void check_thermal(void *dt){
     assert(pwm[2]==1200&&thermal.armed==328);
     now+=500;
     assert(arm_temperature()==56&&pwm[2]==330);
-    unsigned writes=pwm_writes;
+    unsigned writes=pwm_writes,programmed=sensor_writes,armed=thermal.armed,enabled=ts[5];
+    unsigned char msg[384]={0};
+    unsigned bytes=board_sensor_report(msg,sizeof msg);
+    assert(bytes<sizeof msg&&strstr((char *)msg,"Big 2-3 56 C"));
+    assert(strstr((char *)msg,"NPU 25 C")&&strstr((char *)msg,"Fan PWM 28%"));
+    assert(strstr((char *)msg,"Analog buttons unavailable"));
+    assert(sensor_writes==programmed&&pwm_writes==writes&&thermal.armed==armed&&ts[5]==enabled);
     values[2]=316;
     arm_temperature();
     assert(pwm_writes==writes&&thermal.level==1);

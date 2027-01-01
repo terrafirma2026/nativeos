@@ -1,7 +1,7 @@
 // Firmware owns PHY setup, VBUS and USB-C role negotiation. Prove the
 // controller bus is live before reading even the DesignWare ID register.
 static unsigned rk_usb_phy(const void *dt,int n,unsigned port){
-    const fdt32_t *p=rk_cells(dt,n,"phys",port==2?2:3);
+    const fdt32_t *p=dt_cells(dt,n,"phys",port==2?2:3);
     unsigned pipe=port==2?0:1;
     if(!p||fdt32_to_cpu(p[pipe+1])!=4)return 0;
     int phy=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(p[pipe]));
@@ -42,8 +42,8 @@ static unsigned rk_usb_roles(const void *dt,int n,uintptr_t base,unsigned irq){
         port?0:match(dt,n,"dr_mode","otg")?D3_HOST|D3_DEVICE:
         match(dt,n,"dr_mode","peripheral")?D3_DEVICE:0;
     if(!roles)return 0;
-    const fdt32_t *clk=rk_cells(dt,n,"clocks",port==2?10:6);
-    const fdt32_t *reset=rk_cells(dt,n,"resets",2);
+    const fdt32_t *clk=dt_cells(dt,n,"clocks",port==2?10:6);
+    const fdt32_t *reset=dt_cells(dt,n,"resets",2);
     if(!clk||!reset||reset[0]!=clk[0]||fdt32_to_cpu(reset[1])!=(port==2?308:338+port))return 0;
     if(!rk_clock_source(clk[0]))return 0;
     static const uint16_t ids[][5]={{404,403,402},{407,406,405},{362,361,360,363,370}};

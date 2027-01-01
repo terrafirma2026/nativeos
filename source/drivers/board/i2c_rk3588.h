@@ -6,7 +6,7 @@
 // already be routed, or both available as inputs with interrupts off.
 static int i2c6_pins(const void *dt,int node){
     int group=fdt_node_offset_by_phandle(dt,prop(dt,node,"pinctrl-0"));
-    const fdt32_t *pins=rk_cells(dt,group,"rockchip,pins",8);
+    const fdt32_t *pins=dt_cells(dt,group,"rockchip,pins",8);
     int n=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-ioc");
     uintptr_t io=rk_window(dt,n,0,0xfd5f0000,0x801c);
     if(!io||!pins)return 0;
@@ -42,7 +42,7 @@ static int i2c6_pins(const void *dt,int node){
 static unsigned rk_i2c_open(const void *dt,int node,RkI2c *bus){
     unsigned i=bus->base==0xfec90000;
     if((!i&&bus->base!=0xfec80000)||bus->irq!=355+i)return 0;
-    const fdt32_t *clks=rk_cells(dt,node,"clocks",4);
+    const fdt32_t *clks=dt_cells(dt,node,"clocks",4);
     unsigned rate=prop(dt,node,"clock-frequency"),pbit=8192u<<i,bit=32u<<i;
     if(!clks||!rk_clock_source(clks[0])||clks[0]!=clks[2]||fdt32_to_cpu(clks[1])!=136+i||
        fdt32_to_cpu(clks[3])!=128+i||(rate&&rate<100000)||!rk_clocks(1,2)||

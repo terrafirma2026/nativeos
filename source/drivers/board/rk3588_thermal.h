@@ -26,14 +26,14 @@ static unsigned ts_code(unsigned milli){
 }
 
 static int cooling_steps(const void *dt,int n,int sensor){
-    const fdt32_t *levels=rk_cells(dt,n,"cooling-levels",5);
+    const fdt32_t *levels=dt_cells(dt,n,"cooling-levels",5);
     int zone=fdt_path_offset(dt,"/thermal-zones/package-thermal");
-    const fdt32_t *id=rk_cells(dt,zone,"thermal-sensors",2);
+    const fdt32_t *id=dt_cells(dt,zone,"thermal-sensors",2);
     if(!id||!id[0]||id[1]||fdt32_to_cpu(id[0])!=fdt_get_phandle(dt,sensor)||!levels||levels[0])return 0;
     int maps=fdt_subnode_offset(dt,zone,"cooling-maps"),map;
     unsigned count=0;
     fdt_for_each_subnode(map,dt,maps){
-        const fdt32_t *dev=rk_cells(dt,map,"cooling-device",3);
+        const fdt32_t *dev=dt_cells(dt,map,"cooling-device",3);
         if(!dev||!dev[0]||fdt32_to_cpu(dev[0])!=fdt_get_phandle(dt,n))continue;
         int trip=fdt_node_offset_by_phandle(dt,prop(dt,map,"trip"));
         unsigned high=prop(dt,trip,"temperature"),hyst=prop(dt,trip,"hysteresis");
@@ -52,7 +52,7 @@ static int cooling_steps(const void *dt,int n,int sensor){
 
 static void fan_discover(const void *dt,int sensor){
     int n=fdt_node_offset_by_compatible(dt,-1,"pwm-fan");
-    const fdt32_t *p=rk_cells(dt,n,"pwms",4);
+    const fdt32_t *p=dt_cells(dt,n,"pwms",4);
     if(!enabled_node(dt,n)||!p||p[1]||p[3]||arm_count>=ARM_DEVICES)return;
     int pwm=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(p[0]));
     uintptr_t base=rk_window(dt,pwm,0,0xfd8b0030,16);
@@ -79,11 +79,14 @@ static int thermal_irq(unsigned id){
     thermal.pending=1;
     return 1;
 }
+static inline unsigned ts_raw(unsigned i){
+    return read32(thermal.base+0x2c+4*i)&511;
+}
 unsigned arm_temperature(void){
     if(!thermal.base)return 0;
     unsigned hottest=0,cpu=0,invalid=0;
     for(unsigned i=0;i<TS_CHANNELS;i++)if(thermal.sources&(1u<<i)){
-        unsigned code=read32(thermal.base+0x2c+i*4)&511;
+        unsigned code=ts_raw(i);
         if(code<215||code>395){invalid=1;continue;}
         if(code>hottest)hottest=code;
         if(i<4&&code>cpu)cpu=code;
@@ -111,8 +114,8 @@ static void thermal_dispatch(void){
 // Start only an idle controller with an explicit board shutdown policy.
 // Firmware-owned auto mode is read-only, including its comparator routing.
 static int ts_cold(const void *dt,int n,uintptr_t b){
-    const fdt32_t *mode=rk_cells(dt,n,"rockchip,hw-tshut-mode",1);
-    const fdt32_t *pol=rk_cells(dt,n,"rockchip,hw-tshut-polarity",1);
+    const fdt32_t *mode=dt_cells(dt,n,"rockchip,hw-tshut-mode",1);
+    const fdt32_t *pol=dt_cells(dt,n,"rockchip,hw-tshut-polarity",1);
     unsigned limit=ts_code(prop(dt,n,"rockchip,hw-tshut-temp"));
     if(!mode||*mode||!pol||*pol||!limit||prop(dt,n,"assigned-clock-rates")!=2000000||
        read32(b+0x0c)||read32(b+0x14)||read32(b+0x18)||read32(b+0x1c))return 0;

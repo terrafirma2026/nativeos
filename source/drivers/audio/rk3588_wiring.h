@@ -12,7 +12,7 @@ static int mic_pair(const void *dt,int node,const char *name,const char *left,co
 }
 static unsigned audio_inputs(const void *dt,int node){
     int sound=fdt_path_offset(dt,"/sound");
-    const fdt32_t *resets=rk_cells(dt,node,"resets",4);
+    const fdt32_t *resets=dt_cells(dt,node,"resets",4);
     if(!(au.dma.requests&2)||(read32(rk.cru+0xa1c)&0x400)||!resets||
        !rk_clock_source(resets[0])||resets[0]!=resets[2]||
        fdt32_to_cpu(resets[1])!=42||fdt32_to_cpu(resets[3])!=43||
@@ -36,9 +36,9 @@ static int audio_wired(const void *dt,int node,int bus,int dma){
        !fdt_get_phandle(dt,cpu)||prop(dt,n,"simple-audio-card,frame-master")!=fdt_get_phandle(dt,cpu)||
        prop(dt,n,"simple-audio-card,bitclock-master")!=fdt_get_phandle(dt,cpu))return 0;
     int codec=fdt_node_offset_by_phandle(dt,prop(dt,client,"sound-dai"));
-    const fdt32_t *pins=rk_cells(dt,n,"simple-audio-card,aux-devs",2);
-    const fdt32_t *clk=rk_cells(dt,codec,"clocks",2),*dma_clk=rk_cells(dt,dma,"clocks",2);
-    const fdt32_t *clocks=rk_cells(dt,node,"clocks",6),*map=rk_cells(dt,node,"dmas",4);
+    const fdt32_t *pins=dt_cells(dt,n,"simple-audio-card,aux-devs",2);
+    const fdt32_t *clk=dt_cells(dt,codec,"clocks",2),*dma_clk=dt_cells(dt,dma,"clocks",2);
+    const fdt32_t *clocks=dt_cells(dt,node,"clocks",6),*map=dt_cells(dt,node,"dmas",4);
     int grf=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-sys-grf");
     return rk_window(dt,grf,0,0xfd58c000,0x31c)&&pins&&
         audio_amp(dt,pins[0],16)&&audio_amp(dt,pins[1],7)&&

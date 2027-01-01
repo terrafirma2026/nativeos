@@ -16,6 +16,8 @@ static RkBoard hw;
 #include "drivers/board/rk3588_led.h"
 #include "drivers/audio/rk3588.h"
 #include "drivers/board/rk3588_thermal.h"
+#include "drivers/board/rk3588_saradc.h"
+#include "services/reports/rk3588_sensors.h"
 #include "drivers/gpu/rk3588_planes.h"
 #include "drivers/gpu/rk3588_rga.h"
 #include "drivers/gpu/rk3588_mali.h"
@@ -40,6 +42,7 @@ static inline int board_pending(void){return d3_pending()||hdmi_pending()||mali.
 static inline uint64_t board_deadline(uint64_t due){
     if(d3.due&&d3.due<due)due=d3.due;
     if(au.due&&au.due<due)due=au.due;
+    if(sar.due&&sar.due<due)due=sar.due;
     if(sense_due&&sense_due<due)due=sense_due;
     if(mali.due&&mali.due<due)due=mali.due;
     return hdmi_deadline(arm_net_deadline(rtl_deadline(due)));
@@ -50,6 +53,7 @@ static inline void board_dispatch(void){
     rtl_step();
     if(thermal.pending)thermal_dispatch();
     if(mali.due)mali_service();
+    if(sar.due)sar_start();
     if(sense_due)rk_sense_step();
     hdmi_service();
     if(au.due)audio_step(); // Consume cable changes before finishing a period.
@@ -75,7 +79,7 @@ static inline void virt_irq_trace(unsigned id){
 }
 #endif
 static inline void board_irq(unsigned id){
-    if(d3_irq(id)||ir_irq(id)||rk_sense_irq(id)||audio_irq(id)||card_irq(id)||arm_nvme_irq(id)||hdmi_irq(id)||thermal_irq(id)||mali_irq(id)||rk_rng_irq(id))return;
+    if(d3_irq(id)||ir_irq(id)||rk_sense_irq(id)||audio_irq(id)||card_irq(id)||arm_nvme_irq(id)||hdmi_irq(id)||thermal_irq(id)||sar_irq(id)||mali_irq(id)||rk_rng_irq(id))return;
     if(!rk_i2c_irq(&rtc_bus,id)&&!rtl_irq(id)&&!rga_irq(id)&&!ehci_irq(id)&&!ohci_irq(id))usb_host_irq(id);
 }
 #include "../../boot/arm64/events.h"
@@ -128,6 +132,7 @@ static void board_start(const void *dt){
     hdmi_audio_attach(dt);
     jack_attach(dt);
     led_attach(dt);
+    sar_attach(dt);
     if(hw.fb.pixels)device("Framebuffer",(uintptr_t)hw.fb.pixels,0x030000,0,"SimpleFB");
     __asm__ volatile("dsb sy; msr daifclr,#2; isb":::"memory");
     ArmBoard board={hw.fb,hw.ram,mask,{workspace,disk_id}};

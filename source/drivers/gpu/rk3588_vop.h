@@ -24,14 +24,14 @@ static int vop_wired(const void *dt,int n,unsigned i){
     int ports=fdt_subnode_offset(dt,n,"ports");
     int vp=fdt_subnode_offset(dt,ports,i?"port@1":"port@0");
     int out=fdt_subnode_offset(dt,vp,i?"endpoint@8":"endpoint@2");
-    if(!enabled_node(dt,ports)||!enabled_node(dt,vp)||!enabled_node(dt,out)||!rk_cells(dt,vp,"reg",1)||
+    if(!enabled_node(dt,ports)||!enabled_node(dt,vp)||!enabled_node(dt,out)||!dt_cells(dt,vp,"reg",1)||
        prop(dt,vp,"reg")!=i||prop(dt,out,"reg")!=(i?8:2))return 0;
     int in=fdt_node_offset_by_phandle(dt,prop(dt,out,"remote-endpoint"));
     if(!enabled_node(dt,in)||!fdt_get_phandle(dt,out)||
        prop(dt,in,"remote-endpoint")!=fdt_get_phandle(dt,out))return 0;
     int sink=fdt_parent_offset(dt,in),group=fdt_parent_offset(dt,sink);
     int tx=fdt_parent_offset(dt,group);
-    if(!enabled_node(dt,sink)||!enabled_node(dt,group)||!rk_cells(dt,sink,"reg",1)||prop(dt,sink,"reg")||
+    if(!enabled_node(dt,sink)||!enabled_node(dt,group)||!dt_cells(dt,sink,"reg",1)||prop(dt,sink,"reg")||
        !rk_window(dt,tx,0,0xfde80000+0x20000*i,0x3030)||
        fdt_node_check_compatible(dt,tx,"rockchip,rk3588-dw-hdmi-qp"))return 0;
     int count;

@@ -3,6 +3,11 @@
 #include <libfdt.h>
 #include <string.h>
 #include "../../drivers/storage/arm.h"
+static inline const fdt32_t *dt_cells(const void *dt,int n,const char *key,unsigned count){
+    int len;
+    const fdt32_t *p=n>=0?fdt_getprop(dt,n,key,&len):NULL;
+    return p&&len==4*count?p:NULL;
+}
 static uint64_t cells(const fdt32_t *p,int n){
     return n==2?((uint64_t)fdt32_to_cpu(p[0])<<32)|fdt32_to_cpu(p[1]):fdt32_to_cpu(p[0]);
 }

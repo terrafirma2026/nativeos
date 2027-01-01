@@ -7,8 +7,8 @@ static int rk_usb2_ready(const void *dt,unsigned i,RkUsbPort high,RkUsbPort full
     if(arm_device[full.slot].irq!=248+3*i||!rk_window(dt,node,0,base,0x90)||
        !rk_ready(dt,node,RK_USB)||fdt_getprop(dt,node,"iommus",NULL))return 0;
     uintptr_t cap=rk_window(dt,eh,0,base-0x40000,0x100);
-    const fdt32_t *clk=rk_cells(dt,node,"clocks",7),*phy=rk_cells(dt,node,"phys",1);
-    const fdt32_t *pair=rk_cells(dt,eh,"phys",1),*bus=rk_cells(dt,eh,"clocks",7);
+    const fdt32_t *clk=dt_cells(dt,node,"clocks",7),*phy=dt_cells(dt,node,"phys",1);
+    const fdt32_t *pair=dt_cells(dt,eh,"phys",1),*bus=dt_cells(dt,eh,"clocks",7);
     if(!cap||!rk_domain(dt,eh,RK_USB)||!clk||!phy||!pair||*pair!=*phy||!bus||memcmp(bus,clk,28)||
        !rk_clock_source(clk[0])||
        clk[0]!=clk[2]||clk[0]!=clk[4]||fdt32_to_cpu(clk[1])!=398+2*i||

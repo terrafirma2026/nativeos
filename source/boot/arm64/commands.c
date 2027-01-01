@@ -4,7 +4,7 @@
 #include "services/reports/format.h"
 #include "network/host.h"
 
-enum { STATUS=PLATFORM,NET,IRQ,GRAPHICS };
+enum { STATUS=PLATFORM,NET,IRQ,GRAPHICS,SENSORS };
 void console_parse(Command *c,const char *line,unsigned n){
     Span s={line,n};
     if(common_args(c,s)){
@@ -12,6 +12,9 @@ void console_parse(Command *c,const char *line,unsigned n){
         return;
     }
     if(IS(s,"gpu"))c->kind=GRAPHICS;
+#ifdef BOARD_SENSORS
+    else if(IS(s,"sensors"))c->kind=SENSORS;
+#endif
     else if(IS(s,"status"))c->kind=STATUS;
     else if(IS(s,"net"))c->kind=NET;
     else if(IS(s,"irq"))c->kind=IRQ;
@@ -23,7 +26,14 @@ int console_step(Command *c,const uint8_t *line,unsigned len,uint8_t *out){
     Report text={out,0,8192},*r=&text;
     switch(c->kind){
     case FILES:return file_step(c,line,len,out);
-    case HELP:SAY("status net irq gpu help exit | cores | core ID status/start/start fir/benchmark/stop | ls cat write save | SFTP");break;
+#ifdef BOARD_SENSORS
+    case SENSORS:r->n=board_sensor_report(out,r->cap);break;
+#endif
+    case HELP:
+#ifdef BOARD_SENSORS
+        SAY("sensors ");
+#endif
+        SAY("status net irq gpu help exit | cores | core ID status/start/start fir/benchmark/stop | ls cat write save | SFTP");break;
     case ALL:case CPU:
         if(c->arg>=ARM_CPUS||(!c->arg&&c->op)){SAY("Use cores to list available workers.");c->status=2;break;}
         if(c->op&&!arm_work(c->arg,c->op)){SAY("Worker busy or unavailable");c->status=1;break;}

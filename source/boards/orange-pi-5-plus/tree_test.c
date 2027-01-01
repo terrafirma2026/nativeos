@@ -7,6 +7,7 @@
 static RkBoard hw;
 static unsigned arm_count;
 static struct {unsigned irq,id;uintptr_t base;const char *name,*driver;} arm_device[ARM_DEVICES];
+static uint32_t analog[0x164/4],adc_route,adc_access,adc_writes;
 static uint32_t grf[1024],gpio[64],display_regs[0x8000/4],pmu[256],cru[1024];
 static unsigned video_writes,video_reads,vop_grf,drop_pin;
 static uint32_t mc[0x2800/4];
@@ -46,6 +47,11 @@ static uint32_t *mock_reg(uintptr_t addr){
         if(offset<16)return &usb2_grf[i][offset/4];
     }
     assert(!(addr&3));
+    if(addr-0xfec10000<sizeof analog){
+        assert(!(cru[0x82c/4]&0x4000)&&!(cru[0xa2c/4]&0x4000));
+        adc_access++;
+        return analog+(addr-0xfec10000)/4;
+    }
     if(addr-0xfec90000<sizeof i2c7){
         assert(!(cru[0x828/4]&16384)&&!(cru[0x82c/4]&64));
         return i2c7+(addr-0xfec90000)/4;
@@ -173,6 +179,20 @@ static void write32(uintptr_t addr,uint32_t value){
     }
     uint32_t *r=mock_reg(addr),mask=value>>16;
     if(addr==drop_pad)return;
+    if(addr-0xfec10000<sizeof analog){
+        unsigned off=addr-0xfec10000;
+        assert(!(cru[0x82c/4]&0xc000)&&adc_route);
+        adc_writes++;
+        if(off==0x114||off==0x118){*r&=~value;return;}
+        if(off==0){
+            assert(value==0x3ff0050&&analog[0x160/4]);
+            *r=64;analog[0x10c/4]=1;return;
+        }
+        if(off!=0x98&&off!=0x9c&&off!=0x160){
+            assert(off==4||off==12||off==0x94||off==0x14||off==0x18||off==0x54||off==0x58);
+            *r=value;return;
+        }
+    }
     if(addr>=0xfddf0000&&addr<0xfddf8000){
         if((addr&0xff)==0x14){r[1]&=~((value&0x40004)>>1);value&=~0x40004u;}
         *r=value;return;
@@ -310,6 +330,7 @@ static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,con
 volatile uint64_t usb_irqs;
 static int route_fail,ir_route,sense_routes;
 static int gic_route(unsigned id,int on){if(route_fail)return 0;
+    if(id==430){adc_route=on;return 1;}
     if(id==310){sense_routes+=on?1:-1;return 1;}
     if(id==122||id==123||(id>=217&&id<=219)){
         unsigned bit=id>=217?4:1u<<(id-122);
@@ -384,6 +405,9 @@ unsigned ohci_count;
 #include "drivers/gpu/rk3588_hdmi.h"
 #include "drivers/board/rk3588_thermal.h"
 #include "thermal_test.h"
+#include "drivers/board/rk3588_saradc.h"
+#include "services/reports/rk3588_sensors.h"
+#include "adc_test.h"
 #include "ir_test.h"
 static void check_capture(void);
 static void check_hdmi_audio(void *dt);
@@ -446,10 +470,10 @@ static void check_hdmi(void *dt){
     check_rx(dt);
     // Invalid pin metadata must not grant permission to change a GPIO.
     int tx=fdt_path_offset(dt,"/hdmi@fde80000");
-    const fdt32_t *ph=rk_cells(dt,tx,"pinctrl-0",4);
+    const fdt32_t *ph=dt_cells(dt,tx,"pinctrl-0",4);
     assert(ph&&rk_pins_declared(dt,tx,ddc_pins));
     int scl=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(ph[2]));
-    const fdt32_t *entry=rk_cells(dt,scl,"rockchip,pins",4);
+    const fdt32_t *entry=dt_cells(dt,scl,"rockchip,pins",4);
     int cfg=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(entry[3]));
     assert(prop(dt,cfg,"drive-strength")==5);
     assert(!fdt_setprop_inplace_u32(dt,cfg,"drive-strength",7));
@@ -601,6 +625,7 @@ int main(int argc,char **argv){
     assert(!rk_domain(dt,tx0,RK_VO1));
     rk.power_id=owner;
     assert(!rk_powered(0));
+    check_adc(dt);
     check_audio(dt);
     check_ir(dt);
     check_hdmi(dt);
@@ -684,6 +709,7 @@ int main(int argc,char **argv){
         check_mali(dt);
         check_rtc(dt);
         check_rng(dt);
+        check_adc(dt);
         check_audio(dt);
         check_ir(dt);
         hdmi_discover(dt);hdmi_start();rx_attach(dt);

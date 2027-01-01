@@ -20,8 +20,8 @@ static void rga_discover(const void *dt){
     rga.slot=arm_count;
     unsigned irq=spi(dt,n);
     device("RGA2 raster accelerator",b,0x038000,irq,NULL);
-    const fdt32_t *clock=rk_cells(dt,n,"clocks",6);
-    const fdt32_t *reset=rk_cells(dt,n,"resets",6);
+    const fdt32_t *clock=dt_cells(dt,n,"clocks",6);
+    const fdt32_t *reset=dt_cells(dt,n,"resets",6);
     if(irq!=148||!clock||!reset||!rk_domain(dt,n,RK_VDPU)||
        fdt_getprop(dt,n,"iommus",NULL))return;
     if(!rk_clock_source(clock[0]))return;
