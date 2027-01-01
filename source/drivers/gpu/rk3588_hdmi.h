@@ -160,7 +160,7 @@ static uint64_t hdmi_deadline(uint64_t due){
     return ddc_next&&ddc_next<due?ddc_next:due;
 }
 static inline int hdmi_pending(void){
-    return ddc_pending||vop.work||rx.event||shot.result;
+    return ddc_pending||vop.work||rx.event||shot.result||shot.posted;
 }
 static void hdmi_resume(void){
     uint64_t now=arm_ticks();
@@ -183,5 +183,5 @@ static void hdmi_service(void){
     if(hdmi_due)hdmi_dispatch();
     if(ddc_pending||ddc_next)ddc_dispatch();
     if(vop.work||vop.due)vop_service();
-    if(rx.event||rx.due||shot.result)rx_dispatch();
+    if(rx.event||rx.due||shot.result||shot.posted)rx_dispatch();
 }

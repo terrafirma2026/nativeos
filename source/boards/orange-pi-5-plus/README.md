@@ -146,7 +146,7 @@ The session keeps the queue open and maps eligible scanouts once. A plane needs 
 
 ## HDMI input
 
-The [receiver](../../drivers/gpu/rk3588_rx.h) and [snapshot driver](../../drivers/gpu/rk3588_capture.h) are tested with simulated registers only. The ISO installer tree describes the input, but Live and installed NativeOS use the firmware tree. U-Boot 2025.10 disables the receiver there. These commands require firmware with an enabled receiver, released resets, working clocks and directly routed interrupts. The local `hdmi on` command can wake VO1 independently of VOP. Use `hdmi off` to cancel a pending request. Only a local capture request can claim the receiver’s data and hot-plug pins. NativeOS leaves busy pins and the CEC line alone.
+The [receiver](../../drivers/gpu/rk3588_rx.h) and [capture driver](../../drivers/gpu/rk3588_capture.h) are tested with simulated registers only. The ISO installer tree describes the input, but Live and installed NativeOS use the firmware tree. U-Boot 2025.10 disables the receiver there. These commands require firmware with an enabled receiver, released resets, working clocks and directly routed interrupts. The local `hdmi on` command can wake VO1 independently of VOP. Use `hdmi off` to cancel a pending request. Only a local capture request can claim the receiver’s data and hot-plug pins. NativeOS leaves busy pins and the CEC line alone.
 
 Use the local Console with an unprotected progressive RGB8 source. Input is off until requested.
 
@@ -154,11 +154,16 @@ Use the local Console with an unprotected progressive RGB8 source. Input is off 
 | --- | --- |
 | `hdmi on` | Present 1080p60 and 720p60 modes and start receiver setup. |
 | `hdmi` | Check acquisition status, measured dimensions and refresh rate. |
-| `hdmi grab` | Capture one 1080p or 720p frame. Check status for “frame ready”. |
-| `hdmi save` | Create /workspace/HDMI.bmp without overwriting a file. Move a previous image first. |
-| `hdmi off` | Disconnect the sink and discard any unsaved frame. |
+| `hdmi stream` | Start continuous 1080p or 720p capture. Use `hdmi` to read the frame count. |
+| `hdmi grab` | Hold the next frame. Without a running stream this takes a single snapshot. Wait for “frame ready”. |
+| `hdmi save` | Save the held frame to /workspace/HDMI.bmp and release it. Move a previous image first. |
+| `hdmi discard` | Release a held frame without saving. |
+| `hdmi stop` | Stop DMA at the next idle interrupt. Keep the input connected and any held frame available. |
+| `hdmi off` | Stop DMA, disconnect the sink and discard any unsaved frame. |
 
-A grab requires about 25.3 MiB of contiguous DMA space to accommodate a source changing resolution. With a large scanout the free pool may be too small. After an unconfirmed transfer the driver keeps that memory unavailable until reboot. A missing PHY interrupt ends startup on a one-shot timeout. Continuous recording and input audio are unavailable.
+A [frame consumer](../../drivers/gpu/capture.h) receives a top-down BGR24 view in the foreground. The driver selects the next buffer at mid-frame and publishes the finished buffer at idle. While a callback or snapshot holds that buffer, the receiver keeps writing to the other one and skips delivery. The console streams into RAM without opening a file.
+
+The shared 64 MiB DMA pool must have about 25.3 MiB of contiguous space per buffer in case the source changes resolution. A single grab uses one buffer. Streaming uses two. A large display can leave too little space for both. After an unconfirmed transfer the driver keeps that memory unavailable until reboot. A missing PHY interrupt ends startup on a one-shot timeout. Recording to a video file and input audio are unavailable.
 
 ## Temperature and cooling
 

@@ -109,7 +109,7 @@ static void terminal_run(void){
         terminal_line("ir [learn | off]    Infrared navigation");
 #endif
 #ifdef BOARD_HDMI_INPUT
-        terminal_line("hdmi [on | grab | save | off]    HDMI input and snapshots");
+        terminal_line("hdmi [on | stream | grab | save | discard | stop | off]");
 #endif
         terminal_line("dma    All channels | dma reads N (both), desktop N or remote N (0..3)");
         terminal_line("files    computer    notepad    monitor    settings    clear    exit");
@@ -139,9 +139,12 @@ static void terminal_run(void){
 #ifdef BOARD_HDMI_INPUT
     else if(same_text(s,"hdmi"))terminal_line(board_hdmi(0));
     else if(same_text(s,"hdmi on"))terminal_line(board_hdmi(1));
+    else if(same_text(s,"hdmi stream"))terminal_line(board_capture(&(VideoSink){0}));
+    else if(same_text(s,"hdmi stop"))terminal_line(board_capture_stop(0));
     else if(same_text(s,"hdmi grab"))terminal_line(board_snapshot(0));
     else if(same_text(s,"hdmi save"))terminal_line(board_snapshot(1));
-    else if(same_text(s,"hdmi off")){terminal_line(board_hdmi(-1));board_snapshot(-1);}
+    else if(same_text(s,"hdmi discard"))terminal_line(board_snapshot(-1));
+    else if(same_text(s,"hdmi off"))terminal_line(board_hdmi(-1));
 #endif
     else if(same_text(s,"ls")||begins(s,"ls ")){
         unsigned h,a[3];char name[257]={0};

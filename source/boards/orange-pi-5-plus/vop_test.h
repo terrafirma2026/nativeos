@@ -90,7 +90,10 @@ static void check_vop(void *dt){
     assert(video_writes==4&&a.pixels&&arm_ports[1].mode.pixels==a.pixels);
     assert(pages_put((uintptr_t)a.pixels));
     // A second, independent VP1 has separate dimensions and pitch.
-    for(unsigned large=0;large<2;large++){
+    for(unsigned large=0;large<3;large++){
+        // Leave only 38 MiB for the last case. The primary must still work.
+        uint64_t held=large==2?pages_get(IO_PAGES-38*256,1):0;
+        assert(large!=2||held);
         vop_mode(0,0,0,large?4096:1920,large?2160:1080,0);
         display_regs[0x28/4]|=32|(1<<18);
         display_regs[0x608/4]|=1<<26;
@@ -108,15 +111,16 @@ static void check_vop(void *dt){
             assert(p[5]==(uintptr_t)b.pixels&&pages_put((uintptr_t)b.pixels));
         }
         assert(pages_put((uintptr_t)a.pixels));
+        if(held)assert(pages_put(held));
     }
     // Same resolution alone never identifies the scanout of a given port.
     vop_mode(1,1,1,1920,1080,0);
-    a=(Display){(uint32_t *)0x9000000,1920,1080,1920,0};
+    a=(Display){(uint32_t *)0xb000000,1920,1080,1920,0};
     uint32_t *p=display_regs+0x1a00/4;
     p[7]=1920;
     board_video(&a,dma_pages);
     assert(!arm_ports[1].mode.pixels);
-    p[5]=0x9000000;p[7]=2048;
+    p[5]=0xb000000;p[7]=2048;
     board_video(&a,dma_pages);
     assert(!arm_ports[1].mode.pixels);
     p[7]=1920;

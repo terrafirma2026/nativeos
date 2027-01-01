@@ -18,6 +18,94 @@ static void capture_pulse(unsigned status){
     input[0x4430/4]=status;
     assert(hdmi_irq(211)&&!input[0x4430/4]);
 }
+static void frame_tick(void){
+    now+=hz/60;
+    capture_pulse(CAP_LINE);
+    capture_pulse(CAP_IDLE);
+}
+static void take_frame(void *ctx,const uint8_t *pixels,unsigned w,unsigned h,unsigned seq){
+    unsigned *seen=ctx;
+    assert(shot.posted&&w==1920&&h==1080&&pixels==shot.spare+64);
+    assert(pixels!=shot.buffer+64&&seq>*seen&&pixels[0]==(uint8_t)seq);
+    *seen=seq;
+    if(seq%17==0){
+        // IRQ while the consumer still reads this buffer must not recycle it.
+        frame_tick();
+        assert(pixels==shot.spare+64&&input[0x4404/4]==(uintptr_t)shot.buffer+64);
+    }
+}
+static void check_stream(void){
+    unsigned seen=0,w,h;
+    VideoSink sink={take_frame,&seen};
+    uint64_t before=available,held=pages_get(IO_PAGES-CAP_PAGES,1);
+    assert(held&&strstr(board_capture(&sink),"Insufficient")&&pages_put(held));
+    assert(available==before&&!shot.buffer&&!shot.spare);
+    uint64_t primary=pages_get(1920*1080/1024,1);
+    assert(primary&&strstr(board_capture(&sink),"streaming"));
+    assert(shot.buffer!=shot.spare&&available+2*CAP_PAGES+2025==before);
+    for(unsigned i=0;i<6;i++){frame_tick();assert(!shot.posted);}
+    for(unsigned i=0;i<4096;i++){
+        uint8_t *old=shot.buffer;
+        unsigned seq=shot.sequence+1;
+        old[64]=seq;
+        now+=hz/60;
+        capture_pulse(CAP_LINE);
+        assert(input[0x4404/4]==(uintptr_t)shot.spare+64&&input[0x4408/4]==input[0x4404/4]);
+        assert(!shot.posted&&seen<seq);
+        capture_pulse(CAP_IDLE);
+        assert(shot.posted&&shot.spare==old&&hdmi_pending());
+        if(i%31==0)frame_tick(); // delay foreground delivery by one input interval
+        rx_dispatch();
+        assert(!shot.posted&&seen==seq&&!shot.result&&rx.due>now);
+    }
+    assert(strstr(board_snapshot(0),"Holding"));
+    shot.buffer[64]=shot.sequence+1;
+    frame_tick();rx_dispatch();
+    uint8_t *p=board_frame(&w,&h);
+    assert(p==shot.spare&&w==1920&&h==1080&&strstr(board_hdmi(0),"frame ready"));
+    for(unsigned i=0;i<90;i++){
+        frame_tick();rx_dispatch();
+        assert(board_frame(&w,&h)==p&&input[0x4404/4]!=(uintptr_t)p+64);
+    }
+    assert(strstr(board_snapshot(-1),"discarded")&&shot.stream);
+    shot.buffer[64]=shot.sequence+1;frame_tick();rx_dispatch();
+    assert(shot.buffer==p&&seen>4096);
+    assert(strstr(board_capture_stop(0),"idle")&&channel_live(&shot.channel));
+    frame_tick();rx_dispatch();
+    assert(!shot.stream&&!shot.ready&&!shot.buffer&&!shot.spare&&!rx.due);
+    assert(!channel_busy(&shot.channel)&&pages_put(primary)&&available==before);
+    // A pinned frame survives a graceful stop and owns exactly one buffer.
+    assert(strstr(board_capture(&(VideoSink){0}),"streaming"));
+    for(unsigned i=0;i<10;i++)frame_tick();
+    assert(!shot.posted&&shot.sequence==4);
+    board_snapshot(0);frame_tick();rx_dispatch();
+    p=board_frame(&w,&h);assert(p);
+    board_capture_stop(0);frame_tick();rx_dispatch();
+    assert(board_frame(&w,&h)==p&&!shot.stream&&available+CAP_PAGES==before);
+    board_release_frame();assert(available==before);
+    // Saving while a stream remains active releases the pin, never DMA pages.
+    assert(strstr(board_capture(&(VideoSink){0}),"streaming"));
+    assert(strstr(board_snapshot(0),"Holding"));
+    for(unsigned i=0;i<7;i++)frame_tick();
+    rx_dispatch();p=board_frame(&w,&h);
+    assert(p==scanout);
+    p[64]=7;p[65]=22;p[66]=9;p[64+w*h*3-1]=123;
+    assert(strstr(board_snapshot(1),"Saved")&&!shot.ready&&available+2*CAP_PAGES==before);
+    capture_pulse(CAP_LINE);
+    assert(shot.next&&strstr(board_capture_stop(0),"idle"));
+    capture_pulse(CAP_IDLE);rx_dispatch();
+    assert(!shot.buffer&&!shot.spare&&available==before);
+    assert(strstr(board_capture(&(VideoSink){0}),"streaming"));
+    assert(strstr(board_hdmi(-1),"idle")&&rx.attached);
+    frame_tick();rx_dispatch();
+    assert(!rx.attached&&rx.phase==RX_OFF&&!shot.stream&&!shot.ready&&available==before);
+    assert(strstr(board_hdmi(1),"starting"));rx_expire();
+    rx_fire(0x5010,RX_TIMER);rx_expire();rx_expire();rx_expire();
+    for(unsigned i=0;i<15;i++)rx_fire(0x5030,RX_WRITE);
+    rx_expire();rx_expire();rx_expire();
+    assert(rx.phase==RX_VIDEO&&rx.attached);
+    puts("PASS HDMI stream, 4096 frame handoffs, nested IRQs, slow consumer, pin, save and idle stop");
+}
 static void check_capture(void){
     unsigned w,h;
     uint64_t free_pages=available;
@@ -34,10 +122,10 @@ static void check_capture(void){
     input[0x4458/4]=32;
     assert(strstr(board_snapshot(0),"capturing")&&available+CAP_PAGES==free_pages);
     assert(input[0x4404/4]==(uintptr_t)(scanout+64)&&(input[0x4414/4]&2));
-    assert(strstr(board_snapshot(0),"progress")&&!board_frame(&w,&h,0));
+    assert(strstr(board_snapshot(0),"progress")&&!board_frame(&w,&h));
     for(unsigned i=0;i<6;i++){
         capture_pulse(CAP_LINE);capture_pulse(CAP_IDLE);
-        assert(!shot.result&&!board_frame(&w,&h,0));
+        assert(!shot.result&&!board_frame(&w,&h));
     }
     capture_pulse(CAP_LINE);
     scanout[64]=7;scanout[65]=22;scanout[66]=9;
@@ -45,11 +133,12 @@ static void check_capture(void){
     capture_pulse(CAP_IDLE);
     assert(shot.result&&!(input[0x4414/4]&2)&&!input[0x440c/4]);
     rx_dispatch();
-    assert(!rx.due&&!channel_busy(&shot.channel)&&board_frame(&w,&h,0)==scanout);
+    assert(!rx.due&&!channel_busy(&shot.channel)&&board_frame(&w,&h)==scanout);
     assert(w==1920&&h==1080&&strstr(board_snapshot(1),"Cannot create")&&shot.ready);
     writable=1;
     assert(strstr(board_snapshot(1),"Saved")&&available==free_pages&&!shot.ready);
     assert(!hdmi_irq(211));
+    check_stream();
     input[0x4434/4]=1280u<<16|720;
     input[0x4438/4]=1650u<<16|750;
     input[0x443c/4]=40u<<16|5;
@@ -62,8 +151,23 @@ static void check_capture(void){
     assert(!shot.lines&&!shot.result);
     for(unsigned i=0;i<7;i++){capture_pulse(CAP_LINE);capture_pulse(CAP_IDLE);}
     rx_dispatch();
-    assert(board_frame(&w,&h,0)==scanout&&w==1280&&h==720);
+    assert(board_frame(&w,&h)==scanout&&w==1280&&h==720);
     assert(strstr(board_snapshot(-1),"discarded")&&available==free_pages);
+    for(unsigned fault=0;fault<4;fault++){
+        assert(strstr(board_capture(&(VideoSink){0}),"streaming"));
+        for(unsigned i=0;i<6;i++)frame_tick();
+        capture_pulse(CAP_LINE);
+        assert(shot.next);
+        if(!fault)capture_pulse(CAP_IDLE|CAP_LINE);
+        if(fault==1)rx_expire();
+        if(fault==2)capture_pulse(CAP_ERROR);
+        if(fault==3)capture_finish(1);
+        rx_dispatch();
+        assert(channel_draining(&shot.channel)&&!board_frame(&w,&h));
+        assert(available+2*CAP_PAGES==free_pages&&!shot.posted&&!shot.stream);
+        assert(pages_put((uintptr_t)shot.buffer)&&pages_put((uintptr_t)shot.spare));
+        memset(&shot,0,sizeof shot);
+    }
     for(unsigned fault=0;fault<5;fault++){
         assert(strstr(board_snapshot(0),"capturing"));
         if(!fault)rx_expire();
@@ -80,7 +184,7 @@ static void check_capture(void){
         }
         if(fault==4)capture_finish(1);
         rx_dispatch();
-        assert(channel_draining(&shot.channel)&&!board_frame(&w,&h,0));
+        assert(channel_draining(&shot.channel)&&!board_frame(&w,&h));
         assert(!(input[0x4414/4]&2)&&!input[0x440c/4]&&strstr(board_snapshot(0),"Reboot"));
         // Recreate the simulated machine between destructive fault cases.
         assert(pages_put((uintptr_t)shot.buffer));memset(&shot,0,sizeof shot);

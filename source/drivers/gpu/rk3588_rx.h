@@ -8,7 +8,7 @@ static struct {
     uintptr_t base;
     unsigned phase,step,attached,low,direct,pins;
     volatile unsigned event;
-    uint64_t due;
+    volatile uint64_t due;
     GpuTiming timing;
     char name[40];
     const char *status;
@@ -104,6 +104,18 @@ const char *board_hdmi(int action){
         if(action>=0)return "HDMI IN powering up";
         waiting_rx=0;
         return "HDMI IN off";
+    }
+    if(action<0){
+        if(channel_live(&shot.channel))return board_capture_stop(1);
+        board_release_frame();
+    }
+    if(!action&&shot.stream){
+        static char status[64];
+        memcpy(status,"HDMI IN streaming, ",19);
+        char *p=hdmi_number(status+19,shot.sequence);
+        const char *suffix=shot.ready?" frames, frame ready":" frames";
+        do{*p++=*suffix;}while(*suffix++);
+        return status;
     }
     if(!action)return rx.status?rx.status:"HDMI IN off";
     if(action>0&&!rx.attached&&rk_power_start(&vo_power)){

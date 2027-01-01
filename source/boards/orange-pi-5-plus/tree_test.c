@@ -594,13 +594,13 @@ int main(int argc,char **argv){
     assert(!fdt_setprop(dt,fb,"reg",screen_range,sizeof screen_range)&&!simplefb(dt).pixels);
     int reserved=fdt_path_offset(dt,"/reserved-memory");
     assert(reserved>=0);
-    int buffer=fdt_add_subnode(dt,reserved,"framebuffer@9000000");
+    int buffer=fdt_add_subnode(dt,reserved,"framebuffer@b000000");
     assert(buffer>=0&&!fdt_setprop_u32(dt,buffer,"phandle",0x12345));
-    screen_range[0]=cpu_to_fdt64(0x9000000);
+    screen_range[0]=cpu_to_fdt64(0xb000000);
     assert(!fdt_setprop(dt,buffer,"reg",screen_range,sizeof screen_range));
     fb=fdt_path_offset(dt,"/chosen/framebuffer@a000000");
     assert(!fdt_setprop_u32(dt,fb,"memory-region",0x12345));
-    assert((uintptr_t)simplefb(dt).pixels==0x9000000);
+    assert((uintptr_t)simplefb(dt).pixels==0xb000000);
     assert(!fdt_setprop_u32(dt,fb,"memory-region",0x12346));
     screen_range[0]=cpu_to_fdt64(0xa000000);
     assert(!fdt_setprop(dt,fb,"reg",screen_range,sizeof screen_range)&&!simplefb(dt).pixels);
@@ -612,7 +612,7 @@ int main(int argc,char **argv){
     assert(!fdt_setprop_u32(dt,peer,"stride",5120));
     Display extra;
     for(unsigned i=0;i<3;i++){
-        screen_range[0]=cpu_to_fdt64(0x9000000+(i==2?0x500000:i*4096));
+        screen_range[0]=cpu_to_fdt64(0xb000000+(i==2?0x500000:i*4096));
         assert(!fdt_setprop(dt,peer,"reg",screen_range,sizeof screen_range));
         Display one=simplefb_pair(dt,&extra);
         assert(one.pixels&&!!extra.pixels==(i==2));

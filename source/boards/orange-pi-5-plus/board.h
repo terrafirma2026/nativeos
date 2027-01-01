@@ -42,8 +42,11 @@ int board_audio_result(void);
 const char *board_ir(int action);
 #define BOARD_HDMI_INPUT
 const char *board_hdmi(int action);
-const char *board_grab(void *(*allocate)(uint32_t,unsigned));
-uint8_t *board_frame(unsigned *width,unsigned *height,int consume);
+#include "drivers/gpu/capture.h"
+const char *board_capture(const VideoSink *sink);
+const char *board_capture_stop(int disconnect);
+uint8_t *board_frame(unsigned *width,unsigned *height);
+void board_release_frame(void);
 const char *board_snapshot(int save);
 const char *board_media(void);
 #define BOARD_EHCI

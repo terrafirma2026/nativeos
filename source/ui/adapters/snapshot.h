@@ -4,9 +4,9 @@ static void bmp_field(uint8_t *p,uint32_t value){
     for(unsigned i=0;i<4;i++)p[i]=value>>(8*i);
 }
 const char *board_snapshot(int save){
-    if(!save)return board_grab(dma_pages);
+    if(!save)return board_capture(NULL);
     unsigned w,h;
-    uint8_t *base=board_frame(&w,&h,save<0);
+    uint8_t *base=board_frame(&w,&h);
     if(!base)return "No completed frame";
     if(save>0){
         if(!ws_idle())return "Workspace busy";
@@ -20,6 +20,6 @@ const char *board_snapshot(int save){
         if(n==FILE_NO_HANDLE)return "Cannot create /workspace/HDMI.bmp. Check for an existing file";
         if(n!=(int)(bytes+64))return "Incomplete HDMI.bmp. Frame retained";
     }
-    pages_put((uintptr_t)(save<0?base:board_frame(&w,&h,1)));
+    board_release_frame();
     return save>0?"Saved /workspace/HDMI.bmp":"Frame discarded";
 }

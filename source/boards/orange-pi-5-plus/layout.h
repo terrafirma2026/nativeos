@@ -10,8 +10,8 @@
 #define ARM_IMAGE_BASE ARM_RAM_BASE
 #endif
 #define ARM_DMA_BASE (ARM_RAM_BASE+0x3c00000)
-// Shared non-cacheable pool. A 4096 x 2160 scanout leaves over 4 MiB for I/O.
-#define ARM_DMA_END  (ARM_RAM_BASE+0x6200000)
+// Shared pool holds a 1080p scanout and two full HDMI RX raster envelopes.
+#define ARM_DMA_END  (ARM_DMA_BASE+0x4000000)
 #ifdef __ASSEMBLER__
 .macro board_cpu dest
     mrs \dest,mpidr_el1
