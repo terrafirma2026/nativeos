@@ -29,6 +29,26 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(["fdtput","-t","s",dt,node,prop,value],check=True)
     sd=td/"live.img"
     shutil.copyfile(iso,sd)
+    if mode=="arm-handoff":
+        # Reuse Pi U-Boot to exercise the shipped RK3588 script. The VM has
+        # GICv2, so the other board's image must park before any GICv3 access.
+        tools=Path(os.environ.get("PI_TOOLS",Path.home()/".cache/nativeos/pi-tools"))
+        harness=td/"probe.cmd"
+        harness.write_text("""setenv devtype ${bus}
+setenv devnum ${unit}
+setenv distro_bootpart 2
+setenv fdtfile wrong.dtb
+load ${devtype} ${devnum}:2 0x00c00000 boot.scr
+source 0x00c00000
+echo Unrelated board skipped
+setenv fdtfile rockchip/rk3588-orangepi-5-plus.dtb
+source 0x00c00000
+echo BOOT FAILURE
+""")
+        subprocess.run([tools/"ubsrc/tools/mkimage","-A","arm64","-T","script","-C","none",
+                        "-n","Probe","-d",harness,td/"probe.scr"],check=True,stdout=subprocess.DEVNULL)
+        copy=f"{sd}@@{struct.unpack_from('<I',mbr,470)[0]*512}"
+        subprocess.run(["mcopy","-oi",copy,td/"probe.scr","::native.scr"],check=True)
     with sd.open("r+b") as f:f.truncate(1<<(iso.stat().st_size-1).bit_length())
     usb=td/"target.img"
     with usb.open("xb") as f:f.truncate(256<<20)
@@ -61,6 +81,14 @@ with tempfile.TemporaryDirectory() as tmp:
         try:
             assert "QMP" in json.loads(vm.stdout.readline())
             q("qmp_capabilities")
+            if mode=="arm-handoff":
+                wait("Unrelated board skipped",35)
+                wait("Starting kernel",30)
+                time.sleep(1)
+                text=log.read_text(errors="replace")
+                assert vm.poll() is None and "Abort" not in text and "BOOT FAILURE" not in text,text[-700:]
+                print("PASS U-Boot filter, ISO load, booti and GICv2 rejection")
+                sys.exit(0)
             wait("3. Install",35)
             print("PASS Pi menu",flush=True)
             if mode!="live":keys(*(["down"]*(2 if install else 1)),"ret")

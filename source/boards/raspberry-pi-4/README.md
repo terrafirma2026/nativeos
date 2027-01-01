@@ -1,6 +1,6 @@
 # Raspberry Pi 4 Model B
 
-Experimental board port using the [shared ARM64 runtime](../../boot/arm64/README.md). The ISO uses U-Boot for mode selection. On installed drives the firmware loads kernel8.img directly. The same C desktop, window manager, renderer, Files, Notepad, Task Manager and FAT workspace used on PCs run directly at EL1. The PC and Pi 4 payloads ship together in NativeOS.iso.
+The Raspberry Pi 4 port uses the [shared ARM64 runtime](../../boot/arm64/README.md). The ISO uses U-Boot for mode selection. On installed drives the firmware loads kernel8.img directly. The same C desktop, window manager, renderer, Files, Notepad, Task Manager and FAT workspace used on PCs run directly at EL1. NativeOS.iso includes PC, Raspberry Pi 4 and [Orange Pi 5 Plus](../orange-pi-5-plus/) payloads.
 
 QEMU boots the desktop with an emulated framebuffer, serial input, a direct DWC2 keyboard or mouse and a writable SD workspace. The AVS thermal sensor uses calibration from the board device tree. Wired Ethernet uses GENET and the shared NativeOS IPv4 stack. Hardware testing is pending.
 

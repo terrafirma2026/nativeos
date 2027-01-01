@@ -1,0 +1,112 @@
+// RK3588 connector sensing. Do not touch the transmitter, PHY or capture DMA
+// merely because a cable is present. Firmware owns pin mux and clock setup.
+typedef struct {
+    uintptr_t regs;
+    unsigned index,irq;
+    volatile unsigned masked;
+} HdmiPort;
+static HdmiPort hdmi[3]; // two TX sense lines and RX 5 V detect
+static volatile uint64_t hdmi_due;
+
+static void hdmi_discover(const void *dt){
+    int n=-1;
+    while((n=fdt_node_offset_by_compatible(dt,n,"rockchip,rk3588-dw-hdmi-qp"))>=0){
+        if(!enabled_node(dt,n)||arm_count==ARM_DEVICES)continue;
+        uintptr_t base=reg_address(dt,n,0);
+        if(base!=0xfde80000&&base!=0xfdea0000)continue;
+        unsigned i=base==0xfdea0000,irq=named_spi(dt,n,"hpd");
+        int grf=fdt_node_offset_by_phandle(dt,prop(dt,n,"rockchip,grf"));
+        uint64_t len=0;
+        if(irq==392+i&&enabled_node(dt,grf)&&
+           !fdt_node_check_compatible(dt,grf,"rockchip,rk3588-sys-grf")&&
+           reg_range(dt,grf,0,&len)==0xfd58c000&&len>=0x388)
+            hdmi[i]=(HdmiPort){0xfd58c000,arm_count,irq,0};
+        device(i?"HDMI OUT 1":"HDMI OUT 0",base,0x038000,irq,NULL);
+    }
+    n=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-hdmirx-ctrler");
+    if(!enabled_node(dt,n)||reg_address(dt,n,0)!=0xfdee0000||arm_count==ARM_DEVICES)return;
+    unsigned index=arm_count;
+    device("HDMI IN",0xfdee0000,0x040000,named_spi(dt,n,"dma"),NULL);
+    int len;
+    const fdt32_t *sense=fdt_getprop(dt,n,"hpd-gpios",&len);
+    // Orange Pi 5 Plus uses active-low GPIO1_C6. Reject other wiring.
+    if(!sense||len!=12||fdt32_to_cpu(sense[1])!=22||fdt32_to_cpu(sense[2])!=1)return;
+    int bank=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(sense[0]));
+    uint64_t size=0;
+    if(enabled_node(dt,bank)&&!fdt_node_check_compatible(dt,bank,"rockchip,gpio-bank")&&
+       reg_range(dt,bank,0,&size)==0xfec20000&&size>=0x7c&&spi(dt,bank)==310)
+        hdmi[2]=(HdmiPort){0xfec20000,index,310,0};
+}
+// Both GRF and GPIO V2 use upper-half write enables.
+static void hdmi_bits(uintptr_t reg,unsigned mask,unsigned value){
+    write32(reg,mask<<16|value);
+}
+static void hdmi_mask(unsigned i,unsigned mask){
+    uintptr_t base=hdmi[i].regs;
+    if(i==2){
+        unsigned bit=1u<<6;
+        hdmi_bits(base+0x1c,bit,mask?bit:0);
+        if(mask)hdmi_bits(base+0x64,bit,bit);
+    }else{
+        unsigned clear=1u<<(12+2*i);
+        hdmi_bits(base+0x308,3*clear,mask?2*clear:clear);
+    }
+}
+static void hdmi_level(unsigned i){
+    static const char *const names[][2]={
+        {"HDMI OUT 0 (absent)","HDMI OUT 0 (present)"},
+        {"HDMI OUT 1 (absent)","HDMI OUT 1 (present)"},
+        {"HDMI IN (no 5V)","HDMI IN (5V)"}
+    };
+    uintptr_t base=hdmi[i].regs;
+    unsigned up=i==2?!(read32(base+0x70)&(1u<<22)):(read32(base+0x384)>>(16+i*8))&1;
+    arm_device[hdmi[i].index].name=names[i][up];
+}
+static void hdmi_start(void){
+    for(unsigned i=0;i<3;i++){
+        HdmiPort *p=hdmi+i;
+        uintptr_t base=p->regs;
+        if(!base)continue;
+        if(i==2){
+            unsigned v=read32(base+0x78);
+            if(v!=0x01000c2b&&v!=0x0101157c&&v!=0x010219c8)continue;
+            // Leave a shared GPIO bank alone if any line has another owner.
+            if((read32(base+0x0c)&64)||read32(base+0x10)||read32(base+0x14))continue;
+        }
+        hdmi_mask(i,1);
+        if(!gic_route(p->irq,1))continue;
+        if(i==2){
+            hdmi_bits(base+0x24,64,64);
+            hdmi_bits(base+0x34,64,64);
+            hdmi_bits(base+0x14,64,64);
+        }else{
+            unsigned sense=1u<<(12+i);
+            hdmi_bits(base+0x31c,sense,sense);
+        }
+        arm_device[p->index].irq=p->irq;
+        arm_device[p->index].driver=i==2?"5V sense":"HPD";
+        hdmi_mask(i,0);
+        hdmi_level(i);
+    }
+}
+static int hdmi_irq(unsigned id){
+    for(unsigned i=0;i<3;i++){
+        HdmiPort *p=hdmi+i;
+        if(!p->regs||p->irq!=id||!arm_device[p->index].driver)continue;
+        hdmi_mask(i,1);
+        p->masked=1;
+        if(!hdmi_due)hdmi_due=arm_ticks()+hz/20;
+        return 1;
+    }
+    return 0;
+}
+static void hdmi_dispatch(void){
+    if(arm_ticks()<hdmi_due)return;
+    hdmi_due=0;
+    for(unsigned i=0;i<3;i++)if(hdmi[i].masked){
+        hdmi[i].masked=0;
+        hdmi_mask(i,0);
+        hdmi_level(i);
+    }
+    arm_display_changed();
+}

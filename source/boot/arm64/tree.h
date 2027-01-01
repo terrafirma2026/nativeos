@@ -40,6 +40,26 @@ static unsigned spi(const void *dt,int node){
     const fdt32_t *r=fdt_getprop(dt,node,"interrupts",&len);
     return r&&len>=12&&!r[0]&&fdt32_to_cpu(r[1])<988?32+fdt32_to_cpu(r[1]):0;
 }
+// A GIC binding can append a fourth cell for PPI partitions.
+static inline unsigned named_spi(const void *dt,int node,const char *name){
+    if(node<0)return 0;
+    int index=fdt_stringlist_search(dt,node,"interrupt-names",name);
+    if(index<0)return 0;
+    int bus=node,len;
+    while(bus>=0){
+        const fdt32_t *ph=fdt_getprop(dt,bus,"interrupt-parent",&len);
+        if(ph&&len==4){bus=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(*ph));break;}
+        bus=fdt_parent_offset(dt,bus);
+    }
+    if(bus<0)return 0;
+    const fdt32_t *v=fdt_getprop(dt,bus,"#interrupt-cells",&len);
+    if(!v||len!=4)return 0;
+    unsigned stride=fdt32_to_cpu(*v);
+    const fdt32_t *r=fdt_getprop(dt,node,"interrupts",&len);
+    if(!r||(stride!=3&&stride!=4)||len%(4*stride)||index>=len/(4*stride))return 0;
+    r+=index*stride;
+    return !r[0]&&fdt32_to_cpu(r[1])<988?32+fdt32_to_cpu(r[1]):0;
+}
 static int enabled_node(const void *dt,int node){
     if(node<0)return 0;
     int n;

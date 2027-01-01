@@ -24,6 +24,12 @@ arm_secondary:
     cmp x3,#ARM_CPUS
     b.hs park
 setup_el:
+#ifdef ARM_GICV3
+    // Stop before touching ICC registers when firmware selects the wrong image.
+    mrs x1,id_aa64pfr0_el1
+    ubfx x1,x1,#24,#4
+    cbz x1,park
+#endif
     mrs x1,CurrentEL
     cmp x1,#8
     b.ne el1

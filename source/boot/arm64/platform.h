@@ -27,6 +27,7 @@ extern volatile unsigned foreground_irqs;
 void arm_desktop(const ArmBoard *);
 void arm_key(unsigned,unsigned);
 void arm_hid_changed(void);
+void arm_display_changed(void);
 void arm_keys(const unsigned char report[8]);
 void arm_pointer(int,int,int,int);
 void arm_network(unsigned phase,uint32_t ip,unsigned mbps);

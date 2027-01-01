@@ -7,6 +7,7 @@
 static RkBoard hw;
 #include "drivers/board/gicv3.h"
 #include "drivers/board/psci.h"
+#include "drivers/gpu/rk3588_hdmi.h"
 #include "../../boot/arm64/workers.h"
 #ifdef ARM_VIRT_TEST
 static unsigned timer_seen,usb_seen_irq;
@@ -15,8 +16,8 @@ static unsigned timer_seen,usb_seen_irq;
 #endif
 static inline int board_irq_ready(void){return 1;}
 static inline int board_pending(void){return 0;}
-static inline uint64_t board_deadline(uint64_t due){return due;}
-static inline void board_dispatch(void){}
+static inline uint64_t board_deadline(uint64_t due){return hdmi_due&&hdmi_due<due?hdmi_due:due;}
+static inline void board_dispatch(void){if(hdmi_due)hdmi_dispatch();}
 #include "../../boot/arm64/events.h"
 #include "drivers/board/dw_uart.h"
 
@@ -31,7 +32,7 @@ void arm_irq(void){
 #endif
     if(id==30)__asm__ volatile("msr cntp_ctl_el0,xzr; isb":::"memory");
     else if(id==hw.irq)uart_irq();
-    else for(unsigned i=0;i<host_count;i++){
+    else if(!hdmi_irq(id))for(unsigned i=0;i<host_count;i++){
         if(id!=arm_device[host_first+i].irq)continue;
         volatile uint32_t *reg=usb_iman[i];
         if(reg&&(*reg&1)){*reg=3;arm_xirq();}
@@ -53,11 +54,13 @@ static void board_start(const void *dt){
     hw.fb=simplefb(dt);
     device("Interrupt controller",hw.gic,0x080000,0,"GICv3");
     device("Serial console",hw.uart,0x070000,hw.irq,"UART");
+    hdmi_discover(dt);
     inventory(dt);
     usb_hosts(dt);
     memory();
     if(!gic_start()||!gic_route(hw.irq,1)){arm_log("GIC unavailable\n");return;}
     uart_start();
+    hdmi_start();
     unsigned mask=start_cores();
     if(hw.fb.pixels)device("Framebuffer",(uintptr_t)hw.fb.pixels,0x030000,0,"SimpleFB");
     else{

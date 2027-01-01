@@ -6,6 +6,12 @@ Write the ISO as a raw image to spare USB media. This erases the destination. Se
 
 The desktop uses RAM storage that clears at shutdown. Use the firmware debug UART (normally serial2 at 1500000 8N1). A visible desktop requires an active 32-bit simple framebuffer. Without one the desktop renders offscreen. USB requires an enabled DWC3 in host mode with firmware-initialized power, clocks and PHY. No Linux or vendor application runs in Live.
 
+## HDMI and graphics
+
+Both HDMI outputs report cable presence through RK3588 hot-plug interrupts. Input sensing needs an enabled receiver with its active-low GPIO1_C6 pin configured as an input and the GPIO interrupt bank free. The U-Boot 2025.10 tree leaves the receiver disabled. NativeOS leaves that hardware alone. Settings shows connector state after a one-shot debounce. A 5 V indication only reports source power.
+
+The [framebuffer driver](../../drivers/gpu/simplefb.h) accepts 32-bit RGB or BGR surfaces in the device tree, including a buffer referenced by `memory-region`. The desktop uses the shared renderer and ARM NEON. Cable events do not switch modes or start capture.
+
 ## Validation
 
 From source, after preparing the Raspberry Pi toolchain and U-Boot sources, run
@@ -13,6 +19,6 @@ From source, after preparing the Raspberry Pi toolchain and U-Boot sources, run
     bash boards/orange-pi-5-plus/build.sh
     bash boards/orange-pi-5-plus/test.sh
 
-The first command builds the board payload. The second compiles the Orange Pi device tree from the U-Boot sources and tests discovery, then builds a separate QEMU virt test image in a temporary directory. The test uses eight virtual CPUs, GICv3, PSCI, PL011, an emulated xHCI BAR and a RAM framebuffer. QEMU does not emulate the RK3588 SoC. No physical boot has been tested.
+The first command builds the board payload. The second compiles the Orange Pi device tree from the U-Boot sources and tests discovery, then builds a separate QEMU virt test image in a temporary directory. The test uses eight virtual CPUs, GICv3, PSCI, PL011, an emulated xHCI BAR and a RAM framebuffer. The host tests simulate connector registers, GPIO ownership, named interrupts and framebuffer handoff. QEMU does not emulate the RK3588 SoC. No physical boot has been tested.
 
 Install and Debug are unavailable on this board. An inventory entry without a bound driver does not enable the hardware. Native HDMI capture, display modesetting and Mali acceleration are not yet available.

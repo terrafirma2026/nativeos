@@ -106,6 +106,7 @@ static void board_metrics(void){
 }
 static BootKeyboard keyboard;
 void arm_hid_changed(void){usb_changed();}
+void arm_display_changed(void){desk.dirty=1;}
 void arm_keys(const unsigned char report[8]){
     keyboard_report(&keyboard,report,ticks(),hz);
 }
