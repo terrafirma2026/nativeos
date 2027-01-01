@@ -15,8 +15,8 @@ typedef struct {
 } Worker;
 // The queue and FIR history have one writer and stay in the private page.
 typedef struct {
-    uint32_t history[4];
     TimerQueue queue;
+    uint32_t history[4];
     NativeTimer stop;
     uint64_t alarm;
     uint32_t irq;

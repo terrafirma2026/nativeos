@@ -187,7 +187,10 @@ bounded batch remain runnable.
 
 Keep the timer alive and its mode and function unchanged until retirement
 or cancellation. Cancellation removes a linked timer and cannot undo a
-callback that already ran. Direct callbacks must work in either context.
+callback that already ran. Set `.wake=1` when the caller needs to resume as soon
+as its callback retires. A timer without a callback always wakes its owner.
+Retiring a different timer cannot repeat the signal. Direct callbacks must
+work in either context.
 Use only IRQ-safe integer operations. No queue edits, floating point, SIMD,
 allocation, waits, driver calls or re-enabling interrupts. The foreground
 owns rearming and all heavier work. The settings timer only raises a flag.

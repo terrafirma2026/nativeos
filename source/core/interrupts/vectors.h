@@ -3,7 +3,7 @@
 #ifndef NATIVE_VECTORS_H
 #define NATIVE_VECTORS_H
 #define VECTOR_CLOCK 0xf0
-#define TIMER_DIRECT_COUNT 56
+#define TIMER_DIRECT_COUNT 48
 #define VECTOR_MODULE 0xeb
 #define MODULE_VECTORS (VECTOR_CLOCK-VECTOR_MODULE)
 // Low byte of irq_scope. The timer stamps states >= IRQ_MEASURE.
@@ -28,10 +28,12 @@
 #ifdef __ASSEMBLER__
 # The long-mode interrupt frame leaves RSP 8 bytes off a call boundary.
 # Save the nine volatile integer registers. The leaf never uses SIMD.
-.macro irq_save
+.macro irq_save eoi=0
+    .if !\eoi
     push %rax
     push %rcx
     push %rdx
+    .endif
     push %rdi
     push %rsi
     push %r8
@@ -40,16 +42,18 @@
     push %r11
     cld
 .endm
-.macro irq_restore
+.macro irq_restore eoi=0
     pop %r11
     pop %r10
     pop %r9
     pop %r8
     pop %rsi
     pop %rdi
+    .if !\eoi
     pop %rdx
     pop %rcx
     pop %rax
+    .endif
 .endm
 .macro pin_dispatch head, target
     irq_save

@@ -103,8 +103,6 @@ static void sample_callback(NativeTimer *t,uint64_t late){
     else if(seq!=stamped||tick_before(entered,stamp))timed_sample.missing++;
     else if(tick_before(stamp,t->due))timed_sample.early++;
     else store_gap(&timed_sample.late,entered-stamp);
-    t->fire=NULL;
-    timers.woke=1;
 }
 // Take the timestamp here. The foreground records it after reclaiming the node.
 static TIMER_IRQ_FN void direct_callback(NativeTimer *t,uint64_t late){
@@ -112,11 +110,7 @@ static TIMER_IRQ_FN void direct_callback(NativeTimer *t,uint64_t late){
     timed_sample.entered=ordered_time();
 }
 static int sample_pending(uint64_t now,unsigned mode){
-    if(mode==8||mode==10){
-        timed_sample.armed=clock_irqs;
-        command_wake.mode=mode==10?TIMER_DIRECT:TIMER_DEFERRED;
-        command_wake.fire=mode==10?direct_callback:sample_callback;
-    }
+    if(mode==8)timed_sample.armed=clock_irqs;
     timer_set(now,timed_sample.window.next,&command_wake);
     return -1;
 }
@@ -133,6 +127,8 @@ int lab_sample(unsigned mode,uint64_t *v,int first){
                 timed_sample.direct=timed_sample.early=timed_sample.missing=0;
                 timed_sample.deadline.count=timed_sample.deadline.worst=0;
                 timed_sample.late.count=timed_sample.late.worst=0;
+                command_wake.mode=mode==10?TIMER_DIRECT:TIMER_DEFERRED;
+                command_wake.fire=mode==10?direct_callback:sample_callback;
                 irq_scope.callback=1;
             }else if(mode==4)irq_measure_start();
             else gap_reset(&timed_sample.late,hz);
@@ -141,7 +137,7 @@ int lab_sample(unsigned mode,uint64_t *v,int first){
         timed_sample.window=sample_window(ordered_time(),hz,mode==3?100:GAP_SAMPLES);
         return sample_pending(timed_sample.window.start,mode);
     }
-    if((mode==8&&command_wake.fire)||(mode==10&&command_wake.queue))return -1;
+    if(command_wake.fire&&command_wake.queue)return -1;
     SampleWindow *w=&timed_sample.window;
     uint64_t now=ordered_time(),late;
     if(!w->left)return 0;

@@ -129,14 +129,20 @@ static void direct_delivery(void){
     assert(in_irq==3+TIMER_BATCH&&queue_take(&q,now));
     queue_run(&q,ordered_time);
     assert(!q.direct&&!q.head&&!q.ready);
-    command_wake=(NativeTimer){.mode=TIMER_DIRECT,.fire=count_call};
+    command_wake.mode=TIMER_DIRECT;
+    command_wake.fire=count_call;
     assert(timer_set(0,10,&command_wake));
     now=10;
     queue_irq(&timers,now);
     assert(command_wake.delivered&&command_wake.queue);
     timers.woke=0; // idle may consume any earlier wake before retirement
     assert(timer_dispatch(now)==TIMER_WOKE&&timers.woke&&!command_wake.queue);
-    command_wake=(NativeTimer){0};timers=(TimerQueue){0};
+    // Keeping the retired command around must not wake on a peer's expiry.
+    timers.woke=0;
+    assert(timer_set(10,11,&a));
+    now=11;
+    assert(timer_dispatch(now)==TIMER_RAN&&!timers.woke);
+    command_wake=(NativeTimer){.wake=1};timers=(TimerQueue){0};
     puts("PASS mixed direct and deferred delivery, overlapping batches, cancellation, replay, burst and wrap");
 }
 int main(void){

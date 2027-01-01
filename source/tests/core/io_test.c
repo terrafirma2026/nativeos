@@ -597,7 +597,9 @@ static void callback_pair(void){
             irq_sequence=clock_irqs;
             irq_stamp=i==5?due+UINT32_MAX:due-(i==2);
         }
-        assert(timer_dispatch(due)&&!command_wake.fire&&irq_scope.callback);
+        assert(timer_dispatch(due)==TIMER_WOKE&&!command_wake.queue&&irq_scope.callback);
+        assert(command_wake.fire==sample_callback&&timers.woke);
+        timers.woke=0;
         assert(timed_sample.deadline.count==i+1);
     }
     assert(timed_sample.late.count==2&&timed_sample.direct==1);
@@ -605,6 +607,7 @@ static void callback_pair(void){
     timed_sample.window.count=5;
     timed_sample.window.left=1;
     assert(lab_sample(8,v,0)==6&&v[1]==6&&v[2]==2&&v[6]==1&&v[7]==1&&v[8]==2);
+    assert(!command_wake.fire&&!command_wake.queue);
     assert(!irq_scope.callback&&v[13]==6&&v[14]<=v[15]&&v[15]<=v[16]);
     assert(v[1]+v[11]==GAP_SAMPLES);
     assert(lab_sample(8,v,1)==-1&&!timed_sample.direct&&!timed_sample.early&&

@@ -52,7 +52,7 @@
     incl .Lpage+AP_QUEUE_IRQ(%rip)
     jmp .Lap_eoi
 .Lworker_timer:
-    cmpl $0,.Lpage+JOB_PRIVATE+16+TIMER_DIRECT_COUNT(%rip)
+    cmpl $0,.Lpage+JOB_PRIVATE+TIMER_DIRECT_COUNT(%rip)
     je .Lap_eoi
     irq_save
     leaq .Lpage(%rip),%rdi

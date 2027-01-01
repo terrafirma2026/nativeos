@@ -10,7 +10,7 @@ TimerQueue timers;
 static TimerQueue timers;
 #endif
 static TimerCallback worst_callback;
-static NativeTimer wake_timer,command_wake;
+static NativeTimer wake_timer,command_wake={.wake=1};
 static void timer_rearm(void);
 // Measured budget for one ordinary foreground turn, in TSC ticks.
 // Zero until the boot core has verified interrupt delivery.
@@ -54,14 +54,7 @@ TIMER_UNITS(seconds)
 static int timer_fire(uint64_t now){
     queue_batch(&timers,now);
     timer_rearm();
-    int result=queue_run_tracked(&timers,ordered_time,&worst_callback);
-    // A direct command can finish before this turn starts. Publish its
-    // wake on retirement, when the owner is free to arm the next request.
-    if(command_wake.mode==TIMER_DIRECT&&!command_wake.queue){
-        timers.woke=1;
-        return TIMER_WOKE;
-    }
-    return result;
+    return queue_run_tracked(&timers,ordered_time,&worst_callback);
 }
 static inline int timer_dispatch(uint64_t now){
     return queue_due(&timers,now)?timer_fire(now):0;

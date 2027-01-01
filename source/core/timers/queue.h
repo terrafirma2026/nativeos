@@ -22,15 +22,15 @@ struct NativeTimer {
     TimerCallback fire;
     NativeTimer *prev;
     TimerQueue *queue;
-    unsigned mode;
-    volatile unsigned delivered;
+    uint8_t mode,wake;
+    volatile uint8_t delivered;
     uint64_t irq_late;
 };
 struct TimerQueue {
     NativeTimer *head,*ready,*tail;
     uint64_t fired,last_late,worst_late;
-    unsigned dispatching,woke;
     unsigned direct;
+    uint8_t dispatching,woke;
 };
 // Same CPU, one writer. The interrupt reads only the forward links. Publish
 // a fully initialised node with one aligned store, and unlink it before reuse.
@@ -39,8 +39,8 @@ static inline void queue_publish(NativeTimer **at,NativeTimer *t){
     __atomic_store_n(at,t,__ATOMIC_RELEASE);
     __asm__ volatile("":::"memory");
 }
-// A timer stays owned across the ready snapshot. Its callback runs detached
-// so that rearming cannot corrupt the batch or another core's queue.
+// A timer stays owned across the ready snapshot. Only the foreground
+// detaches it, including after a direct callback ran in the IRQ.
 static inline void timer_unlink(TimerQueue *q,NativeTimer *t){
     if(t->prev)queue_publish(&t->prev->next,t->next);
     else if(q->head==t)queue_publish(&q->head,t->next);
@@ -129,7 +129,10 @@ static inline int queue_run_tracked(TimerQueue *q,uint64_t (*stamp)(void),TimerC
         t->next=NULL;t->queue=NULL;
         TimerCallback fire=t->fire;
         if(t->mode==TIMER_DIRECT)q->direct--;
-        if(!fire){q->woke=1;result=TIMER_WOKE;continue;}
+        // Signal the owner exactly once on retirement. An earlier IRQ
+        // can finish before the owner is free to submit its next request.
+        if(!fire||t->wake){q->woke=1;result=TIMER_WOKE;}
+        if(!fire)continue;
         // Already overdue on submission, or the foreground won the race
         // with the interrupt. Claim locally rather than arm another alarm.
         unsigned delivered=t->delivered;

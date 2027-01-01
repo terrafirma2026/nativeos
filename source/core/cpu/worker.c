@@ -67,7 +67,7 @@ static TIMER_IRQ_FN void worker_alarm(uint8_t *page,WorkerPrivate *local,uint64_
 static inline void worker_arm(uint8_t *page,WorkerPrivate *local,uint64_t now){
     worker_alarm(page,local,now,local->queue.head);
 }
-_Static_assert(offsetof(WorkerPrivate,queue.direct)==16+TIMER_DIRECT_COUNT,"worker timer offset");
+_Static_assert(offsetof(WorkerPrivate,queue.direct)==TIMER_DIRECT_COUNT,"worker timer offset");
 TIMER_IRQ_FN void worker_timer_irq(uint8_t *page){
     WorkerPrivate *local=(WorkerPrivate *)(page+JOB_PRIVATE);
     NativeTimer *next=queue_irq(&local->queue,ordered_time());

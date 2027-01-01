@@ -4,19 +4,15 @@
 .text
 .globl gpu_vector,wifi_vector,audio_vector,usb_vector,nv_vector,clock_vector,ether_vector,other_vector,spurious_vector
 clock_vector:
+    # EOI needs these three registers on every path. Keep them saved
+    # across the timestamp and any direct callback.
+    push %rax
+    push %rdx
     cmpw $IRQ_MEASURE,irq_scope(%rip)
     jae .Lmeasure
     incq clock_irqs(%rip)
-    cmpl $0,timers+TIMER_DIRECT_COUNT(%rip)
-    je .Leoi
-    irq_save
-    call clock_direct
-    irq_restore
-    jmp .Leoi
+    jmp .Lcheck_direct
 .Lmeasure:
-    # Both probes timestamp at the same instruction, before EOI.
-    push %rax
-    push %rdx
     lfence
     rdtsc
     lfence
@@ -33,16 +29,12 @@ clock_vector:
     movq clock_irqs(%rip),%rdx
     movq %rdx,irq_sequence(%rip)
 .Lcheck_direct:
-    cmpl $0,timers+TIMER_DIRECT_COUNT(%rip)
-    je .Ltrace_only
-    pop %rdx
-    pop %rax
-    irq_save
-    call clock_direct
-    irq_restore
-    jmp .Leoi
-.Ltrace_only:
     push %rcx
+    cmpl $0,timers+TIMER_DIRECT_COUNT(%rip)
+    je .Lack
+    irq_save eoi=1
+    call clock_direct
+    irq_restore eoi=1
     jmp .Lack
 # Device vectors share one priority class. Keep their in-service bit
 # until IF is clear again. Only the higher clock class may nest here.
