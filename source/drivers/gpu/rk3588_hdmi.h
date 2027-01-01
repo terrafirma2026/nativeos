@@ -75,6 +75,7 @@ static void hdmi_level(unsigned i){
         port->sensed=1;
         port->present=up;
         port->model[0]=0;
+        port->sink=0;
         arm_port_revision++;
         ddc_plug(i,up);
     }

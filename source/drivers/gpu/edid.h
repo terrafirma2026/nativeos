@@ -144,4 +144,54 @@ static __attribute__((cold)) int edid_parse(GpuTimings *list,const uint8_t *e,un
     name[n]=0;
     return 1;
 }
+// A layout lookup key, independent of addresses, connector order and
+// advertised resolutions. Only called after validation of every EDID block.
+// EDID 1.x bytes 8..15 are PNP manufacturer, product and numeric serial.
+static inline __attribute__((cold)) uint64_t gpu_sink_key(const uint8_t *e){
+    unsigned vendor=(e[8]<<8)|e[9];
+    if(vendor&0x8000)return 0;
+    for(unsigned shift=0;shift<=10;shift+=5){
+        unsigned letter=(vendor>>shift)&31;
+        if(!letter||letter>26)return 0;
+    }
+    const uint8_t *model=NULL,*serial=NULL;
+    unsigned model_len=0,serial_len=0;
+    for(unsigned i=54;i+18<=126;i+=18){
+        const uint8_t *d=e+i;
+        if(d[0]||d[1]||d[2]||d[4]||(d[3]!=0xfc&&d[3]!=0xff))continue;
+        const uint8_t *s=d+5;
+        unsigned n=0,meaningful=0;
+        while(n<13&&s[n]&&s[n]!=10){
+            if(s[n]<32||s[n]>126)return 0;
+            if(s[n]!=' '&&s[n]!='0')meaningful=1;
+            n++;
+        }
+        while(n&&s[n-1]==' ')n--;
+        if(d[3]==0xff){
+            if(serial)return 0;
+            serial=s;serial_len=meaningful?n:0;
+        }else{
+            if(model)return 0;
+            model=s;model_len=n;
+        }
+    }
+    unsigned number=e[12]|(e[13]<<8)|(e[14]<<16)|((unsigned)e[15]<<24);
+    int numeric=number&&number!=UINT32_MAX&&number!=0x01010101;
+    // FNV-1a over the identity fields only. A textual serial can
+    // distinguish panels whose numeric serial is a shared default.
+    uint64_t key=14695981039346656037ULL;
+    const uint64_t prime=1099511628211ULL;
+    for(unsigned i=8;i<(numeric?16u:12u);i++)key=(key^e[i])*prime;
+    key=(key^(unsigned)(numeric+2*!!serial_len))*prime;
+    for(unsigned i=0;i<serial_len;i++)key=(key^serial[i])*prime;
+    if(!numeric&&!serial_len){
+        // Serial-less displays get a model fingerprint. The production
+        // date and physical dimensions are independent of the boot mode.
+        if(!model_len&&!e[10]&&!e[11])return 0;
+        for(unsigned i=0;i<model_len;i++)key=(key^model[i])*prime;
+        for(unsigned i=0;i<2;i++)key=(key^e[16+i])*prime;
+        for(unsigned i=0;i<2;i++)key=(key^e[21+i])*prime;
+    }
+    return key;
+}
 #endif

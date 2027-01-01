@@ -1,8 +1,12 @@
+#ifdef BOARD_OUTPUTS
+static unsigned display_adapter(void){return BOARD_DISPLAY_ADAPTER;}
+#else
 static unsigned display_adapter(void){return gpu.device?gpu.device->id:0;}
 static uint64_t monitor_sink(const MonitorList *list,unsigned i){
     unsigned k=list->index[i];
     return !gpu.generation&&k<gpu_count?gpu_sink_id[k]:0;
 }
+#endif
 static const SavedMonitor *profile_entry(const DisplayProfile *p,unsigned id){
     for(unsigned i=0;i<p->count;i++)if(p->entry[i].id==id)return p->entry+i;
     return NULL;
@@ -48,7 +52,17 @@ static int recall_display(MonitorList *list){
 // Called only for explicit layout/scale edits or after Keep. Sound, clock
 // and CPU saves never snapshot an unconfirmed display trial.
 static void capture_display(unsigned kept,unsigned millihz){
+#ifdef BOARD_OUTPUTS
+    (void)kept;(void)millihz;
+    arm_layout_locked=1;
+    if(portable_live())return;
+    if(arm_seen!=arm_port_revision||!arm_identified(&connected)){
+        displays.message="Layout only applies this session. Monitor identity unavailable.";
+        return;
+    }
+#else
     if(!connected.count||trial.phase)return;
+#endif
     int index=find_display(&connected);
     DisplayProfile p={.adapter=display_adapter(),.count=connected.count,.scale=displays.scale};
     for(unsigned i=0;i<p.count;i++){
@@ -57,6 +71,7 @@ static void capture_display(unsigned kept,unsigned millihz){
         *e=(SavedMonitor){.id=m->id,.x=m->x,.y=m->y,.w=m->width,.h=m->height,
                           .sink=monitor_sink(&connected,i)};
         if(m->primary)p.main=m->id;
+#ifndef BOARD_OUTPUTS
         if(!display_independent(m))continue;
         if(kept==m->id){
             // 1 encodes an explicit size with device-controlled refresh.
@@ -66,6 +81,7 @@ static void capture_display(unsigned kept,unsigned millihz){
             const SavedMonitor *old=profile_entry(preferences.profile+index,m->id);
             if(old&&old->w==e->w&&old->h==e->h)e->rate=old->rate;
         }
+#endif
     }
     if(!valid_profile(&p))return;
     // Most recently edited layout first. A temporary dock or unplugged
@@ -76,6 +92,7 @@ static void capture_display(unsigned kept,unsigned millihz){
     settings_changed_later();
 }
 static void save_display(void){capture_display(0,0);}
+#ifndef BOARD_OUTPUTS
 static void save_mode(unsigned id,unsigned millihz){capture_display(id,millihz);}
 
 // Execute only once at startup. Resolve the saved tuple through the live
@@ -97,3 +114,4 @@ static void restore_display(void){
     }
     if(recall_display(&connected))output_changed();
 }
+#endif

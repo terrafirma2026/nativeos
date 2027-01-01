@@ -18,6 +18,7 @@ static void settings_changed_later(void){
     pending_settings.timer.fire=settings_wake;
     if(!pending_settings.due)timer_after_ms(250,&pending_settings.timer);
 }
+#ifndef NATIVE_ARM64
 static void save_desktop(void){
     // Absence of the optional wallpaper is not a request to disable it.
     if(desk.wall)preferences.solid=!!desk.solid;
@@ -36,12 +37,15 @@ static void save_frequency(unsigned target){
     pending_settings.confirm_until=ticks()+ticks_ms(100);
     settings_changed_later();
 }
+#endif
 #include "display_store.h"
 
 static void settings_load(void){
     timer_cancel(&pending_settings.timer);
     pending_settings=(PendingSettings){0};
+#ifndef NATIVE_ARM64
     gpu.restore=0;
+#endif
     preferences=(Preferences){0};
     panel.pointer_step=0;
     settings_sequence=settings_last_crc=0;
@@ -58,6 +62,7 @@ static void settings_load(void){
     }
     settings_accept(records+latest);
     preferences=records[latest].value;
+#ifndef NATIVE_ARM64
     if(preferences.profile[0].count)gpu.restore=1;
     desk.clock_off=preferences.clock_off;
     panel.pointer_step=preferences.pointer_step;
@@ -70,14 +75,16 @@ static void settings_load(void){
         // remain in effect. A restore never queues another preference save.
         if(apply_frequency(preferences.mhz,state_cpu))desk.last_target=state_cpu[0];
     }
+#endif
     desk.dirty=1;
 }
 static void settings_flush(void){
     timer_cancel(&pending_settings.timer);
     pending_settings.due=0;
     if(!pending_settings.dirty)return;
-    unsigned target=pending_settings.frequency;
     int missed=0;
+#ifndef NATIVE_ARM64
+    unsigned target=pending_settings.frequency;
     if(target){
         if(pending_settings.sequence==speed_sequence&&speed_confirmed(target/100)==cpu_topology.count){
             preferences.cpu=cpu_leaf(1,0).a;
@@ -88,6 +95,7 @@ static void settings_flush(void){
         }else missed=1;
         pending_settings.frequency=0;
     }
+#endif
     // A suspended disk write can overlap a new request. Keep its immutable
     // copy on the task stack and leave any newer dirty flag intact.
     Preferences snapshot=preferences;
@@ -114,11 +122,13 @@ static int settings_dispatch(void){
     if(!pending_settings.dirty||desktop_job.run||desk.borrowed)return 0;
     if(!pending_settings.due){
         if(!power_pending)return 0;
+#ifndef NATIVE_ARM64
         if(pending_settings.frequency&&tick_before(ticks(),pending_settings.confirm_until)&&
            speed_confirmed(pending_settings.frequency/100)!=cpu_topology.count){
             timer_at_ticks(pending_settings.confirm_until,&pending_settings.timer);
             return 1;
         }
+#endif
     }
     if(task_start_pages(&desktop_job,&desktop_job,settings_flush,32))return 1;
     // The task queue may be temporarily full. Never take over its caller.

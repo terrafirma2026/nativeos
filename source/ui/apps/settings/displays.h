@@ -119,7 +119,7 @@ static void display_scale(int delta){
     int next=display_step(delta);
     if(!display_scale_ok(next))return;
     displays.scale=next;display_reflow();
-#ifdef NATIVE_OUTPUT
+#if defined(NATIVE_OUTPUT) || defined(BOARD_OUTPUTS)
     save_display();
 #endif
 }
@@ -179,7 +179,7 @@ static void display_submit(unsigned primary,int x,int y){
         return;
     }
     display_sync();
-#ifdef NATIVE_OUTPUT
+#if defined(NATIVE_OUTPUT) || defined(BOARD_OUTPUTS)
     save_display();
 #endif
 }

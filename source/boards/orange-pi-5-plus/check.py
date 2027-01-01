@@ -1,7 +1,6 @@
 """Generic Arm virt only. Exercise the real desktop and USB host engine on emulated buses."""
-import json
+from virt_display import connect, screens
 from pathlib import Path
-import socket
 import subprocess
 import sys
 import tempfile
@@ -27,15 +26,6 @@ def wait_for(text):
         time.sleep(.04)
     raise AssertionError((text, log.read_text()))
 
-def qmp(cmd, **args):
-    control.sendall(json.dumps({"execute": cmd,"arguments": args}).encode()+b"\n")
-    while True:
-        msg = json.loads(reader.readline())
-        if "event" in msg:
-            continue
-        assert "return" in msg, msg
-        return msg["return"]
-
 def frame():
     qmp("pmemsave",val=0x48000000,size=1024*768*4,filename=str(tmp/"frame"))
     return (tmp/"frame").read_bytes()
@@ -54,23 +44,7 @@ with tempfile.TemporaryDirectory() as folder:
     tmp = Path(folder)
     log, tree = tmp/"serial", tmp/"virt.dtb"
     subprocess.run(base+["-M",machine+",dumpdtb="+str(tree)],check=True)
-    # Add the smaller head first. fdtput prepends siblings.
-    if not ohci:
-        extra="/chosen/framebuffer@49000000"
-        subprocess.run(["fdtput","-c",tree,extra],check=True)
-        prop(extra,"compatible","s","simple-framebuffer")
-        prop(extra,"reg","x","0","49000000","0","200000")
-        for key,value in (("width","800"),("height","600"),("stride","3264")):
-            prop(extra,key,"i",value)
-        prop(extra,"format","s","x8r8g8b8")
-        prop(extra,"status","s","disabled")
-    fb = "/chosen/framebuffer@48000000"
-    subprocess.run(["fdtput","-c",tree,fb],check=True)
-    prop(fb,"compatible","s","simple-framebuffer")
-    prop(fb,"reg","x","0","48000000","0","300000")
-    for key,value in (("width","1024"),("height","768"),("stride","4096")):
-        prop(fb,key,"i",value)
-    prop(fb,"format","s","x8r8g8b8")
+    fb,extra=screens(tree,not ohci)
     # Boot once without any display or PCI host. The RAM desktop must still start.
     prop(fb,"status","s","disabled")
     with log.open("wb") as out:
@@ -107,8 +81,7 @@ with tempfile.TemporaryDirectory() as folder:
         add_host(tree,2)
         devices=["-device","qemu-xhci,addr=1,id=host","-device","usb-kbd,bus=host.0,id=kbd",
                  "-device","qemu-xhci,addr=2,id=other","-device","usb-mouse,bus=other.0,id=mouse"]
-    with log.open("wb") as out, socket.socket(socket.AF_UNIX) as control:
-        control.settimeout(8)
+    with log.open("wb") as out:
         vm = subprocess.Popen(base+["-M",machine,"-kernel",image,"-dtb",tree,"-serial","stdio",
             *devices,"-qmp",f"unix:{tmp}/qmp,server=on,wait=off"],
             stdin=subprocess.PIPE,stdout=out)
@@ -121,10 +94,7 @@ with tempfile.TemporaryDirectory() as folder:
             elif hubs:assert log.read_text().count("OHCI hub ready")==2
             if ohci:wait_for("OHCI mouse ready")
             assert "Offscreen" not in log.read_text() and "RAM workspace ready" in log.read_text()
-            control.connect(str(tmp/"qmp"))
-            reader = control.makefile("rb")
-            assert "QMP" in json.loads(reader.readline())
-            qmp("qmp_capabilities")
+            control,qmp=connect(tmp)
             vm.stdin.write(b"\x14")
             vm.stdin.flush()
             wait_for("CPU 0+++++++")

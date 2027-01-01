@@ -112,8 +112,9 @@ static void ddc_publish(unsigned i,HdmiDdc *d){
         for(;j+1<sizeof arm_ports[i].model&&name[j];j++)
             *p++=arm_ports[i].model[j]=name[j];
         arm_ports[i].model[j]=0;
-        arm_port_revision++;
     }
+    arm_ports[i].sink=gpu_sink_key(d->bytes);
+    arm_port_revision++;
     if(modes.count){
         memcpy(p," EDID ",6);
         p=hdmi_number(p+6,modes.mode[0].width);

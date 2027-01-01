@@ -40,7 +40,9 @@ static void check_ddc(void){
     for(unsigned j=128;j<384;j++)ddc_byte(0,j,0);
     ddc_dispatch();
     assert(!ddc_pending&&!ddc_next&&!strcmp(arm_device[hdmi[0].index].name,"HDMI OUT 0 NativeOS RX EDID 1920x1080"));
+    assert(arm_ports[0].sink&&arm_ports[0].sink==arm_ports[1].sink);
     hdmi_level(0);
+    assert(!arm_ports[0].sink);
     tx[0][0x3020/4]=5;
     assert(hdmi_irq(204));ddc_dispatch();
     assert(tx[0][0xec/4]==1&&!ddc_next&&!ddc[0].used);

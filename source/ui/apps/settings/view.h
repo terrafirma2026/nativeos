@@ -132,7 +132,7 @@ static int draw_settings(Bounds b){
         "F11  Toggle keyboard test",
         [SEC_MOUSE]="Left / Right  Adjust pointer speed",
         [SEC_SOUND]="O Output   I Input   Left/Right Level   M Mute   Enter Source   Space Preview"};
-#ifdef NATIVE_OUTPUT
+#if defined(NATIVE_OUTPUT) || defined(BOARD_OUTPUTS)
     if(settings_warning){statusbar(b,settings_warning);return 1;}
 #endif
     if(desk.section==SEC_CPU&&panel.freq_limit)statusbar(b,"Left / Right  Adjust target     M  Max     Enter  Performance");

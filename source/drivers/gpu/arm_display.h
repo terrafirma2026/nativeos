@@ -6,6 +6,7 @@ typedef struct {
     Display mode;
     unsigned sensed,present;
     char model[14];
+    uint64_t sink;
 } ArmConnector;
 extern ArmConnector arm_ports[BOARD_OUTPUTS];
 extern Display arm_extra;

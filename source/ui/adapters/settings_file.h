@@ -2,16 +2,8 @@
 // records alternate. A failed write cannot destroy the last good record.
 #include "ui/desktop/blank_options.h"
 #include "core/cpu/target.h"
-enum { SETTINGS_V2=0x3254534e, DISPLAY_PROFILES=4 };
-typedef struct {
-    uint64_t sink;
-    uint32_t id,w,h,rate;
-    int32_t x,y;
-} SavedMonitor;
-typedef struct {
-    uint32_t adapter,count,scale,main;
-    SavedMonitor entry[DISPLAY_MAX];
-} DisplayProfile;
+#include "display_profile.h"
+enum { SETTINGS_V2=0x3254534e };
 typedef struct {
     DisplayProfile profile[DISPLAY_PROFILES];
     SoundPreferences audio;
@@ -34,20 +26,6 @@ static uint64_t settings_sequence;
 static uint32_t settings_last_crc;
 static uint32_t settings_crc(const void *p,unsigned size){
     return ~crc_feed(~0u,(const uint8_t *)p,size);
-}
-static int valid_scale(unsigned v){return v>=75&&v<=200&&v%25==0;}
-static int valid_profile(const DisplayProfile *p){
-    if(!p->count||p->count>DISPLAY_MAX||!valid_scale(p->scale))return 0;
-    int primary=0;
-    for(unsigned i=0;i<p->count;i++){
-        const SavedMonitor *e=p->entry+i;
-        if(!e->id||e->w>16384||e->h>16384||!!e->w!=!!e->h||
-           e->x< -16384||e->x>16384||e->y< -16384||e->y>16384||
-           (e->rate&&(!e->w||e->rate>1000001)))return 0;
-        if(e->id==p->main)primary=e->w&&!e->x&&!e->y;
-        for(unsigned j=0;j<i;j++)if(p->entry[j].id==e->id)return 0;
-    }
-    return primary;
 }
 static int settings_valid(const SettingsRecord *s){
     const Preferences *p=&s->value;

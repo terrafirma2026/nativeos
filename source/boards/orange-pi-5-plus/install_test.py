@@ -2,6 +2,7 @@
 from pathlib import Path
 import os, re, shutil, struct, subprocess, sys, tempfile, time
 from virt_usb import add_host
+from virt_display import connect, screens
 
 choices={"--sd":("sd","microSD"),"--emmc":("emmc","eMMC"),"--nvme":("nvme","NVMe")}
 flag=next((k for k in choices if k in sys.argv),None)
@@ -132,6 +133,10 @@ with tempfile.TemporaryDirectory() as folder:
                         vm.terminate()
                         vm.wait(timeout=8)
             print(f"PASS Live discovers {label} without claiming it, unrelated workspace rejected")
+        layout=nvme and not firmware
+        if layout:
+            screens(dt,True,True)
+            native+=["-device","usb-kbd,bus=x.0","-qmp",f"unix:{tmp}/qmp,server=on,wait=off"]
         trace=tmp/"sdhci.log"
         if card:native+=["-trace",f"enable=sdhci_adma*,file={trace}"]
         for run in (("ehci","moved","xhci") if transport=="usb" else ("write","read")):
@@ -166,6 +171,25 @@ with tempfile.TemporaryDirectory() as folder:
                         vm.stdin.write(b"\x14")
                         vm.stdin.flush()
                         wait("NVMe interrupt received",6)
+                    if layout:
+                        wait("USB keyboard ready",8)
+                        control,qmp=connect(tmp)
+                        with control:
+                            if first:
+                                for key in ("f5","down","minus","right","m","esc"):
+                                    qmp("send-key",keys=[{"type":"qcode","data":key}])
+                                    time.sleep(.55)
+                                time.sleep(.6)
+                            # Compare the launcher on output 2 across a reboot.
+                            qmp("pmemsave",val=0x49000000+3264*576,size=3264*24,filename=str(tmp/"bar"))
+                            pixels=(tmp/"bar").read_bytes()
+                            launcher=b"".join(pixels[j:j+400] for j in range(0,len(pixels),3264))
+                            if first:
+                                assert launcher.count(bytes.fromhex("50313900"))>500
+                                bar=launcher
+                            else:
+                                assert bar==launcher
+                                print("PASS installed ARM dual displays restore primary and scale after reboot")
                     if first:
                         for keys in (b"\x07",b"hello",b"\x13",b"\r"):
                             vm.stdin.write(keys)

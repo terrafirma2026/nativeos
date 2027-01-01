@@ -24,6 +24,7 @@ const char *board_media(void);
 #include "drivers/usb/host/usb2.h"
 enum { USB_PORTS=3 };
 #define BOARD_OUTPUTS 2
+#define BOARD_DISPLAY_ADAPTER 0x3588
 #include "drivers/gpu/arm_display.h"
 void board_video(Display *out,void *(*allocate)(uint32_t,unsigned));
 extern Device hosts[USB_PORTS];
