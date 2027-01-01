@@ -613,6 +613,23 @@ static void callback_pair(void){
     assert(lab_sample(8,v,1)==-1&&!timed_sample.direct&&!timed_sample.early&&
            !timed_sample.missing&&!timed_sample.late.count&&!timed_sample.deadline.count);
     lab_sample_cancel();
+    // This IRQ entered a tick early. The rearm read reaches the deadline
+    // and the callback must keep the original stamp across a later IRQ.
+    assert(lab_sample(10,v,1)==-1);
+    uint64_t due=ordered_time();
+    timed_sample.window.next=due;
+    timed_sample.window.left=1;
+    assert(sample_pending(due,10)==-1);
+    uint64_t entry=irq_stamp=due-1;
+    assert(!queue_irq(&timers,&entry,ordered_time)&&command_wake.delivered);
+    assert(!tick_before(timed_sample.entered,due));
+    irq_stamp=timed_sample.entered;
+    assert(timer_dispatch(due)==TIMER_WOKE);
+    assert(lab_sample(10,v,0)==1&&v[2]==0&&v[7]==1&&v[13]==1);
+    // A latched device or an expired wait must never enter the idle loop.
+    device_pending=1;
+    assert(!clock_wait(due,1)&&!device_pending);
+    assert(!clock_wait(due,0)&&!irq_scope.wait);
     monitor_cpu.cpu.d=0;
     clock_irqs=0;
     timers=(TimerQueue){0};

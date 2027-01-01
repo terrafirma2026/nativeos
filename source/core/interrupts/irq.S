@@ -3,6 +3,13 @@
 #include "wake.h"
 .text
 .globl gpu_vector,wifi_vector,audio_vector,usb_vector,nv_vector,clock_vector,ether_vector,other_vector,spurious_vector
+.macro timer_stamp
+    lfence
+    rdtsc
+    lfence
+    shlq $32,%rdx
+    orq %rdx,%rax
+.endm
 clock_vector:
     # EOI needs these three registers on every path. Keep them saved
     # across the timestamp and any direct callback.
@@ -11,28 +18,31 @@ clock_vector:
     cmpw $IRQ_MEASURE,irq_scope(%rip)
     jae .Lmeasure
     incq clock_irqs(%rip)
-    jmp .Lcheck_direct
+    push %rcx
+    cmpl $0,timers+TIMER_DIRECT_COUNT(%rip)
+    je .Lack
+    timer_stamp
+    jmp .Ldirect
 .Lmeasure:
-    lfence
-    rdtsc
-    lfence
-    shlq $32,%rdx
-    orq %rdx,%rax
+    timer_stamp
     movq %rax,irq_stamp(%rip)
-    incq clock_irqs(%rip)
+    movq clock_irqs(%rip),%rdx
+    incq %rdx
+    movq %rdx,clock_irqs(%rip)
     cmpb $0,irq_scope+1(%rip)
     jne .Lcallback
     movb $IRQ_STAMPED,irq_scope(%rip)  # first timer in this wait only
     jmp .Lcheck_direct
 .Lcallback:
     # Publish the sequence with the stamp. Leave the wait state intact.
-    movq clock_irqs(%rip),%rdx
     movq %rdx,irq_sequence(%rip)
 .Lcheck_direct:
     push %rcx
     cmpl $0,timers+TIMER_DIRECT_COUNT(%rip)
     je .Lack
+.Ldirect:
     irq_save eoi=1
+    movq %rax,%rdi
     call clock_direct
     irq_restore eoi=1
     jmp .Lack

@@ -51,14 +51,9 @@ static inline void clock_deadline(UINT64 when){
 _Static_assert(offsetof(TimerQueue,direct)==TIMER_DIRECT_COUNT,"clock vector queue offset");
 // The vector has saved volatile GPRs. Countdowns must use a fresh clock
 // after callbacks, while an absolute compare needs only the next deadline.
-TIMER_IRQ_FN void clock_direct(void){
-    UINT64 now=irq_scope.callback?irq_stamp:ordered_time();
-    NativeTimer *next=queue_irq(&timers,now);
-    if(next){
-        UINT64 when=next->due;
-        now=ticks();
-        if(tick_before(now,when))clock_until(now,when);
-    }
+TIMER_IRQ_FN void clock_direct(UINT64 now){
+    NativeTimer *next=queue_irq(&timers,&now,ticks);
+    if(next)clock_until(now,next->due);
 }
 static int interrupts_enabled(void){
     UINT64 flags;
@@ -74,37 +69,31 @@ static inline void firmware_leave(int enabled){
     if(enabled)__asm__ volatile("sti":::"memory");
     else __asm__ volatile("cli":::"memory");
 }
-// Core 0 stays awake. Only the foreground owns the timer queue and APIC
-// programming. While idle, observe the two IRQ notifications in RAM.
-// The boot probe must verify timer delivery before entering this path.
+// Core 0 stays awake with interrupts enabled. Snapshot the IRQ generation
+// before touching the alarm so even an IRQ during setup ends this wait.
 static UINT64 clock_wait(UINT64 start,UINT64 delay){
-    UINT64 elapsed=0;
-    __asm__ volatile("cli":::"memory");
-    if(device_pending)goto out;
+    if(device_pending){device_pending=0;return 0;}
+    UINT64 before=clock_irqs,elapsed=0;
     UINT64 when=start+delay;
-    if(!clock_prepare_wait(&when))goto out;
+    if(!clock_prepare_wait(&when))return 0;
     UINT64 entered=ordered_time();
     if(tick_before(entered,when)){
-        UINT64 before=clock_irqs;
         irq_scope.wait=irq_wait_mode;
-        __asm__ volatile("sti":::"memory");
         while(!device_pending&&clock_irqs==before)__asm__ volatile("pause");
-        __asm__ volatile("cli":::"memory");
+        unsigned state=irq_scope.wait;
+        irq_scope.wait=0;
         UINT64 resumed=ordered_time();
         elapsed=resumed-entered;
         // A device IRQ alone cannot complete a timer measurement.
-        if(__builtin_expect(irq_scope.wait==IRQ_STAMPED,0)){
+        if(__builtin_expect(state==IRQ_STAMPED,0)){
             store_gap(&timed_sample.late,resumed-irq_stamp);
             if(timed_sample.late.count==GAP_SAMPLES)irq_wait_mode=IRQ_IDLE;
         }
-        irq_scope.wait=0;
     }
     // Restore the queue alarm after borrowing the timer for a device.
     if(!tsc_mode||!timers.head||timers.head->due!=when)timer_rearm();
-out:
-    // Clear the latch before STI. A later IRQ belongs to the next turn.
-    device_pending=0;
-    __asm__ volatile("sti":::"memory");
+    // Device notices coalesce until the foreground services them.
+    if(device_pending)device_pending=0;
     return elapsed;
 }
 static int clock_delivered(void *ctx){

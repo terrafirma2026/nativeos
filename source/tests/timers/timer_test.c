@@ -90,42 +90,67 @@ static void count_call(NativeTimer *t,uint64_t late){
     if(t->delivered)in_irq++;
     else in_turn++;
 }
+static NativeTimer *interrupt_at(TimerQueue *q,uint64_t stamp){
+    now=stamp;
+    return queue_irq(q,&stamp,ordered_time);
+}
+static void advance(NativeTimer *t,uint64_t late){
+    assert(t->delivered&&t->due+late==now);
+    now+=3;
+}
+static void close_deadlines(void){
+    TimerQueue q={0};
+    NativeTimer first={.mode=TIMER_DIRECT,.fire=advance};
+    NativeTimer second=first,later=first;
+    uint64_t stamp=now=UINT64_MAX-1;
+    assert(queue_set(&q,now,now,&first)&&queue_set(&q,now,0,&second)&&queue_set(&q,now,8,&later));
+    reads=0;
+    assert(queue_irq(&q,&stamp,ordered_time)==&later);
+    assert(first.delivered&&second.delivered&&!later.delivered);
+    assert(second.irq_late==1&&reads==2&&stamp==4);
+    assert(queue_take(&q,now));
+    queue_run(&q,ordered_time);
+    assert(now==4&&q.fired==2&&q.direct==1);
+    assert(interrupt_at(&q,8)==NULL&&later.delivered&&now==11);
+    puts("PASS adjacent deadlines across wrap, no early callback, wait or replay");
+}
 static void direct_delivery(void){
+    close_deadlines();
     TimerQueue q={0};
     NativeTimer d={.mode=TIMER_DIRECT,.fire=count_call},a={.fire=count_call};
     NativeTimer b={.mode=TIMER_DIRECT,.fire=count_call},invalid={.mode=TIMER_DIRECT};
     assert(!queue_set(&q,1,2,&invalid));
     assert(queue_set(&q,1,20,&a)&&queue_set(&q,1,20,&d)&&queue_set(&q,1,25,&b));
-    assert(q.direct==2&&queue_irq(&q,19)==&a&&!in_irq);
+    assert(q.direct==2&&interrupt_at(&q,19)==&a&&!in_irq);
     now=21;
-    assert(queue_irq(&q,now)==&b&&in_irq==1&&!in_turn&&d.irq_late==1);
-    assert(queue_irq(&q,now)==&b&&in_irq==1&&queue_take(&q,now));
+    assert(interrupt_at(&q,now)==&b&&in_irq==1&&!in_turn&&d.irq_late==1);
+    assert(interrupt_at(&q,now)==&b&&in_irq==1&&queue_take(&q,now));
     // A later timer may interrupt while the previous batch is detached.
     now=25;
-    assert(!queue_irq(&q,now)&&in_irq==2);
+    assert(!interrupt_at(&q,now)&&in_irq==2);
     queue_run(&q,ordered_time);
     assert(in_turn==1&&q.direct==1&&q.last_late==1);
     assert(queue_take(&q,now));
     queue_run(&q,ordered_time);
     assert(q.fired==3&&in_irq==2&&!q.direct);
     assert(queue_set(&q,now,now,&d)&&!d.delivered);
-    assert(queue_take(&q,now)&&!queue_irq(&q,now));
+    assert(queue_take(&q,now)&&!interrupt_at(&q,now));
     queue_run(&q,ordered_time);
     assert(in_turn==2&&!q.direct);
     assert(queue_set(&q,now,now+1,&b)&&queue_cancel(&q,&b)&&!q.direct);
-    assert(!queue_irq(&q,now+2)&&in_irq==2);
+    assert(!interrupt_at(&q,now+2)&&in_irq==2);
     NativeTimer burst[TIMER_BATCH+1]={0};
     now=UINT64_MAX-1;
     for(unsigned i=0;i<=TIMER_BATCH;i++){
         burst[i]=(NativeTimer){.mode=TIMER_DIRECT,.fire=count_call};
         assert(queue_set(&q,now,0,burst+i));
     }
-    assert(queue_irq(&q,now)==burst);
+    assert(interrupt_at(&q,now)==burst);
     now=0;
-    queue_irq(&q,now);queue_irq(&q,now);
+    interrupt_at(&q,now);interrupt_at(&q,now);
     assert(in_irq==2+TIMER_BATCH&&queue_take(&q,now));
     queue_run(&q,ordered_time);
-    queue_irq(&q,now);
+    interrupt_at(&q,now);
     assert(in_irq==3+TIMER_BATCH&&queue_take(&q,now));
     queue_run(&q,ordered_time);
     assert(!q.direct&&!q.head&&!q.ready);
@@ -133,7 +158,7 @@ static void direct_delivery(void){
     command_wake.fire=count_call;
     assert(timer_set(0,10,&command_wake));
     now=10;
-    queue_irq(&timers,now);
+    interrupt_at(&timers,now);
     assert(command_wake.delivered&&command_wake.queue);
     timers.woke=0; // idle may consume any earlier wake before retirement
     assert(timer_dispatch(now)==TIMER_WOKE&&timers.woke&&!command_wake.queue);

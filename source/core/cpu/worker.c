@@ -70,8 +70,9 @@ static inline void worker_arm(uint8_t *page,WorkerPrivate *local,uint64_t now){
 _Static_assert(offsetof(WorkerPrivate,queue.direct)==TIMER_DIRECT_COUNT,"worker timer offset");
 TIMER_IRQ_FN void worker_timer_irq(uint8_t *page){
     WorkerPrivate *local=(WorkerPrivate *)(page+JOB_PRIVATE);
-    NativeTimer *next=queue_irq(&local->queue,ordered_time());
-    if(next)worker_alarm(page,local,ordered_time(),next);
+    uint64_t now=ordered_time();
+    NativeTimer *next=queue_irq(&local->queue,&now,ordered_time);
+    if(next)worker_alarm(page,local,now,next);
 }
 static TIMER_IRQ_FN void end_benchmark(NativeTimer *t,uint64_t late){
     (void)late;

@@ -183,7 +183,10 @@ publishes a complete forward link in one store, detaches a batch and accounts
 for delivered timers without calling them again. This keeps long insertion
 walks interruptible. A direct timer that the foreground claims first runs
 there once. Overdue requests need no extra interrupt. Entries beyond the
-bounded batch remain runnable.
+bounded batch remain runnable. When the next deadline is in the future,
+the handler reads the clock once to rearm the alarm. If the deadline
+has already arrived, it continues the same batch instead. It never waits
+for a deadline inside the interrupt. Workers use the same rule.
 
 Keep the timer alive and its mode and function unchanged until retirement
 or cancellation. Cancellation removes a linked timer and cannot undo a
@@ -301,8 +304,10 @@ Separate online cores can run in parallel.
    time again. Stop and control requests take precedence over another batch.
 4. Recheck runnable work. A ready continuation, pending IRQ, ready descriptor
    or expired deadline skips the ordinary idle wait. Otherwise core 0 arms
-   the earliest one-shot deadline and stays awake. It checks pending work
-   and the deadline with interrupts masked, then enables interrupts. The
+   the earliest one-shot deadline and stays awake with interrupts enabled.
+   It snapshots the timer IRQ count before checking the alarm. An interrupt
+   during setup therefore ends the wait even if it arrives before the first
+   iteration. Device notices coalesce until the next foreground turn. The
    `PAUSE` loop reads only the volatile timer IRQ count and device event
    latch in RAM. It never polls device registers or DMA rings. An unrelated
    interrupt never moves a deadline.
@@ -326,8 +331,9 @@ unchanged. No timer can fire early.
 At each turn boundary, the queue check and the decision to defer use
 the same TSC sample. Device work and callbacks can change the deadline,
 so their results require a fresh sample. A matching alarm skips the
-preliminary clock read while interrupts are masked. Idle entry still
-checks the deadline with an ordered read before enabling interrupts.
+preliminary clock read. Idle entry still checks the deadline with an ordered
+read. Alarm programming publishes the original IRQ count last. An intervening
+timer interrupt invalidates that cached alarm.
 
 When less than a turn remains, the executor can postpone the packet, try
 one interruptible wait and return to the top. An early interrupt leaves the
@@ -515,9 +521,12 @@ a physical interrupt bound.
 
 Use `irq direct` to time a direct callback on core 0. Its first clock read
 records entry. The console reports the deadline distribution across all
-callbacks, the interrupt distribution for actual IRQ deliveries, and a
-separate foreground count when dispatch won the race. The next one-shot
-is submitted after the old node is retired.
+callbacks, the interrupt distribution for paired deliveries, and a
+separate foreground count when dispatch won the race. If an IRQ starts
+before the deadline and the deadline arrives during the batch, the
+callback runs on time or later. Its original IRQ stamp counts as early
+and is excluded from the paired distribution. The next one-shot is
+submitted after the old node is retired.
 
 Use `irq callback` for the same two measurements on deferred callbacks.
 Deadline lateness covers every callback, including direct dispatch.
@@ -551,8 +560,8 @@ callback. It cannot identify the source of the delay.
 
 For these two idle probes, core 0 timestamps the first timer IRQ in each wait after
 checking the measurement flag and saving two registers. The foreground
-timestamps its return from the wait immediately after masking interrupts,
-before it checks the sample flag. The interval includes instrumentation, interrupt
+closes the sampling window and timestamps its return with interrupts
+enabled. The interval includes instrumentation, interrupt
 acknowledgement, return and any intervening handler work. A timer that
 preempts a device handler during the wait also counts. The interval excludes
 time before vector entry, including interrupt delivery. A device interrupt

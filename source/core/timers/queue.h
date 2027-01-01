@@ -85,11 +85,16 @@ static inline int queue_set(TimerQueue *q,uint64_t now,uint64_t due,NativeTimer 
 }
 // Never detach a node under the interrupted foreground. A completion
 // remains visible until that owner reaps it. A repeated IRQ cannot fire it
-// twice. The first future timer can be armed before EOI.
-static inline TIMER_IRQ_FN NativeTimer *queue_irq(TimerQueue *q,uint64_t now){
+// twice. Reuse the alarm's clock read to catch deadlines that passed
+// during this batch. Never wait for a future deadline inside an IRQ.
+static inline TIMER_IRQ_FN NativeTimer *queue_irq(TimerQueue *q,uint64_t *stamp,uint64_t (*read_clock)(void)){
+    uint64_t now=*stamp;
     NativeTimer *t=q->head;
     for(unsigned i=0;t&&i<TIMER_BATCH;i++,t=t->next){
-        if((int64_t)(now-t->due)<0)return t;
+        if((int64_t)(now-t->due)<0){
+            now=read_clock();
+            if((int64_t)(now-t->due)<0){*stamp=now;return t;}
+        }
         if(t->mode!=TIMER_DIRECT||t->delivered)continue;
         t->irq_late=now-t->due;
         t->delivered=1;

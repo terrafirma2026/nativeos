@@ -104,9 +104,12 @@ int main(void){
     puts("PASS APs stay awake on pending deadlines, park only after jobs and timers drain");
     local->stop=(NativeTimer){.mode=TIMER_DIRECT,.fire=end_benchmark};
     local->expired=0;
-    assert(queue_set(&local->queue,now,now+2,&local->stop));
-    worker_timer_irq(page);assert(!local->expired);
-    worker_timer_irq(page);assert(local->expired&&local->stop.delivered);
+    // The mock clock advances once at IRQ entry and once when rearming.
+    // One tick short stays pending. Exact expiry on the recheck fires now.
+    assert(queue_set(&local->queue,now,now+4,&local->stop));
+    worker_timer_irq(page);assert(!local->expired&&now==local->stop.due-2);
+    worker_timer_irq(page);
+    assert(now==local->stop.due&&local->expired&&local->stop.delivered&&!local->stop.irq_late);
     local->expired=0;
     assert(!worker_step(page)&&!local->expired&&!local->queue.direct);
     puts("PASS worker IRQ expiry before foreground, no replay");

@@ -11,7 +11,11 @@ static uint32_t lapic_hz=100000000;
 static unsigned reads,writes,step,calls;
 static int clock_ready=1,tsc_mode=1;
 static uint64_t ordered_time(void){reads++;now+=step;return now;}
-static void clock_deadline(uint64_t when){assert(tsc_mode);writes++;target=when;}
+static void (*on_write)(void);
+static void clock_deadline(uint64_t when){
+    assert(tsc_mode);writes++;target=when;
+    if(on_write)on_write();
+}
 static void apic_write(unsigned reg,uint32_t count){
     assert(!tsc_mode&&reg==0x380);writes++;target=count;
 }
@@ -19,6 +23,11 @@ static void apic_write(unsigned reg,uint32_t count){
 #define ticks() ordered_time()
 #include "core/timers/alarm.h"
 #undef ticks
+static void interrupt_write(void){
+    on_write=NULL;
+    clock_irqs++;
+    clock_until(now,now+200);
+}
 static void callback(NativeTimer *self,uint64_t late){
     assert(now-self->due==late);calls++;
 }
@@ -70,4 +79,10 @@ int main(void){
     assert(clock_prepare_wait(&when)&&reads==1&&writes==3);
     assert(timer_cancel(&bg)&&!target);
     puts("PASS APIC saturation and early timer IRQ invalidate cached expiry");
+    tsc_mode=1;on_write=interrupt_write;
+    when=now+100;
+    assert(clock_prepare_wait(&when)&&target==now+200);
+    assert(!clock_armed(when)&&!clock_armed(target));
+    assert(clock_prepare_wait(&when)&&target==when&&clock_armed(when));
+    puts("PASS interrupt during alarm write cannot publish a stale cache hit");
 }

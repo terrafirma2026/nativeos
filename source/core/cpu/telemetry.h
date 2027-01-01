@@ -108,6 +108,8 @@ static void sample_callback(NativeTimer *t,uint64_t late){
 static TIMER_IRQ_FN void direct_callback(NativeTimer *t,uint64_t late){
     (void)t;(void)late;
     timed_sample.entered=ordered_time();
+    // A deadline caught later in the batch can postdate IRQ entry.
+    timed_sample.armed=irq_stamp;
 }
 static int sample_pending(uint64_t now,unsigned mode){
     if(mode==8)timed_sample.armed=clock_irqs;
@@ -145,8 +147,9 @@ int lab_sample(unsigned mode,uint64_t *v,int first){
     if(mode==10){
         uint64_t delta=timed_sample.entered-command_wake.due;
         store_gap(&timed_sample.deadline,delta);
-        if(command_wake.delivered)store_gap(&timed_sample.late,delta-command_wake.irq_late);
-        else timed_sample.direct++; // foreground claimed an already due timer
+        if(!command_wake.delivered)timed_sample.direct++;
+        else if(tick_before(timed_sample.armed,command_wake.due))timed_sample.early++;
+        else store_gap(&timed_sample.late,timed_sample.entered-timed_sample.armed);
     }
     if(mode==2)add_gap(&timed_sample.late,late);
     else if(mode==3){

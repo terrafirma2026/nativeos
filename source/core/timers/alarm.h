@@ -1,10 +1,10 @@
-// Only the foreground writes the local timer. An IRQ invalidates the
-// cached alarm, including an early or saturated APIC countdown.
+// The foreground and a direct IRQ share this CPU's one-shot alarm.
 #ifndef NATIVE_ALARM_H
 #define NATIVE_ALARM_H
-static uint64_t alarm_due,alarm_irq;
+static volatile uint64_t alarm_due,alarm_irq;
 static int clock_armed(uint64_t when){
-    return when&&alarm_due==when&&alarm_irq==clock_irqs;
+    uint64_t seq=clock_irqs;
+    return when&&alarm_due==when&&alarm_irq==seq;
 }
 static void clock_disarm(void){
     if(!alarm_due)return;
@@ -16,13 +16,16 @@ static void clock_disarm(void){
 // rollover at the last tick. A zero MSR value would disarm the timer.
 static uint64_t clock_until(uint64_t now,uint64_t when){
     if(when<now)when=UINT64_MAX;
-    alarm_irq=clock_irqs;
-    alarm_due=when;
+    uint64_t seq=clock_irqs;
     if(tsc_mode)clock_deadline(when);
     else apic_write(0x380,apic_count(when-now,hz,lapic_hz));
+    // Publish the original generation last. If interrupted during the
+    // write, the old generation forces a fresh check on the next turn.
+    alarm_due=when;
+    alarm_irq=seq;
     return when;
 }
-// IRQs are masked. A matching alarm only needs the ordered check at idle
+// A matching alarm only needs the ordered check at idle
 // entry. A new alarm needs a current tick for expiry and APIC conversion.
 static inline int clock_prepare_wait(uint64_t *when){
     if(timers.head&&tick_before(timers.head->due,*when))*when=timers.head->due;
