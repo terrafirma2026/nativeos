@@ -23,11 +23,15 @@ static unsigned timer_seen,usb_seen_irq;
 #include "drivers/board/dw_uart.h"
 #endif
 static inline int board_irq_ready(void){return 1;}
-static inline int board_pending(void){return thermal.pending;}
-static inline uint64_t board_deadline(uint64_t due){return hdmi_due&&hdmi_due<due?hdmi_due:due;}
+static inline int board_pending(void){return thermal.pending||rx.event||shot.result;}
+static inline uint64_t board_deadline(uint64_t due){
+    if(hdmi_due&&hdmi_due<due)due=hdmi_due;
+    return rx.due&&rx.due<due?rx.due:due;
+}
 static inline void board_dispatch(void){
     if(thermal.pending)thermal_dispatch();
     if(hdmi_due)hdmi_dispatch();
+    if(rx.event||rx.due||shot.result)rx_dispatch();
 }
 #include "drivers/board/arm_serial.h"
 
@@ -70,6 +74,7 @@ static void board_start(const void *dt){
     arm_nvme_discover(dt,workspace==3);
     thermal_start(dt);
     hdmi_start();
+    rx_attach(dt);
     unsigned mask=start_cores();
     if(hw.fb.pixels)device("Framebuffer",(uintptr_t)hw.fb.pixels,0x030000,0,"SimpleFB");
     __asm__ volatile("dsb sy; msr daifclr,#2; isb":::"memory");

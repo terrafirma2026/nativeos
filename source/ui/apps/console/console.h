@@ -102,6 +102,9 @@ static void terminal_run(void){
         terminal_line(panel.freq_limit?"status   net   cpu   temp   freq [percent|max]   mem   fs   ls [path]":
                                      "status   net   cpu   temp   freq   mem   fs   ls [path]");
         terminal_line("board    usb   gpu   audio   wifi   pci   rtc    sensors    sata   watchdog");
+#ifdef BOARD_HDMI_INPUT
+        terminal_line("hdmi [on | grab | save | off]    HDMI input and snapshots");
+#endif
         terminal_line("dma    All channels | dma reads N (both), desktop N or remote N (0..3)");
         terminal_line("files    computer    notepad    monitor    settings    clear    exit");
         terminal_line("elapsed [stats]    store [list | refresh | install | update | remove]");
@@ -121,6 +124,13 @@ static void terminal_run(void){
 #ifdef NATIVE_ELAPSED_HOST_H
     else if(same_text(s,"elapsed stats"))terminal_elapsed();
     else if(begins(s,"store "))terminal_store(s+6);
+#endif
+#ifdef BOARD_HDMI_INPUT
+    else if(same_text(s,"hdmi"))terminal_line(board_hdmi(0));
+    else if(same_text(s,"hdmi on"))terminal_line(board_hdmi(1));
+    else if(same_text(s,"hdmi grab"))terminal_line(board_snapshot(0));
+    else if(same_text(s,"hdmi save"))terminal_line(board_snapshot(1));
+    else if(same_text(s,"hdmi off")){terminal_line(board_hdmi(-1));board_snapshot(-1);}
 #endif
     else if(same_text(s,"ls")||begins(s,"ls ")){
         unsigned h,a[3];char name[257]={0};

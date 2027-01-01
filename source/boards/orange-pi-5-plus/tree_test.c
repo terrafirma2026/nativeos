@@ -9,6 +9,9 @@ static unsigned arm_count,ip,role;
 static struct {unsigned irq;const char *name,*driver;} arm_device[ARM_DEVICES];
 static uint32_t grf[1024],gpio[64],display_regs[0x8000/4],pmu[256],cru[1024];
 static unsigned video_writes,video_reads;
+static uint32_t input[0x6000/4],mux_d[2],vo_grf;
+static uint8_t edid[128];
+static unsigned input_reads,input_writes,edid_bytes,phy_writes;
 static uint32_t ts[256],pwm[4],pmuclk[1024],mux3,pull3,gpio3[5];
 static unsigned sensor_reads,sensor_writes,pwm_writes,no_alarm;
 static uint32_t dbi[16],pcie[256],smmu[32],atu[0x224/4],config[1024];
@@ -18,6 +21,9 @@ static uint64_t arm_ticks(void){return now;}
 static void arm_display_changed(void){changed++;}
 static uint32_t *mock_reg(uintptr_t addr){
     assert(!(addr&3));
+    if(addr-0xfdee0000<sizeof input)return input+(addr-0xfdee0000)/4;
+    if(addr-0xfd5f8078<8)return mux_d+(addr-0xfd5f8078)/4;
+    if(addr==0xfd5a8008)return &vo_grf;
     if(addr-0xfec00000<sizeof ts){
         assert(!(cru[0x830/4]&1)&&!(cru[0xa30/4]&3));
         return ts+(addr-0xfec00000)/4;
@@ -47,6 +53,22 @@ static uint32_t *mock_reg(uintptr_t addr){
 }
 static void write32(uintptr_t addr,uint32_t value){
     uint32_t *r=mock_reg(addr),mask=value>>16;
+    if(addr-0xfdee0000<sizeof input){
+        input_writes++;
+        unsigned off=addr-0xfdee0000;
+        if(off==0x5018||off==0x5038){r[-2]&=~value;return;}
+        if(off==0x4410){input[0x4430/4]&=~value;return;}
+        if(off==0x4428&&(value&128))edid_bytes=0;
+        if(off==0x4424){
+            assert(input[0x4428/4]==0xd0&&edid_bytes<128);
+            edid[edid_bytes++]=value;
+        }
+        if(off==0xf0){
+            assert(input[0x5034/4]==1024&&value==2);
+            phy_writes++;
+        }
+        *r=value;return;
+    }
     if(addr-0xfec00000<sizeof ts){
         sensor_writes++;
         if(addr==0xfec00024){*r&=~value;return;}
@@ -76,8 +98,9 @@ static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,con
 }
 volatile uint64_t usb_irqs;
 static int route_fail;
-static int gic_route(unsigned id,int on){if(route_fail)return 0;return (id==429&&!no_alarm)||id==253||id==310||id==392||id==393;}
+static int gic_route(unsigned id,int on){if(route_fail)return 0;return id==210||id==211||(id==429&&!no_alarm)||id==253||id==310||id==392||id==393;}
 static unsigned read32(uintptr_t addr){
+    if(addr-0xfdee0000<sizeof input)input_reads++;
     if(addr-0xfec00000<sizeof ts)sensor_reads++;
     if(addr-0xfdd90000<sizeof display_regs)video_reads++;
     if(addr!=0xfc40c120&&addr!=0xfc40c110)return *mock_reg(addr);
@@ -117,12 +140,16 @@ static void check_hosts(const void *dt){
 #include "drivers/gpu/rk3588_hdmi.h"
 #include "drivers/board/rk3588_thermal.h"
 #include "thermal_test.h"
+static void check_capture(void);
+#include "rx_test.h"
 static void check_hdmi(void *dt){
     int gpu=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-mali");
     assert(named_spi(dt,gpu,"gpu")==126&&!named_spi(dt,gpu,"hpd"));
     unsigned first=arm_count;
     hdmi_discover(dt);
     assert(arm_count==first+2&&!hdmi[2].regs);
+    rx_attach(dt);
+    assert(!rx.base&&!input_reads&&!input_writes);
     arm_count=first;
     // The older U-Boot tree disables RX. Exercise the newer board wiring too.
     int rx=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-hdmirx-ctrler");
@@ -156,12 +183,14 @@ static void check_hdmi(void *dt){
     assert(strstr(arm_device[hdmi[0].index].name,"absent"));
     assert(strstr(arm_device[hdmi[1].index].name,"present"));
     assert(strstr(arm_device[hdmi[2].index].name,"(5V)"));
+    check_rx(dt);
     assert(!fdt_setprop_u32(dt,rx,"interrupts",0)&&!named_spi(dt,rx,"dma"));
     puts("PASS named IRQs, both HDMI output levels, input 5V and GPIO bank ownership");
 }
 
 #include "drivers/gpu/rk3588_vop.h"
 #include "vop_test.h"
+#include "capture_test.h"
 #include "drivers/storage/nvme/platform.h"
 #include "drivers/pci/rk3588.h"
 static void check_m2(const void *dt){
@@ -195,7 +224,7 @@ static void check_m2(const void *dt){
 
 int main(int argc,char **argv){
     static unsigned char dt[512*1024] __attribute__((aligned(8)));
-    assert(argc==2);
+    assert(argc==2||argc==3);
     FILE *file=fopen(argv[1],"rb");
     assert(file);
     size_t bytes=fread(dt,1,sizeof dt,file);fclose(file);
@@ -213,6 +242,7 @@ int main(int argc,char **argv){
     assert(rk_discover(dt,&b));
     assert(b.gic==0xfe600000&&b.redist==0xfe680000&&b.redist_size>=8*0x20000);
     assert(b.uart==0xfeb50000&&b.uart_irq==365&&b.psci==1&&b.cpus==254);
+    assert(pages_add(0x100000,1)&&pages_add_dma((uintptr_t)scanout,sizeof scanout/4096));
     check_hosts(dt);
     check_hdmi(dt);
     check_vop(dt);
@@ -251,4 +281,16 @@ int main(int argc,char **argv){
     assert(!fdt_setprop_string(dt,0,"compatible","rockchip,rk3588"));
     assert(!rk_discover(dt,&b));
     puts("PASS RK3588 board, GIC, UART, PSCI, eight CPU affinities and board mismatch");
+    if(argc==3){
+        file=fopen(argv[2],"rb");assert(file);
+        bytes=fread(dt,1,sizeof dt,file);fclose(file);
+        assert(bytes==fdt_totalsize(dt));
+        memset(hdmi,0,sizeof hdmi);
+        memset(&rx,0,sizeof rx);
+        memset(gpio,0,sizeof gpio);
+        arm_count=0;gpio[0x78/4]=0x0101157c;
+        hdmi_discover(dt);hdmi_start();rx_attach(dt);
+        assert(rx.base==0xfdee0000&&rx.phase==RX_OFF);
+        puts("PASS enabled receiver binds from the shared ISO board tree");
+    }
 }

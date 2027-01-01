@@ -33,7 +33,6 @@ static void check_vop(const void *dt){
     rk_resources(dt);
     vop_discover(dt);
     assert(vop.base==0xfdd90000&&rk.cru==0xfd7c0000&&rk.pmu==0xfd8d8000);
-    assert(pages_add(0x100000,1)&&pages_add_dma((uintptr_t)scanout,sizeof scanout/4096));
     vop_mode(0,0,0,1920,1080,0);
     vop_reject();
     pmu[0x290/4]=0x50000;

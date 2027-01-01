@@ -10,7 +10,19 @@ trap 'rm -rf -- "$out"' EXIT
 gcc -E -nostdinc -I"$src/include" -I"$ub/include" -undef -D__DTS__ -x assembler-with-cpp \
     "$src/src/arm64/rockchip/rk3588-orangepi-5-plus.dts" | dtc -q -I dts -O dtb -o "$out/rk.dtb"
 cc -I. -O2 -Wall -Werror -no-pie "$here/tree_test.c" -lfdt -o "$out/tree_test"
-"$out/tree_test" "$out/rk.dtb"
+trees=("$out/rk.dtb")
+if (($#)); then
+    python3 -B - "$1" "$out/iso.dtb" <<'PY'
+from pathlib import Path
+import struct, subprocess, sys
+image=Path(sys.argv[1]).resolve()
+with image.open("rb") as f:
+    part=struct.unpack_from("<I",f.read(512),470)[0]
+subprocess.run(["mcopy","-i",str(image)+"@@"+str(part*512),"::/opi5plus/board.dtb",sys.argv[2]],check=True)
+PY
+    trees+=("$out/iso.dtb")
+fi
+"$out/tree_test" "${trees[@]}"
 bash boot/arm64/build.sh "$here" cortex-a55 "$out/opi5plus" native.img -DARM_VIRT_TEST
 python3 -B "$here/check.py" "$out/opi5plus/native.img"
 if (($#)); then

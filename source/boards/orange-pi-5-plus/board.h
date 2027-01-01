@@ -8,6 +8,11 @@
 #define ARM_DEVICES 32
 #define USB_WORKSPACE
 #define BOARD_NVME_WORKSPACE
+#define BOARD_HDMI_INPUT
+const char *board_hdmi(int action);
+const char *board_grab(void *(*allocate)(uint32_t,unsigned));
+uint8_t *board_frame(unsigned *width,unsigned *height,int consume);
+const char *board_snapshot(int save);
 const char *board_media(void);
 enum { USB_PORTS=3 };
 void board_video(Display *out,void *(*allocate)(uint32_t,unsigned));

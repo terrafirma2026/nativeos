@@ -7,6 +7,7 @@ typedef struct {
 } HdmiPort;
 static HdmiPort hdmi[3]; // two TX sense lines and RX 5 V detect
 static volatile uint64_t hdmi_due;
+#include "rk3588_rx.h"
 
 static void hdmi_discover(const void *dt){
     int n=-1;
@@ -57,6 +58,7 @@ static void hdmi_level(unsigned i){
     uintptr_t base=hdmi[i].regs;
     unsigned up=i==2?!(read32(base+0x70)&(1u<<22)):(read32(base+0x384)>>(16+i*8))&1;
     arm_device[hdmi[i].index].name=names[i][up];
+    if(i==2)rx_plug(up);
 }
 static void hdmi_start(void){
     for(unsigned i=0;i<3;i++){
@@ -86,6 +88,7 @@ static void hdmi_start(void){
     }
 }
 static int hdmi_irq(unsigned id){
+    if(rx_irq(id))return 1;
     for(unsigned i=0;i<3;i++){
         HdmiPort *p=hdmi+i;
         if(!p->regs||p->irq!=id||!arm_device[p->index].driver)continue;

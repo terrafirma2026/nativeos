@@ -15,6 +15,7 @@ static int usb_irq_stop(Device *d,unsigned *mode,IntxSource *pin){
     return 1;
 }
 #include "../../boot/arm64/usb.h"
+#include "ui/adapters/snapshot.h"
 static void board_io_start(void){
     if(!screen.pixels)board_video(&screen,dma_pages);
     if(!screen.pixels){

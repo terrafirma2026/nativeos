@@ -23,7 +23,23 @@ Both HDMI outputs report cable presence through RK3588 hot-plug interrupts. Inpu
 
 The [framebuffer driver](../../drivers/gpu/simplefb.h) accepts 32-bit RGB or BGR surfaces in the device tree, including a buffer referenced by `memory-region`. When that description is absent, the [VOP2 driver](../../drivers/gpu/rk3588_vop.h) can take over an active, full-screen linear RGB eSmart plane on either HDMI output. It preserves the existing timing and PHY configuration. It checks power, clocks, direct addressing and the active mode before allocating a scanout from the shared DMA pool. The driver supports one progressive surface up to 4096 × 2160. It leaves translated, scaled and mirrored planes alone.
 
-The desktop uses the shared renderer and ARM NEON. Cable events do not switch modes or start capture.
+The desktop uses the shared renderer and ARM NEON. Cable events do not switch display modes or start capture.
+
+## HDMI input
+
+The [receiver](../../drivers/gpu/rk3588_rx.h) and [snapshot driver](../../drivers/gpu/rk3588_capture.h) are tested with simulated registers only. The ISO installer tree describes the input, but Live and installed NativeOS use the firmware tree. U-Boot 2025.10 disables the receiver there. These commands require firmware with an enabled receiver, VO1 power, released resets, working clocks, HDMI pins and directly routed interrupts. NativeOS does not reconfigure a busy receiver.
+
+Use the local Console with an unprotected progressive RGB8 source. Input is off until requested.
+
+| Command | Action |
+| --- | --- |
+| `hdmi on` | Present 1080p60 and 720p60 modes and start receiver setup. |
+| `hdmi` | Check acquisition status, measured dimensions and refresh rate. |
+| `hdmi grab` | Capture one 1080p or 720p frame. Check status for “frame ready”. |
+| `hdmi save` | Create /workspace/HDMI.bmp without overwriting a file. Move a previous image first. |
+| `hdmi off` | Disconnect the sink and discard any unsaved frame. |
+
+A grab requires about 25.3 MiB of contiguous DMA space to accommodate a source changing resolution. With a large scanout the free pool may be too small. After an unconfirmed transfer the driver keeps that memory unavailable until reboot. A missing PHY interrupt ends startup on a one-shot timeout. Continuous recording and input audio are unavailable.
 
 ## Temperature and cooling
 
@@ -42,4 +58,4 @@ The first command builds the board payload. The second compiles the Orange Pi de
 
 Pass the built ISO path to test.sh to exercise disposable NVMe and USB installations, drive exclusion, the installed U-Boot script and file persistence in QEMU. The test builds a temporary virt U-Boot and replaces the installed payload on a disposable SSD with the virt build. It boots the SSD twice and checks for a real NVMe interrupt. The RK3588 PCIe link, address windows and SMMU state are tested separately with simulated registers.
 
-Debug is unavailable on this board. An inventory entry without a bound driver does not enable the hardware. Native HDMI capture, display modesetting and Mali acceleration are not yet available.
+Debug is unavailable on this board. An inventory entry without a bound driver does not enable the hardware. Cold display modesetting and Mali acceleration are unavailable. HDMI electrical behavior, incoming pixel order and real DMA completion still require board validation.
