@@ -115,6 +115,10 @@ static int rga_render(const Display *out,const SceneList *scene,const uint32_t *
 static void rga_start(void){
     unsigned targets=0;
     for(unsigned i=0;i<gpu_count;i++)if(rga_target(&gpu_fb[i].mode))targets|=1u<<i;
+    if(raster2d.list){
+        if(graphics.render==rga_render)raster2d.targets=targets;
+        return;
+    }
     if(!targets||!rga_open(&raster2d.key))return;
     raster2d.list=dma_pages(raster2d.key,RGA_PAGES);
     if(!raster2d.list){rga_close();return;}

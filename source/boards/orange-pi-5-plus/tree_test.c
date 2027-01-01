@@ -11,6 +11,7 @@ static uint32_t grf[1024],gpio[64],display_regs[0x8000/4],pmu[256],cru[1024];
 static unsigned video_writes,video_reads;
 static uint32_t tx[2][0x3030/4],tx_vo[10],ddc_mux[3];
 static unsigned tx_access;
+static uint32_t txphy[2][0x88],phygrf[2][33];
 static uint32_t input[0x6000/4],mux_d[2],vo_grf;
 static uint8_t edid[128];
 static unsigned input_reads,input_writes,edid_bytes,phy_writes;
@@ -45,8 +46,15 @@ static uint32_t *mock_reg(uintptr_t addr){
     if(addr-0xfe2e0000<sizeof emmc)return emmc+(addr-0xfe2e0000)/4;
     if(addr==0xfd5f8074)return ddc_mux;
     if(addr-0xfd5f808c<8)return ddc_mux+1+(addr-0xfd5f808c)/4;
+    if(addr==0xfd5a8000)return tx_vo;
     if(addr-0xfd5a800c<28)return tx_vo+(addr-0xfd5a8000)/4;
     for(unsigned i=0;i<2;i++){
+        uintptr_t cfg=addr-(0xfd5e0000+i*0x4000),phy=addr-(0xfed60000+i*0x10000);
+        if(cfg<sizeof phygrf[i])return phygrf[i]+cfg/4;
+        if(phy<sizeof txphy[i]){
+            assert(!(cru[0x920/4]&(32u<<i)));
+            return txphy[i]+phy/4;
+        }
         uintptr_t offset=addr-(0xfde80000+i*0x20000);
         if(offset<sizeof tx[i]){
             assert(!(cru[0x8f4/4]&(i?0x84:1))&&(i||!(cru[0x8f0/4]&0x800)));
@@ -138,7 +146,10 @@ static void write32(uintptr_t addr,uint32_t value){
     }
     if(addr-0xa40300200ULL-domain*0x400000<0x24){*r=value;return;}
     if(addr-0xfdd90000<sizeof display_regs){
-        assert(addr<0xfdd92000&&video_writes<8);
+        assert(addr<0xfdd92000&&video_writes<96);
+        unsigned off=addr-0xfdd90000;
+        if(off==0xa0||off==0xb0){assert(mask==32);*r=value&32;return;}
+        if(off==0xa4||off==0xb4){assert(value==0x200020);r[1]&=~32u;return;}
         *r=value;
         video_writes++;
         return;
@@ -156,7 +167,7 @@ static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,con
 }
 volatile uint64_t usb_irqs;
 static int route_fail;
-static int gic_route(unsigned id,int on){if(route_fail)return 0;return id==204||id==208||id==355||id==235||id==237||id==210||id==211||(id==429&&!no_alarm)||id==252||id==253||id==310||id==392||id==393;}
+static int gic_route(unsigned id,int on){if(route_fail)return 0;return id==188||id==204||id==208||id==355||id==235||id==237||id==210||id==211||(id==429&&!no_alarm)||id==252||id==253||id==310||id==392||id==393;}
 static uint32_t usb_grf[2][49],usb_regs[3][0x300/4];
 static unsigned usb_reads[2];
 static unsigned read32(uintptr_t addr){
@@ -233,7 +244,6 @@ static void check_hdmi(void *dt){
     puts("PASS named IRQs, both HDMI output levels, input 5V and GPIO bank ownership");
 }
 
-#include "drivers/gpu/rk3588_vop.h"
 #include "vop_test.h"
 #include "capture_test.h"
 #include "drivers/storage/sd/platform.h"
@@ -418,6 +428,7 @@ int main(int argc,char **argv){
     assert(!rk_powered(0));
     check_hdmi(dt);
     check_vop(dt);
+    check_wake();
     check_pcie(dt);
     check_emmc(dt);
     check_sd(dt);
@@ -493,6 +504,8 @@ int main(int argc,char **argv){
         hdmi_discover(dt);hdmi_start();rx_attach(dt);
         assert(rx.base==0xfdee0000&&rx.phase==RX_OFF);
         check_ddc();
+        vop_discover(dt);
+        check_wake();
         puts("PASS enabled receiver binds from the shared ISO board tree");
     }
 }

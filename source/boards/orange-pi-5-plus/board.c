@@ -13,7 +13,6 @@ static RkBoard hw;
 #include "drivers/board/rtc_hym8563.h"
 #include "drivers/gpu/rk3588_hdmi.h"
 #include "drivers/board/rk3588_thermal.h"
-#include "drivers/gpu/rk3588_vop.h"
 #include "drivers/gpu/rk3588_rga.h"
 #include "../../boot/arm64/workers.h"
 #ifdef ARM_VIRT_TEST

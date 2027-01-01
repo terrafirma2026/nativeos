@@ -23,9 +23,37 @@ static int arm_recall(MonitorList *list){
     arm_layout_locked=1;
     return 1;
 }
+// New scanouts join between frames. Existing slot numbers stay stable
+// so a queued graphics operation never changes physical destination.
+#ifdef BOARD_SURFACES_CHANGED
+static void BOARD_SURFACES_CHANGED(void);
+#endif
+static void arm_bind_surfaces(void){
+    for(unsigned i=0;i<BOARD_OUTPUTS;i++){
+        Display m=arm_ports[i].mode;
+        arm_slot[i]=DISPLAY_MAX;
+        if(!m.pixels||m.red_first!=screen.red_first)continue;
+        unsigned j=0;
+        while(j<gpu_count&&gpu_fb[j].mode.pixels!=m.pixels)j++;
+        arm_unassigned&=~(1u<<j);
+        if(j==gpu_count){
+            if(j>=BOARD_OUTPUTS)continue;
+            gpu_fb[gpu_count++].mode=m;
+        }
+        arm_slot[i]=j;
+    }
+}
 static void arm_rescan(void){
     MonitorList next={0};
     arm_seen=arm_port_revision;
+    arm_bind_surfaces();
+#ifdef BOARD_SURFACES_CHANGED
+    static unsigned bound;
+    if(gpu_count>bound){
+        bound=gpu_count;
+        BOARD_SURFACES_CHANGED();
+    }
+#endif
     for(unsigned i=0;i<gpu_count;i++)if(arm_unassigned&(1u<<i)){
         char name[]="Boot framebuffer 1";
         name[17]+=(char)i;
@@ -59,22 +87,9 @@ static void arm_rescan(void){
 }
 static void arm_surfaces(int visible){
     gpu_fb[0].mode=screen;
-    gpu_count=1;
+    gpu_count=visible;
     arm_unassigned=visible;
     if(arm_extra.pixels){gpu_fb[gpu_count++].mode=arm_extra;arm_unassigned|=2;}
-    for(unsigned i=0;i<BOARD_OUTPUTS;i++){
-        Display m=arm_ports[i].mode;
-        arm_slot[i]=DISPLAY_MAX;
-        if(!m.pixels||m.red_first!=screen.red_first)continue;
-        unsigned j=0;
-        while(j<gpu_count&&gpu_fb[j].mode.pixels!=m.pixels)j++;
-        arm_unassigned&=~(1u<<j);
-        if(j==gpu_count){
-            if(j>=BOARD_OUTPUTS)continue;
-            gpu_fb[gpu_count++].mode=m;
-        }
-        arm_slot[i]=j;
-    }
     arm_rescan();
 }
 static int ui_arrange(const UiMonitor *list,unsigned n){

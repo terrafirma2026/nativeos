@@ -90,5 +90,15 @@ int main(void){
     arm_ports[1].mode=(Display){0};
     arm_surfaces(1);
     assert(ui_monitors(m)==2&&!m[1].active&&!ui_modes(2,&mode,&current));
+    arm_ports[0].mode=(Display){0};
+    arm_surfaces(0);
+    assert(!gpu_count&&!outputs.count&&ui_monitors(m)==2&&!m[0].active);
+    arm_ports[1].mode=(Display){b,800,600,816,0};
+    arm_port_revision++;framebuffer_update();
+    assert(gpu_count==1&&outputs.count==1&&gpu_fb[0].mode.pixels==b);
+    arm_ports[0].mode=(Display){a,1024,768,1024,0};
+    arm_port_revision++;framebuffer_update();
+    assert(gpu_count==2&&outputs.count==2&&arm_slot[1]==0&&arm_slot[0]==1);
+    puts("PASS offscreen desktop, late HDMI activation and stable scanout slots");
     puts("PASS ARM primary, rearrangement, delayed EDID, detach, clone and inactive connector");
 }

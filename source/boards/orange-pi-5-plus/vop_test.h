@@ -117,3 +117,97 @@ static void check_vop(const void *dt){
     puts("PASS two VOP2 planes, clone sharing, SimpleFB identity and bounded DMA pool");
     puts("PASS VOP2 HDMI scanout, shared DMA, stride, clipping, power and IOMMU guards");
 }
+
+// Firmware left two independent TMDS clocks running but no active pixels.
+static void check_wake(void){
+    assert(hdptx[0]&&hdptx[1]&&vop.irq==188);
+    memset(cru,0,sizeof cru);memset(pmuclk,0,sizeof pmuclk);
+    pmu[0x290/4]=0x50000;
+    grf[0x384/4]=0x1010000;
+    vop_mode(0,0,0,0,0,0);
+    display_regs[0x28/4]=0x40028;
+    display_regs[0x2c/4]=0x660000;
+    display_regs[0x604/4]=0x32;
+    display_regs[0x608/4]=0x4007810;
+    cru[0x4c0/4]=0x480;
+    for(unsigned i=0;i<2;i++){
+        display_regs[(0xc00+256*i)/4]=1u<<31;
+        display_regs[(0x1810+512*i)/4]=0;
+        uint32_t *phy=txphy[i];
+        phygrf[i][0]=0xe0;phygrf[i][32]=14;
+        phy[0x59]=0x11;phy[0x51]=i?124:123;
+        phy[0x5e]=64;phy[0x60]=i?62:4;phy[0x64]=i?8:0;
+        phy[0x65]=i?16:3;phy[0x69]=5;phy[0x6c]=i?0:5;phy[0x70]=i?1:16;
+        phy[0x86]=i?0x71:0x31;
+        assert(hdptx_hz(i)==(i?74250000:148500000));
+    }
+    Display d={0};
+    board_video(&d,dma_pages);
+    assert(!d.pixels&&!video_writes);
+    GpuTimings modes;char name[32];unsigned rate=0;
+    assert(edid_parse(&modes,edid,128,0,0,name,&rate)&&modes.count==2);
+    arm_ports[0].present=1;arm_ports[0].sink=123;
+    uint64_t free=available;
+    struct {uint32_t *reg,mask;} block[]={
+        {phygrf[0]+32,2},{phygrf[0],1},{txphy[0]+0x60,4},{txphy[0]+0x51,2},
+        {txphy[0]+0x86,2},{cru+0x920/4,32},{cru+0x4c0/4,128},{cru+0xad0/4,0x4000},
+        {display_regs+0x604/4,2},{display_regs+0x608/4,1},{display_regs+0x1810/4,1},
+        {display_regs+0xa0/4,2},{display_regs+0x80/4,1},{tx[0]+0x968/4,1},{tx[0]+0xaa8/4,8192}
+    };
+    for(unsigned j=0;j<sizeof block/sizeof *block;j++){
+        *block[j].reg^=block[j].mask;
+        vop_offer(0,&modes);
+        assert(available==free&&!vop.work&&!video_writes);
+        *block[j].reg^=block[j].mask;
+    }
+    // Cable removal during the bounded clear must cancel without MMIO.
+    vop_offer(0,&modes);hdmi_service();
+    assert(vop.work==1&&!video_writes);
+    arm_ports[0].sink=0;hdmi_service();
+    assert(!vop.work&&!vop.start[0].sink&&!video_writes);
+    for(unsigned i=0;i<2;i++){
+        hdmi_level(i);
+        for(unsigned j=0;j<128;j++)ddc_byte(i,j,edid[j]);
+    }
+    hdmi_service();
+    assert(!video_writes&&vop.work==3&&hdmi_pending()&&available<free);
+    for(unsigned n=0;n<128&&vop.work;n++)hdmi_service();
+    assert(!vop.work&&vop.armed==3&&hdmi_deadline(now+hz)==now+hz/4);
+    assert(!arm_ports[0].mode.pixels&&!arm_ports[1].mode.pixels&&!hdmi_irq(188));
+    assert(display_regs[0xc48/4]==(2200u<<16|44)&&display_regs[0xc4c/4]==(192u<<16|2112));
+    assert(display_regs[0xc50/4]==(1125u<<16|5)&&display_regs[0xc54/4]==(41u<<16|1121));
+    assert(display_regs[0xd48/4]==(1650u<<16|40)&&display_regs[0xd4c/4]==(260u<<16|1540));
+    assert(display_regs[0x181c/4]==1920&&display_regs[0x1a1c/4]==1280);
+    assert(display_regs[0xc00/4]==15&&display_regs[0xd00/4]==15);
+    assert(display_regs[0x1804/4]==160&&display_regs[0x1a04/4]==192);
+    assert(display_regs[0xa0/4]==32&&display_regs[0xb0/4]==32);
+    display_regs[0xa8/4]=1;
+    assert(!hdmi_irq(188)&&vop.armed==3);
+    display_regs[0]=0;
+    display_regs[0xa8/4]=32;
+    assert(hdmi_irq(188)&&!hdmi_irq(188));hdmi_service();
+    assert(arm_ports[0].mode.width==1920&&!arm_ports[1].mode.pixels&&vop.armed==2);
+    uint64_t held=available;
+    now=vop.due;hdmi_service();
+    assert(!vop.armed&&!vop.due&&!arm_ports[1].mode.pixels&&available==held);
+    assert(!hdmi_irq(188)&&display_regs[0xd00/4]==(1u<<31));
+    // Redetect after a lost IRQ. Reuse the pinned buffer. A delayed frame
+    // with a different link clock must not publish the old resolution.
+    route_fail=1;vop_offer(1,&modes);hdmi_service();route_fail=0;
+    assert(!vop.armed&&!vop.work&&!vop.due&&available==held);
+    vop_offer(1,&modes);hdmi_service();
+    assert(vop.armed==2&&available==held);
+    display_regs[0]=0;display_regs[0xb8/4]=32;
+    txphy[1][0x86]^=16;
+    assert(hdmi_irq(188));hdmi_service();
+    assert(!arm_ports[1].mode.pixels&&!vop.armed&&available==held);
+    txphy[1][0x86]^=16;
+    vop_offer(1,&modes);hdmi_service();
+    display_regs[0]=0;display_regs[0xb8/4]=32;
+    assert(hdmi_irq(188));hdmi_service();
+    assert(arm_ports[1].mode.width==1280&&available==held&&!vop.armed&&!vop.due);
+    assert(pages_put((uintptr_t)vop.start[0].fb.pixels)&&pages_put((uintptr_t)vop.start[1].fb.pixels));
+    memset(vop.start,0,sizeof vop.start);vop.allocate=NULL;
+    memset(arm_ports,0,sizeof arm_ports);pmu[0x290/4]=0;
+    puts("PASS dual HDMI standby, EDID clocks, queued clears, first frame and lost IRQ fencing");
+}

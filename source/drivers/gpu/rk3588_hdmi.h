@@ -17,6 +17,7 @@ static char *hdmi_number(char *out,unsigned value){
 }
 #include "rk3588_rx.h"
 #include "rk3588_ddc.h"
+#include "rk3588_vop.h"
 
 static void hdmi_discover(const void *dt){
     int n=-1;
@@ -108,7 +109,7 @@ static void hdmi_start(void){
     }
 }
 static int hdmi_irq(unsigned id){
-    if(rx_irq(id)||ddc_irq(id))return 1;
+    if(vop_irq(id)||rx_irq(id)||ddc_irq(id))return 1;
     for(unsigned i=0;i<3;i++){
         HdmiPort *p=hdmi+i;
         if(!p->regs||p->irq!=id||!arm_device[p->index].driver)continue;
@@ -135,15 +136,17 @@ static void hdmi_dispatch(void){
 }
 
 static uint64_t hdmi_deadline(uint64_t due){
+    if(vop.due&&vop.due<due)due=vop.due;
     if(hdmi_due&&hdmi_due<due)due=hdmi_due;
     if(rx.due&&rx.due<due)due=rx.due;
     return ddc_next&&ddc_next<due?ddc_next:due;
 }
 static inline int hdmi_pending(void){
-    return ddc_pending||rx.event||shot.result;
+    return ddc_pending||vop.work||rx.event||shot.result;
 }
 static void hdmi_service(void){
     if(hdmi_due)hdmi_dispatch();
     if(ddc_pending||ddc_next)ddc_dispatch();
+    if(vop.work||vop.due)vop_service();
     if(rx.event||rx.due||shot.result)rx_dispatch();
 }

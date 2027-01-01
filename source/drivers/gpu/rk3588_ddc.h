@@ -1,6 +1,8 @@
 // RK3588 DesignWare HDMI QP. Borrow the transmitter clocks for EDID
 // without changing the pin mux, PHY, video timing or shared clock tree.
 #include "edid.h"
+#include "rk3588_link.h"
+static void vop_offer(unsigned i,const GpuTimings *modes);
 enum { DDC_ADDR=0xf4,DDC_SEG=0xf8,DDC_DATA=0x10c,
        DDC_STATUS=0x3020,DDC_ENABLE=0x3024,DDC_CLEAR=0x3028,
        DDC_DONE=1,DDC_NACK=4,DDC_IRQ=DDC_DONE|DDC_NACK };
@@ -27,6 +29,7 @@ static void ddc_discover(const void *dt,int n,unsigned i,uintptr_t base){
     if(!clk||clk[0]!=clk[4]||fdt32_to_cpu(clk[1])!=528+3*i||
        fdt32_to_cpu(clk[5])!=530+3*i||fdt_stringlist_search(dt,n,"clock-names","ref")!=2)return;
     if(!rk_clock_source(clk[0]))return;
+    hdptx_discover(dt,n,i);
     ddc[i].base=base;
     ddc[i].irq=irq;
 }
@@ -49,9 +52,7 @@ static void ddc_release(HdmiDdc *d){
     rk_regate(60,d->gate60);
     d->gate60=d->gate61=0;
 }
-static int ddc_open(HdmiDdc *d,unsigned i){
-    uintptr_t b=d->base;
-    unsigned g60=i?0:0x800,g61=i?0x84:1;
+static int hdmi_bus(unsigned i,unsigned g60,unsigned g61){
     if(!rk_powered(RK_VO1)||!rk_clocks(74,5)||!rk_clocks(59,0x1215)||
        (read32(rk.cru+0xaec)&0x1a00)||(read32(rk.cru+0xaf0)&g60)||
        (read32(rk.cru+0xaf4)&g61))return 0;
@@ -60,6 +61,12 @@ static int ddc_open(HdmiDdc *d,unsigned i){
        (read32(0xfd5f808c)&0xf000)!=0x5000||(read32(0xfd5f8090)&15)!=5)return 0;
     if((read32(0xfd5a800c+i*12)&0xe00)!=0xe00||
        !(read32(0xfd5a8024)&(1u<<(10+2*i))))return 0;
+    return 1;
+}
+static int ddc_open(HdmiDdc *d,unsigned i){
+    uintptr_t b=d->base;
+    unsigned g60=i?0:0x800,g61=i?0x84:1;
+    if(!hdmi_bus(i,g60,g61))return 0;
     d->gate60=rk_ungate(60,g60);
     d->gate61=rk_ungate(61,g61);
     if(!rk_clocks(60,g60)||!rk_clocks(61,g61)||read32(b+0x3014)||read32(b+DDC_ENABLE)||
@@ -156,6 +163,7 @@ static void ddc_publish(unsigned i,HdmiDdc *d){
     arm_ports[i].sink=gpu_sink_key(d->bytes);
     arm_port_revision++;
     if(modes.count){
+        vop_offer(i,&modes);
         memcpy(p," EDID ",6);
         p=hdmi_number(p+6,modes.mode[0].width);
         *p++='x';

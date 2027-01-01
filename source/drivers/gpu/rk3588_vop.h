@@ -1,16 +1,28 @@
-// Take over the primary linear eSmart plane on a running HDMI pipeline.
-// Preserve clocks, link training, timing, blend and connector routing.
+// Adopt running HDMI planes or start an idle plane on a locked TMDS link.
+// Keep the firmware clock tree, routing and blending configuration.
 #include "core/dma.h"
+typedef struct {
+    Display fb;
+    GpuTiming mode;
+    uintptr_t plane;
+    uint64_t deadline,sink;
+    unsigned cleared;
+} VopStart;
 static struct {
     uintptr_t base,mmu[2];
-    unsigned index;
+    unsigned index,irq,budget;
+    void *(*allocate)(uint32_t,unsigned);
+    VopStart start[2];
+    uint64_t due;
+    volatile unsigned work,armed;
 } vop;
 static void vop_discover(const void *dt){
     int n=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-vop");
     uintptr_t base=rk_window(dt,n,0,0xfdd90000,0x2000);
     if(!base||arm_count==ARM_DEVICES)return;
     vop.index=arm_count;
-    device("VOP2 display controller",base,0x038000,spi(dt,n),NULL);
+    vop.irq=spi(dt,n);
+    device("VOP2 display controller",base,0x038000,vop.irq,NULL);
     int mmu=fdt_node_offset_by_phandle(dt,prop(dt,n,"iommus"));
     if(!rk_domain(dt,n,RK_VOP)||mmu<0||fdt_node_check_compatible(dt,mmu,"rockchip,rk3588-iommu"))return;
     vop.mmu[0]=rk_window(dt,mmu,0,0xfdd97e00,8);
@@ -18,7 +30,8 @@ static void vop_discover(const void *dt){
     if(vop.mmu[0]&&vop.mmu[1])vop.base=base;
 }
 static int vop_ready(void){
-    if(!vop.base||!rk_powered(RK_VOP)||!rk_powered(RK_VO1)||!rk_clocks(52,0x305))return 0;
+    if(!vop.base||!rk_powered(RK_VOP)||!rk_powered(RK_VO1)||!rk_clocks(52,0x305)||
+       (read32(rk.cru+0xad0)&0x370))return 0;
     if(read32(vop.base+4)!=0x40176786||(read32(vop.base+0x34)&0x80))return 0;
     // Both bus masters must be in direct mode. Never disable translation.
     return !((read32(vop.mmu[0]+4)|read32(vop.mmu[1]+4))&3);
@@ -45,17 +58,36 @@ static uintptr_t vop_plane(unsigned vp,unsigned w,unsigned h){
     }
     return 0;
 }
+static uint32_t *vop_buffer(unsigned pitch,unsigned h){
+    unsigned pages=(pitch*h+1023)>>10;
+    if(pages>vop.budget)return NULL;
+    uint32_t *p=vop.allocate(vop.index,pages);
+    if(p)vop.budget-=pages;
+    return p;
+}
+static void vop_address(uintptr_t plane,const Display *d,unsigned ctrl){
+    dma_release();
+    write32(plane+0x1c,d->pitch);
+    write32(plane+0x14,(uint32_t)(uintptr_t)d->pixels);
+    write32(plane+0x10,(ctrl&~0x1503eu)|1);
+}
+static void vop_commit(unsigned bit){
+    dma_release();
+    write32(vop.base,0x8000|bit|(bit<<16));
+}
 Display arm_extra;
 // Group HDMI routes by video port before touching a plane. Clones must
 // share one allocation and exactly one configuration update.
 void board_video(Display *out,void *(*allocate)(uint32_t,unsigned)){
+    vop.allocate=NULL;
     if(!vop_ready())return;
     unsigned routes=read32(vop.base+0x28),ports[4]={0};
     for(unsigned i=0;i<2;i++)
         if(hdmi[i].regs&&(routes&(8u<<(2*i))))ports[(routes>>(16+2*i))&3]|=1u<<i;
     Display boot=*out;
     // Keep at least 4 MiB of the board DMA pool for non-display devices.
-    unsigned budget=34u<<20;
+    vop.budget=34u<<8;
+    vop.allocate=boot.pixels?NULL:allocate;
     for(unsigned vp=0;vp<4;vp++){
         if(!ports[vp])continue;
         unsigned bit=1u<<vp;
@@ -76,23 +108,20 @@ void board_video(Display *out,void *(*allocate)(uint32_t,unsigned)){
             if(!mode.pixels||(uintptr_t)mode.pixels!=address||w!=mode.width||h!=mode.height||
                (read32(plane+0x1c)&65535)!=mode.pitch||(ctrl&0x1103e)||
                !!(ctrl&0x4000)!=mode.red_first)continue;
+            // A matched firmware surface leaves one independent slot free.
+            if(!arm_extra.pixels&&!mode.red_first)vop.allocate=allocate;
         }else{
-            unsigned bytes=pitch*h*4,pages=(bytes+4095)>>12;
-            if(pages>budget/4096)continue;
-            uint32_t *pixels=allocate(vop.index,pages);
+            uint32_t *pixels=vop_buffer(pitch,h);
             if(!pixels)continue;
-            budget-=pages*4096;
-            memset(pixels,0,bytes);
-            dma_release();
-            write32(plane+0x10,ctrl&~0x1503eu);
-            write32(plane+0x1c,pitch);
-            write32(plane+0x14,(uint32_t)(uintptr_t)pixels);
-            dma_release();
-            write32(vop.base,0x8000|bit|(bit<<16));
+            memset(pixels,0,pitch*h*4);
             mode=(Display){pixels,w,h,pitch,0};
+            vop_address(plane,&mode,ctrl);
+            vop_commit(bit);
             if(!out->pixels)*out=mode;
             arm_device[vop.index].driver="VOP2";
         }
         for(unsigned i=0;i<2;i++)if(ports[vp]&(1u<<i))arm_ports[i].mode=mode;
     }
 }
+
+#include "rk3588_scanout.h"

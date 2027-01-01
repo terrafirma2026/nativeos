@@ -231,7 +231,12 @@ static void dual(const void *dt){
     }
     fail=0;
     pair(0,0);
-    attach(dt);rga_start();
+    attach(dt);
+    gpu_count=1;rga_start();
+    RgaCommand *list=raster2d.list;
+    assert(list&&raster2d.targets==1);
+    gpu_count=2;rga_start();
+    assert(list==raster2d.list&&raster2d.targets==3);
     // No submitted DMA on a disconnected output or an overflowing plan.
     outputs.count=0;
     begin_frame();gpu_fill(0,0,W,H,0x123);

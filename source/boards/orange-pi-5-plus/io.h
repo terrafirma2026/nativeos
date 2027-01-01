@@ -27,7 +27,6 @@ static void board_io_start(void){
         arm_log("Offscreen desktop\n");
     }
     arm_surfaces(visible);
-    if(visible)rga_start();
     board_net_start(dma_pages);
     usb_online(hosts,host_count?hosts:NULL,host_first);
 }
