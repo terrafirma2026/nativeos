@@ -9,20 +9,18 @@ unsigned arm_clock(unsigned up){return (up+clock_offset)%86400;}
 
 int pi_header_start(void){
     if(!hw.gic||!hw.cpu)return 0;
-    if(hw.i2c&&hw.i2c_irq&&!(read32(hw.i2c+4)&1)){
+    if(hw.i2c&&!(read32(hw.i2c+4)&1)&&gic_route(hw.i2c_irq,1)){
         gpio_function(2,4);gpio_function(3,4);
         write32(hw.i2c+0x14,6000);
-        gic_enable(hw.i2c_irq);
         device("I2C1",hw.i2c,0x0c8000,hw.i2c_irq,"BSC1");
         rtc_phase=1;
         bsc.data[0]=0;
         bsc_start(0x68,1,0);
     }
-    if(hw.spi&&hw.spi_irq&&!(read32(hw.spi)&0x80)){
+    if(hw.spi&&!(read32(hw.spi)&0x80)&&gic_route(hw.spi_irq,1)){
         gpio_write(8,1);gpio_function(8,1);
         for(unsigned i=9;i<=11;i++)gpio_function(i,4);
         write32(hw.spi+8,65534);
-        gic_enable(hw.spi_irq);
         device("SPI0",hw.spi,0x0c8000,hw.spi_irq,"BCM2711 SPI");
         nor_active=1;
         const uint8_t id[]={0x9f,0,0,0};

@@ -9,6 +9,7 @@ static unsigned gic_ack(void){
     __asm__ volatile("mrs %0,icc_iar1_el1; dsb sy":"=r"(id)::"memory");
     return id&0xffffff;
 }
+static unsigned gic_id(unsigned ack){return ack;}
 static void gic_done(unsigned id){
     __asm__ volatile("dsb sy; msr icc_eoir1_el1,%0; isb"::"r"((uint64_t)id):"memory");
 }

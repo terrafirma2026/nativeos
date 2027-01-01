@@ -2,15 +2,9 @@
 // Keep global DWC3 registers outside the xHCI capability walker.
 Device hosts[USB_PORTS];
 unsigned host_count,host_first;
-static volatile uint32_t *usb_iman[USB_PORTS];
-extern void arm_xirq(void);
+#include "arm_irq.h"
 int board_usb_irq(unsigned i,volatile uint32_t *iman){
-    if(i>=host_count)return 0;
-    unsigned id=arm_device[host_first+i].irq;
-    if(iman)usb_iman[i]=iman;
-    if(!gic_route(id,iman!=NULL))return 0;
-    if(!iman)usb_iman[i]=NULL;
-    return 1;
+    return i<host_count&&usb_route_irq(i,arm_device[host_first+i].irq,iman);
 }
 static int host_ready(uintptr_t base){
 #ifdef ARM_VIRT_TEST
@@ -32,7 +26,7 @@ static void usb_hosts(const void *dt){
         uint64_t size=0;
         uintptr_t base=reg_range(dt,n,0,&size);
         unsigned irq=spi(dt,n);
-        if(!base||base>UINT32_MAX-0xc124||(base&4095)||!irq||irq==hw.irq||size<0xc124)continue;
+        if(!base||base>UINT32_MAX-0xc124||(base&4095)||!irq||irq==hw.uart_irq||size<0xc124)continue;
         if(!host_ready(base))continue;
         device("DWC3 host",base,0x0c0330,irq,NULL);
         if(host_count)hosts[host_count-1].next_class=1;

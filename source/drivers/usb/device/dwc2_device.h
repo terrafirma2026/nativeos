@@ -130,9 +130,9 @@ static int dwc_connect(int on){
         udc.port.connected=0;dwc_bus_reset();
         usb_notify(&udc,USB_DEV_DETACH,0,0);
     }else{
+        if(!gic_route(hw.usb_irq,1))return 0;
         udc.port.connected=1;
         usb_write(DWC_STATUS,~0u);dwc_bus_reset();
-        gic_enable(hw.usb_irq);
         usb_write(DWC_MASK,DWC_EVENTS);
         usb_write(DWC_AHB,(1u<<5)|1);
         usb_write(DWC_CTL,(1u<<10)|(1u<<8));

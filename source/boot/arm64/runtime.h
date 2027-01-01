@@ -23,7 +23,7 @@ static int cache_dma(const void *p,uint64_t bytes,int strict){
 }
 #include "core/memory/dma_pages.h"
 typedef struct {unsigned line;} IntxSource;
-static volatile UINT64 usb_irqs;
+volatile uint64_t usb_irqs;
 #include "filesystem/disk.h"
 #include "drivers/gpu/pointer.h"
 #include "io.h"

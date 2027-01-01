@@ -1,3 +1,17 @@
+// Preserve the complete GIC acknowledgement through EOI, including
+// the GICv2 sender bits. Dispatch only the interrupt number.
+void arm_irq(void){
+    unsigned ack=gic_ack(),id=gic_id(ack);
+    if(id>=1020)return;
+    foreground_irqs++;
+#ifdef ARM_IRQ_TRACE
+    ARM_IRQ_TRACE(id);
+#endif
+    if(id==30)__asm__ volatile("msr cntp_ctl_el0,xzr; isb":::"memory");
+    else if(hw.uart&&id==hw.uart_irq)uart_irq();
+    else board_irq(id);
+    gic_done(ack);
+}
 static volatile unsigned head,tail;
 static uint8_t serial_input[128];
 static inline void arm_serial(unsigned c){

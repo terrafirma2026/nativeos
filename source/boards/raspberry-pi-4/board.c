@@ -4,76 +4,15 @@
 #include "../../boot/arm64/start.h"
 unsigned pi_controller;
 static PiDevices hw;
-#include "workers.h"
+#include "drivers/board/pl011.h"
+#include "drivers/board/arm_serial.h"
+#include "drivers/board/gicv2.h"
+#include "drivers/board/spin_table.h"
+#include "../../boot/arm64/workers.h"
+#include "drivers/board/bcm2711.h"
 #include "drivers/board/gpio_bcm2711.h"
 #include "drivers/board/entropy_rng200.h"
-static void uart_start(void){
-    uintptr_t p=hw.uart;
-    if(!p)return;
-    if(hw.gpio){gpio_function(14,4);gpio_function(15,4);}
-    write32(p+0x30,0);
-    write32(p+0x24,26);write32(p+0x28,3);
-    write32(p+0x2c,0x70);
-    write32(p+0x44,0x7ff);
-    write32(p+0x30,0x301);
-}
-void arm_log(const char *s){
-    if(!hw.uart)return;
-    uint64_t end=arm_ticks()+hz/10;
-    while(*s){
-        if(arm_ticks()>=end)return;
-        if(!(read32(hw.uart+0x18)&32))write32(hw.uart,*s++);
-    }
-}
-static volatile uint32_t mail[64] __attribute__((aligned(256)));
-static void cache_mail(int clean){
-    pi_dma_sync(mail,sizeof mail,clean?PI_TX:PI_RX_COMPLETE);
-}
-static int property(const uint32_t *data,unsigned words){
-    if(!hw.mbox||words>64)return 0;
-    for(unsigned i=0;i<words;i++)mail[i]=data[i];
-    mail[0]=words*4;
-    uint32_t request=(uint32_t)(uintptr_t)mail|8;
-    uint64_t end=arm_ticks()+hz;
-    cache_mail(1);
-    while(read32(hw.mbox+0x38)&0x80000000)if(arm_ticks()>=end)return 0;
-    write32(hw.mbox+0x20,request);
-    while(arm_ticks()<end){
-        if(read32(hw.mbox+0x18)&0x40000000)continue;
-        if(read32(hw.mbox)!=request)continue;
-        cache_mail(0);
-        return mail[1]==0x80000000;
-    }
-    return 0;
-}
-static Display framebuffer(void){
-    unsigned w=1280,h=720;
-    const uint32_t mode[]={0,0,0x40003,8,0,0,0,0x60001,4,0,0,0};
-    int ok=property(mode,sizeof mode/4);
-    hw.dma_mask&=ok&&mail[9]==0x80000004?mail[10]:0;
-    if(ok&&display_geometry(mail[5],mail[6],mail[5],UINT64_MAX)){
-        w=mail[5];h=mail[6];
-    }
-    const uint32_t request[]={0,0,
-        0x48003,8,8,w,h,0x48004,8,8,w,h,0x48009,8,8,0,0,
-        0x48005,4,4,32,0x48006,4,4,0,0x40001,8,4,4096,0,0x40008,4,0,0,0};
-    if(property(request,sizeof request/4)&&mail[20]==32&&!(mail[33]&3)
-       &&display_geometry(mail[5],mail[6],mail[33]/4,mail[29])){
-        uintptr_t fb=mail[28]&0x3fffffff;
-        if(fb>=0x4000000&&fb+mail[29]<=0x40000000)
-            return (Display){(uint32_t *)fb,mail[5],mail[6],mail[33]/4,mail[24]==1};
-    }
-    arm_log("No framebuffer, using offscreen desktop\n");
-    static uint32_t headless[1024*768];
-    return (Display){headless,1024,768,1024,0};
-}
-unsigned arm_temperature(void){
-    if(!hw.avs)return 0;
-    uint32_t status=read32(hw.avs+0x200);
-    if(!(status&(1<<16)))return 0;
-    int64_t milli=hw.offset+(int64_t)hw.slope*(status&1023);
-    return milli>0&&milli<150000?(milli+500)/1000:0;
-}
+#include "drivers/gpu/videocore.h"
 #include "drivers/pci/bcm2711.h"
 static void inventory(const void *dt){
     if(hw.gpio){
@@ -101,53 +40,30 @@ static void inventory(const void *dt){
         if(enabled_node(dt,node))pi_pcie(dt,node,reg_address(dt,node,0));
     }
 }
-static void gic_enable(unsigned id);
 #include "header.h"
 #include "drivers/usb/device/dwc2.h"
 static int pi_ip_input(const uint8_t *,unsigned);
 static void pi_link_lost(void);
 #include "drivers/network/ethernet/genet.h"
 #include "network.h"
-static unsigned display_irq;
 #include "interrupts.h"
-// Firmware and the board description must both grant the channel.
-volatile uint32_t *pi_display_channel(void){
-    if(!hw.dma||!hw.cpu||!hw.gic)return NULL;
-    while(hw.dma_mask){
-        unsigned i=__builtin_ctz(hw.dma_mask);
-        hw.dma_mask&=hw.dma_mask-1;
-        volatile uint32_t *r=(void *)(hw.dma+256*i);
-        if((r[0]&0xc00001f7)||r[1]||(r[8]&0x10000007))continue;
-        display_irq=hw.dma_irq[i];
-        gic_enable(display_irq);
-        device("Framebuffer DMA",(uintptr_t)r,0x080100,display_irq,"BCM2711");
-        return r;
-    }
-    return NULL;
-}
 uintptr_t pi_sd_port(void){
-    if(hw.workspace!=1||!hw.sd||!hw.sd_irq||!hw.cpu||!hw.gic)return 0;
-    gic_enable(hw.sd_irq);
-    return hw.sd;
-}
-const char *arm_power(int off){
-    if(!hw.pm)return "Power controller unavailable";
-    uintptr_t p=hw.pm;
-    uint32_t state=read32(p+0x20)&~0x555u;
-    write32(p+0x20,0x5a000000|state|(off?0x555:0));
-    write32(p+0x24,0x5a00000a);
-    write32(p+0x1c,0x5a000020|(read32(p+0x1c)&~0x30u));
-    __asm__ volatile("dsb sy":::"memory");
-    for(;;)__asm__ volatile("wfi");
+    return hw.workspace==1&&hw.sd&&gic_route(hw.sd_irq,1)?hw.sd:0;
 }
 static void board_start(const void *tree){
     if(!pi_discover(tree,&hw))return;
-    uart_start();
+    if(hw.uart){
+        if(hw.gpio){gpio_function(14,4);gpio_function(15,4);}
+        pl011_console(hw.uart);
+    }
     arm_log("NativeOS Pi 4 ARM64\n");
     inventory(tree);
     memory();
     ArmBoard board={framebuffer(),hw.ram,hw.cpu_mask,{hw.workspace,hw.usb_id}};
-    interrupts_start();
+    if(gic_start()){
+        if(hw.uart&&gic_route(hw.uart_irq,1))uart_start();
+        __asm__ volatile("dsb sy; msr daifclr,#2; isb":::"memory");
+    }
     workers_start();
     usb_start();
     genet_start();

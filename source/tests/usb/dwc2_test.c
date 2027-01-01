@@ -26,7 +26,12 @@ static void write32(unsigned addr,uint32_t v){
     if(off==4||off==0x14||off==0x508||(off>=0x900&&(off&31)==8))regs[off/4]&=~v;
     else regs[off/4]=v;
 }
-static void gic_enable(unsigned n){assert(n==105);irqs++;}
+static int deny_irq;
+static int gic_route(unsigned n,int on){
+    assert(n==105&&on);
+    if(deny_irq)return 0;
+    irqs++;return 1;
+}
 static void arm_log(const char *s){(void)s;}
 static uint32_t dwc_dma(uint8_t *,unsigned,int);
 static void dwc_dma_complete(uint8_t *,unsigned);
@@ -298,7 +303,11 @@ static void queued_bulk(UsbDevicePort *d){
         assert(returned-before<=USB_CALLBACK_BUDGET);
     }
     assert(returned==COUNT&&!udc.returns.last&&completed==6&&actual==1024&&cancelled==3);
-    assert(!a.queued&&!b.queued&&d->connect(0)&&d->connect(1));
+    assert(!a.queued&&!b.queued&&d->connect(0));
+    deny_irq=1;
+    assert(!d->connect(1)&&!udc.port.connected&&(usb_read(DWC_CTL)&DWC_DISCONNECT));
+    deny_irq=0;
+    assert(d->connect(1));
     irq(DWC_ENUM);request(0x500,5,0,0);request(0x900,1,0,0);
     assert(d->enqueue(1,&a)&&d->enqueue(1,&b));
     complete(17,4,0);assert(failures==1&&cancelled==4);

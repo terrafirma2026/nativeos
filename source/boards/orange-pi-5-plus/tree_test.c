@@ -74,7 +74,9 @@ static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,con
     arm_device[arm_count].name=name;
     arm_device[arm_count++].irq=irq;
 }
-static int gic_route(unsigned id,int on){return (id==429&&!no_alarm)||id==253||id==310||id==392||id==393;}
+volatile uint64_t usb_irqs;
+static int route_fail;
+static int gic_route(unsigned id,int on){if(route_fail)return 0;return (id==429&&!no_alarm)||id==253||id==310||id==392||id==393;}
 static unsigned read32(uintptr_t addr){
     if(addr-0xfec00000<sizeof ts)sensor_reads++;
     if(addr-0xfdd90000<sizeof display_regs)video_reads++;
@@ -96,8 +98,18 @@ static void check_hosts(const void *dt){
     usb_hosts(dt);
     assert(host_count==1&&hosts[0].bar[0]==0xfc400000);
     uint32_t iman=0;
-    assert(board_usb_irq(0,&iman)&&usb_iman[0]==&iman);
-    assert(board_usb_irq(0,NULL)&&!usb_iman[0]&&!board_usb_irq(1,NULL));
+    route_fail=1;
+    assert(!board_usb_irq(0,&iman)&&!usb_host_irq(253));
+    route_fail=0;
+    assert(board_usb_irq(0,&iman)&&!board_usb_irq(0,&iman));
+    assert(!usb_route_irq(1,253,&iman)&&!usb_host_irq(254));
+    assert(usb_host_irq(253)&&!usb_irqs);
+    iman=1;
+    assert(usb_host_irq(253)&&usb_irqs==1&&iman==3);
+    route_fail=1;
+    assert(!board_usb_irq(0,NULL)&&usb_route[0].iman==&iman);
+    route_fail=0;
+    assert(board_usb_irq(0,NULL)&&!usb_host_irq(253)&&!board_usb_irq(1,NULL));
     puts("PASS DWC3 host selection, role, reset and interrupt binding");
 }
 
@@ -200,7 +212,7 @@ int main(int argc,char **argv){
     assert(!fdt_setprop(dt,ram,"reg",r,sizeof r));
     assert(rk_discover(dt,&b));
     assert(b.gic==0xfe600000&&b.redist==0xfe680000&&b.redist_size>=8*0x20000);
-    assert(b.uart==0xfeb50000&&b.irq==365&&b.psci==1&&b.cpus==254);
+    assert(b.uart==0xfeb50000&&b.uart_irq==365&&b.psci==1&&b.cpus==254);
     check_hosts(dt);
     check_hdmi(dt);
     check_vop(dt);

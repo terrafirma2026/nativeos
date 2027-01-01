@@ -14,7 +14,6 @@ static int usb_irq_stop(Device *d,unsigned *mode,IntxSource *pin){
     *mode=0;
     return 1;
 }
-void arm_xirq(void){usb_irqs++;}
 #include "../../boot/arm64/usb.h"
 static void board_io_start(void){
     if(!screen.pixels)board_video(&screen,dma_pages);

@@ -21,12 +21,12 @@ void pi_activity(int);
 int pi_header_start(void);
 int pi_header_done(int);
 uintptr_t pi_sd_port(void);
-void pi_sd_irq(uint32_t);
+void pi_sd_irq(uintptr_t base);
 typedef struct {
     uintptr_t cfg,mmio;
     unsigned irq,index;
     Device endpoint;
 } PiHost;
 extern PiHost pi_host;
-int pi_intx(int on);
-void pi_xirq(void);
+enum {USB_PORTS=1};
+int board_usb_irq(unsigned index,volatile uint32_t *iman);

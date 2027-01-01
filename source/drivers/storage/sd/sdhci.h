@@ -2,7 +2,10 @@
 // completion together, so retain all flags until the next command.
 static uintptr_t sd;
 static volatile uint32_t sd_events;
-void pi_sd_irq(uint32_t flags){
+void pi_sd_irq(uintptr_t base){
+    volatile uint32_t *status=(volatile uint32_t *)(base+0x30);
+    uint32_t flags=*status;
+    *status=flags;
     sd_events|=flags;
 }
 static int sd_result(void *ctx){

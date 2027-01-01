@@ -1,5 +1,4 @@
 // Pi 4 PCIe bridge, GIC routing and board services.
-static volatile uint32_t *iman;
 static volatile uint8_t *mapped(Device *d,unsigned index,unsigned bytes){
     return !index&&bytes<=d->length[0]?(volatile uint8_t *)pi_host.mmio:NULL;
 }
@@ -11,22 +10,21 @@ static void pci_write16(unsigned key,unsigned off,unsigned value){
 }
 static int usb_irq_start(Device *d,unsigned *mode,IntxSource *pin,volatile UINT32 *reg){
     if(d!=&pi_host.endpoint||!pi_host.irq)return 0;
-    iman=reg;
-    if(!pi_intx(1)){iman=NULL;return 0;}
+    if(!board_usb_irq(0,reg))return 0;
     pin->line=pi_host.irq;
     *mode=IRQ_INTX;
     pci_write16(d->key,4,pci_read(d->key,4)&~0x400u);
-    return !(pci_read(d->key,4)&0x400);
+    if(!(pci_read(d->key,4)&0x400))return 1;
+    if(board_usb_irq(0,NULL))*mode=0;
+    return 0;
 }
 static int usb_irq_stop(Device *d,unsigned *mode,IntxSource *pin){
     if(!*mode)return 1;
+    if(d!=&pi_host.endpoint||pin->line!=pi_host.irq)return 0;
     pci_write16(d->key,4,pci_read(d->key,4)|0x400);
-    if(pin->line!=pi_host.irq||!pi_intx(0))return 0;
-    iman=NULL;*mode=0;
+    if(!(pci_read(d->key,4)&0x400)||!board_usb_irq(0,NULL))return 0;
+    *mode=0;
     return 1;
-}
-void pi_xirq(void){
-    if(iman&&(*iman&1)){*iman=3;usb_irqs++;}
 }
 #include "../../boot/arm64/usb.h"
 #include "drivers/gpu/bcm2711.h"

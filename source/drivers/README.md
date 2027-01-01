@@ -11,6 +11,7 @@ Start with [the registry](registry.h) to match a PCI device, [binding](bind.h) t
 | Graphics | [Display drivers](gpu/README.md), [Intel](gpu/intel) | [Graphics](../tests/gpu) |
 | Audio | [HD Audio](audio/README.md), [USB audio](usb/classes/audio) | [Audio](../tests/audio) |
 | Keyboard and mouse | [PS/2 and input routing](input), [USB HID](usb/classes/hid) | [Input and hot-plug](../tests/usb) |
-| Board peripherals | [GPIO, I2C, SPI, RTC and hardware entropy](board) | [Pi 4 register tests](../boards/raspberry-pi-4/register_test.c), [RTC](../tests/platform/rtc_test.c) |
+| ARM interrupts and serial | [GICv2](board/gicv2.h), [GICv3](board/gicv3.h), [UART](board/arm_serial.h), [xHCI routing](usb/xhci/arm_irq.h) | [ARM64 runtime and tests](../boot/arm64/README.md) |
+| Board peripherals | [GPIO, I2C, SPI, RTC, entropy and cooling](board) | [Pi 4 registers](../boards/raspberry-pi-4/register_test.c), [RK3588 sensors and PWM](../boards/orange-pi-5-plus/thermal_test.h), [RTC](../tests/platform/rtc_test.c) |
 
 Keep controller registers and completion checks in the driver. Use the [shared DMA and interrupt APIs](../core/ENGINE.md#adding-a-driver) for queue ownership, deadlines and buffer lifetime. Filesystem code belongs in [filesystem](../filesystem), packet protocols in [network](../network), and drawing in [display](../display).

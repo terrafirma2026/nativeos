@@ -4,7 +4,7 @@
 typedef struct {
     uintptr_t uart,gic,redist;
     uint64_t redist_size,ram;
-    unsigned irq,psci,cpus;
+    unsigned uart_irq,psci,cpus;
     Display fb;
 } RkBoard;
 static unsigned board_mpidr(unsigned id){
@@ -42,8 +42,8 @@ static int rk_discover(const void *dt,RkBoard *b){
     b->redist=reg_range(dt,g,1,&b->redist_size);
     b->uart=reg_range(dt,uart,0,&port);
     if(dist<0x10000||port<0x20)return 0;
-    b->irq=spi(dt,uart);
-    if(!b->gic||!b->redist||b->redist_size<0x20000||!b->uart||!b->irq)return 0;
+    b->uart_irq=spi(dt,uart);
+    if(!b->gic||!b->redist||b->redist_size<0x20000||!b->uart||!b->uart_irq)return 0;
     int p=fdt_node_offset_by_compatible(dt,-1,"arm,psci-0.2");
     if(p<0)p=fdt_node_offset_by_compatible(dt,-1,"arm,psci-1.0");
     if(enabled_node(dt,p))b->psci=match(dt,p,"method","smc")?1:match(dt,p,"method","hvc")?2:0;

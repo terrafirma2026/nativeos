@@ -49,7 +49,7 @@ static void usb_start(void){
     }
     if(hw.peripheral){dwc_device_start();return;}
     if(!(usb_read(DWC_STATUS)&1))return;
-    gic_enable(hw.usb_irq);
+    if(!gic_route(hw.usb_irq,1))return;
     arm_device[pi_controller].driver="DWC2";
     usb_write(DWC_AHB,0x21);
     usb_write(0x418,1);

@@ -46,6 +46,7 @@ static void genet_start(void){
     if((mac[0]&1)||(!get32(mac)&&!be16(mac+4)))return;
     gen_set(0x210,~0u);gen_set(0x250,~0u);
     gen_set(0x208,~0u);gen_set(0x248,~0u);
+    if(!gic_route(hw.genet_irq,1))return;
     gen_set(0x808,0);gen_set(4,3);
     gen_set(0x80c,get32(mac));gen_set(0x810,be16(mac+4));
     gen_set(0x814,1536);
@@ -53,7 +54,6 @@ static void genet_start(void){
     gen_set(0x8c,(gen_get(0x8c)&~0x10020u)|0x50);
     pi_dma_sync(rx_mem,sizeof rx_mem,PI_RX_PREPARE);
     genet_ring(RX,rx_mem);genet_ring(TX,tx_mem);
-    gic_enable(hw.genet_irq);
     gen_set(0x214,EVENTS);
     for(unsigned i=0;i<arm_count;i++)if(arm_device[i].base==hw.genet)arm_device[i].driver="GENET";
     // Inspect a link that was already established before interrupts were enabled.
