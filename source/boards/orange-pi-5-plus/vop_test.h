@@ -349,13 +349,12 @@ static void check_unrouted(void){
     cru[0x8d0/4]=0x2308;cru[0x8d4/4]=1;
     cru[0x920/4]=0x60;cru[0x8f0/4]=0x800;cru[0x8f4/4]=0x85;
     display_regs[0x34/4]=0x8f;
+    power_off();
     Display out={0};
     board_video(&out,dma_pages);
     assert(!out.pixels&&!video_writes&&vop.wake);
-    for(unsigned i=0;i<2;i++){
-        hdmi_level(i);
-        for(unsigned j=0;j<128;j++)ddc_byte(i,j,edid[j]);
-    }
+    start_displays();
+    for(unsigned i=0;i<2;i++)for(unsigned j=0;j<128;j++)ddc_byte(i,j,edid[j]);
     hdmi_service();
     assert(ddc_ready(0)&&ddc_ready(1));
     for(unsigned i=0;i<2;i++){
@@ -381,7 +380,8 @@ static void check_unrouted(void){
     vop.owned=0;
     memset(cru,0,sizeof cru);
     memset(vop.start,0,sizeof vop.start);
-    puts("PASS dual EDID to independent DMA planes from idle pins, clocks, PHYs and mixer");
+    power_clear();
+    puts("PASS dual EDID to independent DMA planes from powered-down VO1 and VOP");
 }
 // Firmware left two independent TMDS clocks running but no active pixels.
 static void check_wake(void){

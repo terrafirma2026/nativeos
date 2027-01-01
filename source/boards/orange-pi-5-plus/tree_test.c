@@ -285,6 +285,7 @@ static void check_hdmi(void *dt){
     puts("PASS named IRQs, both HDMI output levels, input 5V and GPIO bank ownership");
 }
 
+#include "power_test.h"
 #include "vop_test.h"
 #include "capture_test.h"
 #include "drivers/storage/sd/platform.h"
@@ -483,6 +484,7 @@ int main(int argc,char **argv){
     rk.power_id=owner;
     assert(!rk_powered(0));
     check_hdmi(dt);
+    check_power(dt);
     check_vop(dt);
     check_wake();
     check_pcie(dt);
@@ -550,6 +552,7 @@ int main(int argc,char **argv){
         file=fopen(argv[2],"rb");assert(file);
         bytes=fread(dt,1,sizeof dt,file);fclose(file);
         assert(bytes==fdt_totalsize(dt));
+        memset(&vop,0,sizeof vop);
         memset(hdmi,0,sizeof hdmi);
         memset(ddc,0,sizeof ddc);
         memset(&rx,0,sizeof rx);
@@ -559,7 +562,9 @@ int main(int argc,char **argv){
         check_rtc(dt);
         hdmi_discover(dt);hdmi_start();rx_attach(dt);
         assert(rx.base==0xfdee0000&&rx.phase==RX_OFF);
+        check_power(dt);
         check_input_pins();
+        power_input();
         check_ddc();
         vop_discover(dt);
         check_wake();

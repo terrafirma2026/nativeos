@@ -100,7 +100,16 @@ static void rx_plug(unsigned up){
 }
 const char *board_hdmi(int action){
     if(!rx.base)return "HDMI IN unavailable in board description";
+    if(waiting_rx){
+        if(action>=0)return "HDMI IN powering up";
+        waiting_rx=0;
+        return "HDMI IN off";
+    }
     if(!action)return rx.status?rx.status:"HDMI IN off";
+    if(action>0&&!rx.attached&&rk_power_start(&vo_power)){
+        waiting_rx=1;
+        return "HDMI IN powering up";
+    }
     if(!rx_clocked())return "HDMI IN needs firmware power and clocks";
     if(action<0){
         if(rx.attached){

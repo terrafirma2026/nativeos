@@ -22,13 +22,29 @@ static void rk_resources(const void *dt){
 // parent domains with their children before touching a peripheral.
 enum { RK_VDPU=21,RK_VOP=24,RK_VO1=26,RK_USB=31,RK_PHP=32,
        RK_PCIE=34,RK_NVM0=36,RK_SDMMC=40 };
+// PMU status uses one 32-bit word, requests use two masked 16-bit words.
+typedef struct {
+    unsigned repair,idle,memory;
+    uint16_t power,request;
+    uint8_t reg;
+} RkIsland;
+static const RkIsland rk_vop={1u<<16,3u<<13,1u<<25,2,3u<<13,0};
+static const RkIsland rk_vo1={1u<<18,1u<<16,1u<<27,8,1,4};
+static unsigned rk_fenced;
+static inline int rk_island_ready(const RkIsland *s){
+    return !(rk_fenced&s->repair)&&(read32(rk.pmu+0x290)&s->repair)&&
+           !((read32(rk.pmu+0x120)|read32(rk.pmu+0x118))&s->idle)&&
+           !(read32(rk.pmu+0x1f8)&s->memory)&&
+           !(read32(rk.pmu+0x10c+s->reg)&s->request)&&
+           !((read32(rk.pmu+0x150)|read32(rk.pmu+0x1a4))&s->power);
+}
 static inline int rk_powered(unsigned domain){
     if(!rk.pmu)return 0;
     unsigned repair,idle=0;
     switch(domain){
     case RK_VDPU: repair=1u<<9;idle=1u<<8;break;
-    case RK_VOP: repair=1u<<16;idle=3u<<13;break;
-    case RK_VO1: repair=1u<<18;idle=1u<<16;break;
+    case RK_VOP: return rk_island_ready(&rk_vop);
+    case RK_VO1: return rk_island_ready(&rk_vo1);
     case RK_USB: repair=1u<<25;idle=1u<<20;break;
     case RK_PCIE: case RK_PHP:
         repair=(1u<<20)|(domain==RK_PCIE?1u<<22:0);

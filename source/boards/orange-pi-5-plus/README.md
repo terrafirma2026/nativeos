@@ -51,7 +51,9 @@ Register simulation covers both PCIe roots, DHCP, ring wrap, malformed frames, f
 
 Both HDMI outputs report cable presence through RK3588 hot-plug interrupts. The [pin driver](../../drivers/board/rk3588_pins.h) checks the board’s device tree before routing free hot-plug and monitor data pins. It preserves other pin functions, active GPIO outputs and interrupt users. If setup fails, it restores the fields it changed.
 
-With the display domain powered and resets released, [each output](../../drivers/gpu/rk3588_ddc.h) can read up to eight EDID blocks at boot and on reconnect. NativeOS temporarily enables missing transmitter clocks and can initialize the DDC timer from the existing clock tree. Reading a monitor does not start video output. Device Manager shows the monitor name when available. The size marked **EDID** is the first progressive timing the [shared parser](../../drivers/gpu/edid.h) recognizes. An active desktop keeps its current mode. A busy bus, an invalid response or a timeout leaves cable sensing available. [Tests](ddc_test.h) use simulated transmitters.
+The [power driver](../../drivers/board/rk3588_power.h) can wake the HDMI interface (VO1) and display controller (VOP) on a cable connection. It checks the device tree, clocks and idle signals first. One-shot timers handle memory startup and bus acknowledgements. A missing acknowledgement blocks access to that domain until reboot. Both outputs share each transition. [Simulated tests](power_test.h) cover retained memory, dropped writes, late replies, cancellation and independent input startup.
+
+Once VO1 is ready, [each output](../../drivers/gpu/rk3588_ddc.h) can read up to eight EDID blocks at boot and on reconnect. NativeOS temporarily enables missing transmitter clocks and can initialize the DDC timer from the existing clock tree. Reading a monitor does not start video output. Device Manager shows the monitor name when available. The size marked **EDID** is the first progressive timing the [shared parser](../../drivers/gpu/edid.h) recognizes. An active desktop keeps its current mode. A busy bus, an invalid response or a timeout leaves cable sensing available. [Tests](ddc_test.h) use simulated transmitters.
 
 Input sensing needs an enabled receiver with its active-low GPIO1_C6 pin configured as an input and the GPIO interrupt bank free. The U-Boot 2025.10 tree leaves the receiver disabled. NativeOS leaves that hardware alone. Settings shows connector state after a one-shot debounce. A 5 V indication only reports source power.
 
@@ -61,7 +63,7 @@ The [framebuffer driver](../../drivers/gpu/simplefb.h) accepts up to two indepen
 
 The [scanout driver](../../drivers/gpu/rk3588_scanout.h) can reuse a standby route. When all four video ports are in standby, the [routing driver](../../drivers/gpu/rk3588_route.h) can instead assign independent eSmart layers to HDMI 0 and HDMI 1. It checks the device tree connections in both directions, enables local clocks and selects each transmitter’s pixel clock. Two blank frame interrupts confirm the shared port and layer assignments before pixel DMA starts. A later connection uses its reserved layer without moving the first display.
 
-Firmware must supply powered VOP and VO1 domains, working parent clocks, released resets and direct DMA addressing. NativeOS leaves a busy mixer alone. It uses progressive RGB8 timings with positive sync advertised by the monitor.
+Firmware must supply working parent clocks, released resets and direct DMA addressing. A powered-down domain needs its clock list in the device tree and an idle bus. NativeOS leaves partial power transitions to firmware. NativeOS leaves a busy mixer alone. It uses progressive RGB8 timings with positive sync advertised by the monitor.
 
 - With a running link, the driver matches the existing pixel clock up to 340 MHz. Active AVI packets require the original timing.
 - With the HDMI PHY off, the [HDPTX driver](../../drivers/gpu/rk3588_link.h) can start a 74.25, 148.5 or 297 MHz link. It uses video-only TMDS, leaves DisplayPort and busy transmitters alone and waits for lock using one-shot deadlines.
@@ -74,7 +76,7 @@ The [register simulation](../../tests/gpu/rga2_test.c) compares both framebuffer
 
 ## HDMI input
 
-The [receiver](../../drivers/gpu/rk3588_rx.h) and [snapshot driver](../../drivers/gpu/rk3588_capture.h) are tested with simulated registers only. The ISO installer tree describes the input, but Live and installed NativeOS use the firmware tree. U-Boot 2025.10 disables the receiver there. These commands require firmware with an enabled receiver, VO1 power, released resets, working clocks and directly routed interrupts. Only a local capture request can claim the receiver’s data and hot-plug pins. NativeOS leaves busy pins and the CEC line alone.
+The [receiver](../../drivers/gpu/rk3588_rx.h) and [snapshot driver](../../drivers/gpu/rk3588_capture.h) are tested with simulated registers only. The ISO installer tree describes the input, but Live and installed NativeOS use the firmware tree. U-Boot 2025.10 disables the receiver there. These commands require firmware with an enabled receiver, released resets, working clocks and directly routed interrupts. The local `hdmi on` command can wake VO1 independently of VOP. Use `hdmi off` to cancel a pending request. Only a local capture request can claim the receiver’s data and hot-plug pins. NativeOS leaves busy pins and the CEC line alone.
 
 Use the local Console with an unprotected progressive RGB8 source. Input is off until requested.
 
@@ -105,4 +107,4 @@ The first command builds the board payload. The second compiles the Orange Pi de
 
 Pass the built ISO path to test.sh to exercise disposable NVMe, eMMC, microSD and USB installations, drive exclusion, the installed U-Boot script and file persistence in QEMU. QEMU models both card slots with SDHCI. The [DesignWare simulation](../../tests/storage/dw_mmc_test.c) exercises DMA descriptors, interrupt ordering, removal and failed transfers separately. The test builds a temporary virt U-Boot and replaces the installed payload on a disposable SSD with the virt build. It boots the SSD twice and checks for a real NVMe interrupt. The RK3588 PCIe link, address windows and SMMU state are tested separately with simulated registers.
 
-Debug is unavailable on this board. An inventory entry without a bound driver does not enable the hardware. Powering up the main display domains, HDMI FRL and Mali acceleration remain unavailable. HDMI electrical behavior, incoming pixel order and real DMA completion still require board validation.
+Debug is unavailable on this board. An inventory entry without a bound driver does not enable the hardware. HDMI FRL and Mali acceleration remain unavailable. The power sequences have only been exercised in register simulation. HDMI electrical behavior, incoming pixel order and real DMA completion still require board validation.

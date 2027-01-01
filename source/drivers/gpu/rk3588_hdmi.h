@@ -1,5 +1,6 @@
 // Cable sensing runs independently of the video and capture engines.
 #include "drivers/board/rk3588_pins.h"
+#include "drivers/board/rk3588_power.h"
 static const RkPins hpd_pins[2]={
     {1,5,1,{{5,0}}},{1,5,1,{{6,0}}}
 };
@@ -18,11 +19,15 @@ static char *hdmi_number(char *out,unsigned value){
     do{*out++='0'+value/div;value%=div;div/=10;}while(div);
     return out;
 }
+static RkPower vo_power,vop_power;
+static unsigned waiting_tx,waiting_rx;
 #include "rk3588_rx.h"
 #include "rk3588_ddc.h"
 #include "rk3588_vop.h"
 
 static void hdmi_discover(const void *dt){
+    rk_power_bind(&vo_power,dt,RK_VO1);
+    rk_power_bind(&vop_power,dt,RK_VOP);
     int ioc=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-ioc");
     int mux=rk_window(dt,ioc,0,0xfd5f0000,0x8038)!=0;
     int n=-1;
@@ -84,6 +89,14 @@ static void hdmi_level(unsigned i){
         port->model[0]=0;
         port->sink=0;
         arm_port_revision++;
+        unsigned bit=1u<<i;
+        waiting_tx&=~bit;
+        if(up&&ddc[i].base&&!ddc[i].video&&!ddc[i].due){
+            int wait=rk_power_start(&vo_power);
+            if((wait||rk_powered(RK_VO1))&&(vop.wired&bit)&&!hw.fb.pixels&&!arm_extra.pixels)
+                wait|=rk_power_start(&vop_power);
+            if(wait){waiting_tx|=bit;return;}
+        }
         ddc_plug(i,up);
     }
 }
@@ -160,6 +173,8 @@ static void hdmi_dispatch(void){
 }
 
 static uint64_t hdmi_deadline(uint64_t due){
+    if(vo_power.due&&vo_power.due<due)due=vo_power.due;
+    if(vop_power.due&&vop_power.due<due)due=vop_power.due;
     if(vop.due&&vop.due<due)due=vop.due;
     if(hdmi_due&&hdmi_due<due)due=hdmi_due;
     if(rx.due&&rx.due<due)due=rx.due;
@@ -168,7 +183,24 @@ static uint64_t hdmi_deadline(uint64_t due){
 static inline int hdmi_pending(void){
     return ddc_pending||vop.work||rx.event||shot.result;
 }
+static void hdmi_resume(void){
+    uint64_t now=arm_ticks();
+    rk_power_step(&vo_power,now);
+    rk_power_step(&vop_power,now);
+    if(vo_power.due)return;
+    if(waiting_rx){
+        waiting_rx=0;
+        const char *status=board_hdmi(1);
+        if(!rx.attached)rx_status(status);
+    }
+    if(vop_power.due)return;
+    unsigned ready=waiting_tx;
+    waiting_tx=0;
+    for(unsigned i=0;i<2;i++)
+        if((ready&(1u<<i))&&!hdmi[i].masked&&arm_ports[i].present)ddc_plug(i,1);
+}
 static void hdmi_service(void){
+    if(vo_power.due||vop_power.due)hdmi_resume();
     if(hdmi_due)hdmi_dispatch();
     if(ddc_pending||ddc_next)ddc_dispatch();
     if(vop.work||vop.due)vop_service();
