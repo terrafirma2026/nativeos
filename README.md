@@ -1,8 +1,8 @@
 # NativeOS
 
-NativeOS is a bare-metal desktop for **32-bit and 64-bit x86 PCs** with experimental **Raspberry Pi 4** support. PCs boot through BIOS or UEFI. After the bootloader hands over control, NativeOS runs its own drivers, event loop and window system directly on the hardware.
+NativeOS is a bare-metal desktop for **32-bit and 64-bit x86 PCs** and **ARM64 boards**. PCs boot through BIOS or UEFI. After the bootloader hands over control, NativeOS runs its own drivers, event loop and window system directly on the hardware.
 
-[Desktop tour](https://terrafirma2026.github.io/nativeos/#desktop) · [Installation guide](https://terrafirma2026.github.io/nativeos/install.html) · [Source map](source/README.md) · [Drivers](source/drivers/README.md) · [Experimental Pi 4 port](source/boards/raspberry-pi-4/) · [Roadmap](source/sdk/README.md#stage-checklist)
+[Desktop tour](https://terrafirma2026.github.io/nativeos/#desktop) · [Installation guide](https://terrafirma2026.github.io/nativeos/install.html) · [Source map](source/README.md) · [Drivers](source/drivers/README.md) · [ARM64](source/boot/arm64/) · [Roadmap](source/sdk/README.md#stage-checklist)
 
 <p align="center">
   <a href="docs/assets/task-manager.webp"><img src="docs/assets/task-manager.webp" width="560" alt="NativeOS desktop with Task Manager showing open apps and CPU use"></a>
@@ -20,7 +20,9 @@ Each hardware queue belongs to one core. On x86-64, [a worker can finish an NVMe
 
 ## Boot NativeOS
 
-[Build NativeOS.iso](GUIDE.md#build-nativeosiso) once for PCs and Pi 4 Model B.
+[Build NativeOS.iso](GUIDE.md#build-nativeosiso) once for PCs and ARM64 boards.
+
+**[Orange Pi 5 Plus](source/boards/orange-pi-5-plus/)** has a Live development build for existing U-Boot. The ARM64 desktop runs in QEMU. Physical RK3588 boot is untested.
 
 **Pi 4** offers Live, Debug and Install on the same image. [Pi installation](https://terrafirma2026.github.io/nativeos/install.html#pi4) uses a second microSD card or USB drive and **erases that destination**. Physical boot still needs a board test.
 

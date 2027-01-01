@@ -1,3 +1,4 @@
+#include <stddef.h>
 // Freestanding string operations required by libfdt.
 void *memchr(const void *s,int ch,size_t n){
     const unsigned char *p=s;

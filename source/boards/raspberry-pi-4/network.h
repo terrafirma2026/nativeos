@@ -1,7 +1,6 @@
 // The GENET ring belongs to board.c. Run the protocol and SSH foreground
 // only after the ring has returned its borrowed descriptors.
 #include "network/host.h"
-NetworkHost net_host;
 static uint64_t ticks(void){return arm_ticks();}
 static int tick_before(uint64_t a,uint64_t b){return (int64_t)(a-b)<0;}
 #include "network/routes.h"

@@ -6,7 +6,7 @@ _start:
     b start
     .long 0
     .quad ARM_IMAGE_BASE - ARM_RAM_BASE
-    .quad ARM_DMA_BASE - ARM_IMAGE_BASE
+    .quad ARM_DMA_END - ARM_IMAGE_BASE
     .quad 8
     .space 24
     .ascii "ARM\x64"
@@ -29,6 +29,13 @@ setup_el:
     b.ne el1
     mov x1,#(1<<31)
     msr hcr_el2,x1
+#ifdef ARM_GICV3
+    // Let EL1 use the GIC system register interface.
+    mrs x1,icc_sre_el2
+    orr x1,x1,#15
+    msr icc_sre_el2,x1
+    isb
+#endif
     mov x1,#0x33ff
     msr cptr_el2,x1
     mov x1,#3

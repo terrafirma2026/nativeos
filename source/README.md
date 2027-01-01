@@ -6,6 +6,8 @@ Both PC targets compile the same [storage, USB, audio and network drivers](boot/
 
 [Pi 4](boards/raspberry-pi-4/README.md) boots ARM64 from the same FAT partition as the PC UEFI loaders. It shares the desktop, timer queue, I/O tasks, xHCI and USB device binding with the PC builds. The [single-core desktop adapter](ui/adapters/foreground.h) serves Pi 4 and i686. ARM64 uses its own board discovery and interrupt controller.
 
+[Orange Pi 5 Plus](boards/orange-pi-5-plus/README.md) uses the same ARM64 desktop, allocator and xHCI engine. Its [board port](boards/orange-pi-5-plus/board.c) selects GICv3 and PSCI. It currently targets Live boot with existing U-Boot.
+
 ## Adding a built-in driver
 
 For a USB device on xHCI, implement its interface once in [drivers/usb](drivers/usb). Parse descriptors in [config.h](drivers/usb/host/config.h), bind the selected interface in [driver_bind_usb](drivers/usb/host/bind.h) and handle removal in the shared xHCI path. Use the existing I/O tasks for waits. Test descriptor handling and detach under [tests/usb](tests/usb), then boot each applicable target. No CPU-specific USB registration is needed.

@@ -72,6 +72,11 @@ mcopy -si "$iso/esp.img" "$iso/EFI" ::/
 echo native.workspace=ram >"$tmp/pi-boot/cmdline.txt"
 mcopy -si "$iso/esp.img" "$tmp"/pi-boot/* ::/
 mcopy -oi "$iso/esp.img" "$tmp"/{menu.bin,native.scr,config.txt} "$out/pi"/host.{img,cpio} ::/
+# Existing RK3588 U-Boot reads this script and the Live image from the shared ESP.
+"$ub/tools/mkimage" -A arm64 -T script -C none -n NativeOS -d boards/orange-pi-5-plus/boot.cmd "$tmp/boot.scr" >/dev/null
+mmd -i "$iso/esp.img" ::/opi5plus
+mcopy -i "$iso/esp.img" "$out/opi5plus/native.img" boards/orange-pi-5-plus/README.md ::/opi5plus/
+mcopy -i "$iso/esp.img" "$tmp/boot.scr" ::/
 bash media/debug/build.sh "$iso" "$system" "$loader"
 host_entry(){
     cat >>"$conf" <<EOF

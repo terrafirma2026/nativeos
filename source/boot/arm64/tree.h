@@ -5,16 +5,18 @@
 static uint64_t cells(const fdt32_t *p,int n){
     return n==2?((uint64_t)fdt32_to_cpu(p[0])<<32)|fdt32_to_cpu(p[1]):fdt32_to_cpu(p[0]);
 }
-static uintptr_t reg_address(const void *dt,int node,int index){
+static uintptr_t reg_range(const void *dt,int node,int index,uint64_t *length){
     if(node<0||index<0)return 0;
     int bus=fdt_parent_offset(dt,node),len;
     if(bus<0)return 0;
+    if(bus&&bus==fdt_path_offset(dt,"/chosen"))bus=0;
     int a=fdt_address_cells(dt,bus),s=fdt_size_cells(dt,bus);
     const fdt32_t *r=fdt_getprop(dt,node,"reg",&len);
     if(!r||a<1||a>2||s<1||s>2||len/4/(a+s)<=index)return 0;
     r+=index*(a+s);
     uint64_t addr=cells(r,a),bytes=cells(r+a,s);
     if(!bytes||addr+bytes<addr)return 0;
+    if(length)*length=bytes;
     if(!bus)return addr;
     if(fdt_parent_offset(dt,bus)!=0)return 0;
     int b=fdt_address_cells(dt,0);
@@ -29,6 +31,9 @@ static uintptr_t reg_address(const void *dt,int node,int index){
     }
     return 0;
 }
+static inline uintptr_t reg_address(const void *dt,int node,int index){
+    return reg_range(dt,node,index,NULL);
+}
 static unsigned spi(const void *dt,int node){
     if(node<0)return 0;
     int len;
@@ -41,7 +46,9 @@ static int enabled_node(const void *dt,int node){
     const char *s=fdt_getprop(dt,node,"status",&n);
     return !s||(n==5&&!memcmp(s,"okay",5))||(n==3&&!memcmp(s,"ok",3));
 }
-static uint64_t tree_ram(const void *dt){
+// A total byte count cannot establish that the image and DMA pool fit in a bank.
+static uint64_t tree_ram_span(const void *dt,uint64_t begin,uint64_t end){
+    int fits=begin==end;
     uint64_t bytes=0;
     int a=fdt_address_cells(dt,0),s=fdt_size_cells(dt,0),node,len;
     if((a==1||a==2)&&(s==1||s==2)){
@@ -53,9 +60,21 @@ static uint64_t tree_ram(const void *dt){
             for(int j=0;j<len/4;j+=a+s){
                 uint64_t base=cells(p+j,a),size=cells(p+j+a,s);
                 if(size>UINT64_MAX-base||size>UINT64_MAX-bytes)return 0;
+                if(base<=begin&&base+size>=end)fits=1;
                 bytes+=size;
             }
         }
     }
-    return bytes;
+    return fits?bytes:0;
+}
+static inline uint64_t tree_ram(const void *dt){return tree_ram_span(dt,0,0);}
+static inline uint32_t prop(const void *dt,int node,const char *name){
+    int n;
+    const fdt32_t *v=fdt_getprop(dt,node,name,&n);
+    return v&&n==4?fdt32_to_cpu(*v):0;
+}
+static inline int match(const void *dt,int node,const char *name,const char *value){
+    int n;
+    const char *s=fdt_getprop(dt,node,name,&n);
+    return s&&n==strlen(value)+1&&!memcmp(s,value,n);
 }

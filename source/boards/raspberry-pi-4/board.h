@@ -4,6 +4,8 @@ typedef struct {unsigned workspace;const char *usb_id;} BoardStorage;
 #include "drivers/pci/device.h"
 #define ARM_DEVICES 24
 #define BOARD_USB_INVENTORY
+#define USB_WORKSPACE
+#define BOARD_NETWORK
 const char *board_media(void);
 #define BOARD_MODEL "Raspberry Pi 4 Model B"
 #define BOARD_VENDOR "Raspberry Pi"

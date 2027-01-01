@@ -1,6 +1,6 @@
 # ARM64 runtime
 
-[Pi 4](../../boards/raspberry-pi-4/README.md) is the current board. Its [build script](../../boards/raspberry-pi-4/build.sh) passes the board directory, CPU, output directory and firmware filename to [the ARM64 build](build.sh). The compiler selects the board headers and links one board implementation into the image.
+[Raspberry Pi 4](../../boards/raspberry-pi-4/README.md) and [Orange Pi 5 Plus](../../boards/orange-pi-5-plus/README.md) use separate board ports. Each build script passes the board directory, CPU, output directory and firmware filename to [the ARM64 build](build.sh). The compiler selects the board headers and links one board implementation into the image.
 
 | Shared code | Board responsibilities |
 | --- | --- |
@@ -11,4 +11,4 @@
 
 The current memory map uses 2 MiB blocks in one 1 GiB bank for cached RAM and the uncached DMA pool. A board must keep that region clear of firmware reservations. The [Pi DMA adapter](../../boards/raspberry-pi-4/dma.h) handles peripheral bus aliases.
 
-Run the [Pi tests](../../boards/raspberry-pi-4/README.md) after changing shared code. They include a synthetic device tree with both 32-bit and 64-bit address cells.
+Run the [Pi 4 tests](../../boards/raspberry-pi-4/README.md) and [Orange Pi tests](../../boards/orange-pi-5-plus/README.md#validation) after changing shared code. They include a synthetic device tree with both 32-bit and 64-bit address cells.

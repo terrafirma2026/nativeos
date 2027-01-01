@@ -269,8 +269,10 @@ static int xstart(XHost *hc){
     if(!xwait(hc->op,0,2,0)||!xwait(hc->op,4,2048,0)||!(mm32(hc->op,8)&1))return 0;
     // Keep RUN and the interrupter off until a route is armed. A missing
     // route costs no DMA pages and cannot enter the transfer path.
+#ifndef XHCI_PLATFORM_MMIO
     pci_write16(d->key,4,(pci_read(d->key,4)|0x402)&~4u);
     if((pci_read(d->key,4)&0x406)!=0x402)return 0;
+#endif
     hc->state=X_NO_IRQ;
     if(!usb_irq_start(d,&hc->mode,&hc->pin,(volatile UINT32 *)hc->intr)||!hc->mode)return 0;
     hc->state=X_CONFIGURE;
@@ -295,9 +297,11 @@ static int xstart(XHost *hc){
     }
     // Domain attachment fences bus mastering. Enable it only after every
     // ring is mapped, before publishing the ERST for the first DMA read.
+#ifndef XHCI_PLATFORM_MMIO
     if(pci_read(d->key,0)!=d->id)return 0;
     pci_write16(d->key,4,pci_read(d->key,4)|4);
     if((pci_read(d->key,4)&6)!=6)return 0;
+#endif
     erst[0]=(UINTN)hc->events;erst[1]=X_EVENTS;
     xwr(hc->op,0x38,hc->slots);xaddr(hc->op,0x30,(UINTN)hc->dcbaa);
     xaddr(hc->op,0x18,(UINTN)hc->command.p|1);

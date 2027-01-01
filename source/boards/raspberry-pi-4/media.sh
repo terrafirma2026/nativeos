@@ -20,7 +20,7 @@ if (( $# )); then
     mkdir "$tmp/boot"
     mcopy -si "$tmp/esp.img" '::*' "$tmp/boot/"
     [[ -s "$tmp/boot/kernel8.img" && -s "$tmp/boot/start4.elf" ]]
-    for path in EFI native.scr menu.bin host.img host.cpio; do
+    for path in EFI opi5plus boot.scr native.scr menu.bin host.img host.cpio; do
         if [[ -e "$tmp/boot/$path" ]]; then mv "$tmp/boot/$path" "$tmp/"; fi
     done
     sed -i 's/^kernel=menu.bin$/kernel=kernel8.img/' "$tmp/boot/config.txt"

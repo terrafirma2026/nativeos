@@ -6,12 +6,12 @@
   <meta name="theme-color" content="#f8f8f6">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <title>NativeOS — A bare-metal desktop for PCs and Raspberry Pi 4</title>
-  <meta name="description" content="Explore the NativeOS desktop and install from one ISO for 32-bit and 64-bit PCs and the experimental Raspberry Pi 4 port.">
+  <title>NativeOS — A bare-metal desktop for PCs and ARM64</title>
+  <meta name="description" content="Explore the NativeOS desktop and install from one ISO for 32-bit and 64-bit PCs and ARM64 boards.">
   <link rel="canonical" href="https://terrafirma2026.github.io/nativeos/">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="NativeOS — A bare-metal desktop for PCs and Raspberry Pi 4">
-  <meta property="og:description" content="Try Live, Debug or Install on x86 PCs and Raspberry Pi 4 Model B. Pi support is experimental.">
+  <meta property="og:title" content="NativeOS — A bare-metal desktop for PCs and ARM64">
+  <meta property="og:description" content="Try Live, Debug or Install on x86 PCs and Raspberry Pi 4. Explore the Orange Pi 5 Plus Live port.">
   <meta property="og:url" content="https://terrafirma2026.github.io/nativeos/">
   <meta property="og:image" content="https://terrafirma2026.github.io/nativeos/assets/task-manager.webp">
   <meta property="og:image:alt" content="Task Manager showing open apps on the NativeOS desktop">
@@ -45,7 +45,7 @@
       <nav id="nav" aria-label="Main">
         <a href="#overview" aria-current="location">Overview</a>
         <a href="#desktop">Desktop</a>
-        <a href="#pi4">Pi 4</a>
+        <a href="#arm">ARM64</a>
         <a href="#why">Why NativeOS</a>
         <a href="#source">Source code</a>
         <a href="#hardware">Hardware</a>
@@ -59,15 +59,15 @@
       <div class="wrap hero-inner">
         <div class="intro">
           <p class="eyebrow version">Bare metal &nbsp; / &nbsp; x86 + ARM64</p>
-          <h1 id="headline">PC and Pi 4.<br>One desktop<span>.</span></h1>
-          <p class="lead">One ISO boots 32-bit and 64-bit PCs and the Raspberry Pi 4 Model B. NativeOS runs directly on the hardware. Pi 4 support is experimental.</p>
+          <h1 id="headline">PC and ARM.<br>One desktop<span>.</span></h1>
+          <p class="lead">One desktop for x86 PCs and ARM64 boards. The same ISO carries the PC builds, Raspberry Pi 4 and an Orange Pi 5 Plus Live image.</p>
           <div class="actions">
             <a class="button" href="#desktop">Explore the desktop <svg><use href="#arrow"/></svg></a>
             <button id="watch"><svg><use href="#play"/></svg>Watch PC boot</button>
           </div>
           <div class="platform-links">
             <a class="guide-link" href="install.html#universal">Install on PC <svg><use href="#out"/></svg></a>
-            <a class="guide-link" href="install.html#pi4">Install on Pi 4 <svg><use href="#out"/></svg></a>
+            <a class="guide-link" href="install.html#arm">Explore ARM64 <svg><use href="#out"/></svg></a>
           </div>
         </div>
         <div class="product">
@@ -103,11 +103,11 @@
     </section>
     <section id="pi4" class="wrap section split" aria-labelledby="pi-title">
       <div>
-        <p class="eyebrow">ARM64 &nbsp; / &nbsp; Experimental</p>
-        <h2 id="pi-title">NativeOS on Raspberry Pi 4.</h2>
-        <p>Boot a Pi 4 Model B from microSD or USB. Choose Live to open the same Files, Notepad and Task Manager apps as on a PC. Your Live files stay in RAM until shutdown. Core 0 runs the desktop and wired network. Three worker cores wake on demand.</p>
-        <p>To keep your work, install to a second drive. You can boot from microSD and install to a USB SSD, or go from USB to microSD. Installation erases the destination.</p>
-        <a class="guide-link" href="install.html#pi4">Follow the Pi 4 setup guide <svg><use href="#out"/></svg></a>
+        <p id="arm" class="eyebrow">ARM64 &nbsp; / &nbsp; Board support</p>
+        <h2 id="pi-title">NativeOS on ARM.</h2>
+        <p><strong>Raspberry Pi 4 Model B</strong> runs Live, Debug and Install. Start from microSD or USB and open Files, Notepad or Task Manager. Install to a second drive to keep your work.</p>
+        <p><strong>Orange Pi 5 Plus</strong> has a Live build for the RK3588. It uses existing U-Boot and a RAM workspace. The desktop runs in QEMU on virtual ARM hardware. Physical boot is untested.</p>
+        <a class="guide-link" href="install.html#arm">See ARM64 requirements <svg><use href="#out"/></svg></a>
       </div>
       <figure>
         <button class="snapshot" data-preview="pi4" aria-label="Enlarge the Pi 4 desktop">
@@ -155,7 +155,7 @@
         <h2 id="hardware-title">One ISO, two platforms.</h2>
         <p>Choose <strong>Live</strong> to try the desktop in RAM. <strong>Debug</strong> runs it in a virtual machine. <strong>Install</strong> prepares a drive that boots NativeOS directly. Only Debug and Install start Linux.</p>
         <p>On <a href="https://github.com/terrafirma2026/nativeos/tree/main/source/boot/x86/multiboot#hardware-and-input">supported PCs</a>, the bootloader selects the desktop for your CPU, even with 32-bit UEFI. SSH, SFTP and TinyCC require x86-64.</p>
-        <p>On the <a href="#pi4">Pi 4</a>, U-Boot offers the same three modes. An installed system starts the ARM64 desktop directly from the board firmware.</p>
+        <p>The <a href="#arm">Raspberry Pi 4</a> offers the same three modes. Orange Pi 5 Plus currently offers Live only.</p>
       </div>
       <div class="specs">
         <h3>PC &nbsp;·&nbsp; i686 and x86-64</h3>
@@ -165,13 +165,13 @@
           <div><dt>Persistent storage</dt><dd>NVMe or direct SATA AHCI</dd></div>
         </dl>
         <a class="guide-link" href="install.html#universal">Install on a PC <svg><use href="#out"/></svg></a>
-        <h3>Raspberry Pi 4 &nbsp;·&nbsp; Experimental</h3>
+        <h3>ARM64 boards</h3>
         <dl>
-          <div><dt>Board</dt><dd>Model B, ARM64</dd></div>
-          <div><dt>Boot</dt><dd>Raw image on microSD or USB</dd></div>
-          <div><dt>Install target</dt><dd>Separate microSD or USB drive</dd></div>
+          <div><dt>Pi 4 Model B</dt><dd>Live, Debug and Install</dd></div>
+          <div><dt>Orange Pi 5 Plus</dt><dd>Live with existing U-Boot</dd></div>
+          <div><dt>Pi 4 install target</dt><dd>Separate microSD or USB drive</dd></div>
         </dl>
-        <a class="guide-link" href="install.html#pi4">Install on a Raspberry Pi 4 <svg><use href="#out"/></svg></a>
+        <a class="guide-link" href="install.html#arm">ARM64 setup guide <svg><use href="#out"/></svg></a>
       </div>
     </section>
   </main>

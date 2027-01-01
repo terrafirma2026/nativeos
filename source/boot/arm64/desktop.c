@@ -7,6 +7,7 @@
 #include "drivers/network/wifi/networks.h"
 #include "filesystem/ram.h"
 #include "platform.h"
+NetworkHost net_host;
 static Panel panel;
 static _Alignas(64) Canvas canvas;
 static void desktop_key(unsigned,unsigned);
@@ -18,10 +19,11 @@ void device_turn(void);
 #include "core/memory/pages.h"
 #include "ui/desktop/desktop.h"
 #include "ui/adapters/framebuffer.h"
-#define USB_WORKSPACE
+#ifdef USB_WORKSPACE
 static int is_workspace(unsigned);
 static int claim_workspace(unsigned);
 static void lost_workspace(unsigned);
+#endif
 static unsigned refresh;
 #include "runtime.h"
 #include "core/remote.h"
@@ -38,8 +40,10 @@ void lab_display(unsigned event){
 extern void ws_remote_end(void);
 extern int ws_remote_active(void);
 static void network_turn(void){
+#ifdef BOARD_NETWORK
     if(arm_transport(remote_job.run!=NULL,remote_call.ready)&&ws_remote_active())
         task_start_pages(&remote_job,&remote_job,ws_remote_end,32);
+#endif
 }
 static void board_device_info(unsigned,PciInfo *);
 static unsigned hw_pci_count(void){return arm_count;}

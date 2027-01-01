@@ -25,6 +25,9 @@ void arm_events(void){
     board_dispatch();
     for(unsigned i=0;head!=tail&&i<8;i++){
         unsigned c=serial_input[head];head=(head+1)%sizeof serial_input;
+#ifdef ARM_SERIAL_STATUS
+        if(c==20){ARM_SERIAL_STATUS();continue;}
+#endif
         if(c>=1&&c<=8)arm_key(57+c,0);
         else if(c>='a'&&c<='z')arm_key(c-'a'+4,0);
         else if(c>='A'&&c<='Z')arm_key(c-'A'+4,2);

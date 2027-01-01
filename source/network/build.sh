@@ -22,7 +22,8 @@ if [[ "${1:-}" == --arm64 ]]; then
     flags+=(-I"$dir/.." "$@")
     set --
     # Keep command parsing compact without changing the transport or crypto flags.
-    units=(-Oz "$board/commands.c")
+    units=(-Oz)
+    if [[ -f "$board/commands.c" ]]; then units+=("$board/commands.c"); fi
 fi
 "$cc" "${flags[@]}" -DCONFIGURED=1 -DHAVE_TI_MODE=1 -DNATIVE_LITTLE_ENDIAN=1 -DSODIUM_STATIC=1 -c "${sodium[@]}"
 "$cc" "${flags[@]}" -c "${lwip[@]}"

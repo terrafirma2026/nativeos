@@ -24,6 +24,7 @@ for cpu in ia-32 x86-64; do
     test -s "$out/native-$cpu.elf" || { echo "Missing $cpu desktop. Run bash build.sh first." >&2; exit 1; }
 done
 test -s "$out/pi/kernel8.img" || { echo "Missing Pi 4 desktop. Run bash build.sh first." >&2; exit 1; }
+test -s "$out/opi5plus/native.img" || { echo "Missing Orange Pi 5 Plus desktop. Run bash build.sh first." >&2; exit 1; }
 source media/universal.sh
 fsck.fat -n "$iso/esp.img"
 cp "$tmp/NativeOS.iso" "$out/NativeOS.iso"

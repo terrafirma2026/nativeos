@@ -1,6 +1,6 @@
 # Install NativeOS
 
-The [Pi 4 port](../boards/raspberry-pi-4/README.md) shares this image. It offers Live, Debug and a whole-drive installer for microSD or USB. The partition planner below applies to PCs only. The pi4 directory on the ISO includes a host-side card builder and VM launcher.
+The [Orange Pi 5 Plus port](../boards/orange-pi-5-plus/README.md) adds a Live image for existing RK3588 U-Boot installations. The [Pi 4 port](../boards/raspberry-pi-4/README.md) shares this image. It offers Live, Debug and a whole-drive installer for microSD or USB. The partition planner below applies to PCs only. The pi4 directory on the ISO includes a host-side card builder and VM launcher.
 
 BIOS, IA32 UEFI and x64 UEFI use one [Limine boot layout](../boot/x86/multiboot/README.md)
 and the same partition planner.

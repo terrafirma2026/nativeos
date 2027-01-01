@@ -41,6 +41,7 @@ platform=("${profile[@]}" -I. -I"$D" -I"$I" -I"$I/x86_64" -DGNU_EFI_USE_MS_ABI -
 libs=("${driver_objects[@]}" "$D/runtime.o" "$D/stack.o" "$D/speed.o" "$D/worker.o" "$D/simd.o" "$D/irq.o" "$D/libnetwork.a" "$D/radio64.o" "$D/digest.o" "$D/https.o" "$D/libbearssl.a")
 if (($#==0)); then
     BUILD_DIR="$D" bash boards/raspberry-pi-4/build.sh
+    BUILD_DIR="$D" bash boards/orange-pi-5-plus/build.sh
     source boot/x86/multiboot/build.sh
     BUILD_DIR="$D" bash media/pack.sh --pack-only
     exit 0
