@@ -4,13 +4,12 @@
 .text
 .globl gpu_vector,wifi_vector,audio_vector,usb_vector,nv_vector,clock_vector,ether_vector,other_vector,spurious_vector
 clock_vector:
-    cmpl $IRQ_MEASURE,irq_waiting(%rip)
-    je .Lmeasure
+    cmpw $IRQ_MEASURE,irq_scope(%rip)
+    jae .Lmeasure
     incq clock_irqs(%rip)
     jmp .Leoi
 .Lmeasure:
-    # Reuse the normal EOI saves. Capture only the first timer in this
-    # idle window, even when it preempts another interrupt handler.
+    # Both probes timestamp at the same instruction, before EOI.
     push %rax
     push %rdx
     lfence
@@ -19,8 +18,16 @@ clock_vector:
     shlq $32,%rdx
     orq %rdx,%rax
     movq %rax,irq_stamp(%rip)
-    movl $IRQ_STAMPED,irq_waiting(%rip)
     incq clock_irqs(%rip)
+    cmpb $0,irq_scope+1(%rip)
+    jne .Lcallback
+    movb $IRQ_STAMPED,irq_scope(%rip)  # first timer in this wait only
+    push %rcx
+    jmp .Lack
+.Lcallback:
+    # Publish the sequence with the stamp. Leave the wait state intact.
+    movq clock_irqs(%rip),%rdx
+    movq %rdx,irq_sequence(%rip)
     push %rcx
     jmp .Lack
 # Device vectors share one priority class. Keep their in-service bit
@@ -103,7 +110,7 @@ ether_vector:
 #endif
 .Ldefer:
     movl $1,device_pending(%rip)
-    cmpl $0,irq_waiting(%rip)
+    cmpb $0,irq_scope(%rip)
     jne .Lmasked
     incq foreground_irqs(%rip)
 .Lmasked:

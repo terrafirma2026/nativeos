@@ -89,7 +89,7 @@ static void vm_irq_check(void){
         stop("VM pending IRQ ignored");
     // A device can also wake this pass. Its latch and the measurement
     // state must be ready for the next wait.
-    if(!clock_wait(ticks(),hz/500)||!interrupts_enabled()||irq_waiting)
+    if(!clock_wait(ticks(),hz/500)||!interrupts_enabled()||irq_scope.wait)
         stop("VM active wait");
 }
 static unsigned vm_fired;
@@ -853,7 +853,7 @@ static void vm_check(void){
     turn_budget=budget;
     engine_dispatch();
     if(refresh_status)stop("VM deferred refresh lost");
-    uint64_t sample[13]={0};
+    uint64_t sample[17]={0};
     uint8_t model[48]={0};
     if(!lab_telemetry(0,sample,model)||!sample[6]||
        lab_telemetry(1,sample,model)||lab_sample(2,sample,1)!=-1)
@@ -872,16 +872,34 @@ static void vm_check(void){
         engine_dispatch();engine_wait(0,0);
     }
     if(!sample[2]||sample[2]>GAP_SAMPLES||!sample[3]||sample[3]>sample[4]||
-       sample[4]>sample[5]||sample[5]>sample[1]||irq_waiting||irq_wait_mode!=IRQ_IDLE)
+       sample[4]>sample[5]||sample[5]>sample[1]||irq_scope.wait||irq_wait_mode!=IRQ_IDLE)
         stop("VM timer wake timing");
-    if(lab_sample(8,sample,1)!=-1)stop("VM callback arm");
+    if(lab_sample(8,sample,1)!=-1||!irq_scope.callback)stop("VM callback arm");
+    // Keep core 0 in the foreground until the first timer arrives.
+    // This must work without ever entering the instrumented idle wait.
+    uint64_t armed=timed_sample.armed,limit=ticks()+hz/10;
+    while(clock_irqs==armed&&tick_before(ticks(),limit))__asm__ volatile("pause");
+    if(clock_irqs==armed||irq_sequence!=clock_irqs||irq_scope.wait)
+        stop("VM foreground IRQ stamp");
     while(lab_sample(8,sample,0)<0){
         engine_dispatch();engine_wait(0,0);
     }
     if(!sample[1]||sample[1]+sample[11]!=GAP_SAMPLES||
        sample[2]+sample[6]+sample[7]+sample[8]!=sample[1]||
-       command_wake.fire||command_wake.queue||irq_wait_mode!=IRQ_IDLE)
+       sample[13]!=sample[1]||sample[14]>sample[15]||sample[15]>sample[16]||
+       command_wake.fire||command_wake.queue||irq_scope.callback||irq_wait_mode!=IRQ_IDLE)
         stop("VM callback accounting");
+    // Let ordinary timer IRQs run after both completion and cancellation.
+    if(lab_sample(8,sample,1)!=-1)stop("VM callback restart");
+    lab_sample_cancel();
+    uint64_t last_stamp=irq_stamp,last_seq=irq_sequence;
+    if(lab_sample(2,sample,1)!=-1)stop("VM ordinary timer");
+    uint64_t before_trace_check=clock_irqs;
+    while(lab_sample(2,sample,0)<0){
+        engine_dispatch();engine_wait(0,0);
+    }
+    if(clock_irqs==before_trace_check||irq_scope.callback||
+       irq_stamp!=last_stamp||irq_sequence!=last_seq)stop("VM trace still active");
     UINT64 offline_end=ticks()+hz/2;
     while(ticks()<offline_end){engine_dispatch();engine_wait(offline_end,0);}
     if(panel.points<points+2||panel.ip||panel.ssh||panel.phase!=NET_LINK)stop("Offline desktop");

@@ -469,23 +469,28 @@ tick. Compare median, p99, maximum, skipped periods, underruns and timeouts agai
 the same workload. A host benchmark with simulated registers cannot establish
 a physical interrupt bound.
 
-Use `irq callback` to time the path from the timer interrupt to entry
-into the scheduled foreground callback. Each arm records the core's timer
-IRQ count. Each callback falls into exactly one of these groups.
+Use `irq callback` for two measurements at the same callback entry.
+Deadline lateness covers every callback, including direct dispatch.
+IRQ latency covers only callbacks with a matching timer timestamp.
+
+During this command the boot core timestamps every local timer interrupt,
+including interrupts during foreground work. It retains the latest stamp
+and its sequence number. Each arm records the timer IRQ count. Each callback
+falls into exactly one group.
 
 | Counter | Timer IRQs between arming and callback entry |
 | --- | --- |
 | Paired | The latest timer IRQ has a stamp at or after the deadline. |
 | Direct | No timer IRQ occurred. The foreground reached the deadline itself. |
 | Early | The latest stamp precedes the deadline. It can belong to another timer. |
-| Unstamped | The latest IRQ has no matching idle-wait stamp. |
+| Unstamped | The sequence mismatched or the stamp arrived after callback entry. |
 
-Only paired callbacks contribute latency samples. A device interrupt alone
-does not increment the timer count. A skipped period has no callback.
-The four groups must sum to the callback count, and that count plus missed
-periods must equal 1,000 per command.
+A device interrupt alone does not increment the timer count. A skipped
+period has no callback. Both the sum of the four groups and the number of
+deadline samples must equal the callback count. Adding missed periods gives
+1,000 per command. Finishing or cancelling the command disables tracing.
 
-The SSH command `irq latency` requests 100 Âµs timer intervals for 100 ms.
+The SSH command `irq latency` requests 100 µs timer intervals for 100 ms.
 It reports the median, p99 and maximum in TSC ticks and nanoseconds. During
 `io test` the same probe runs alongside NVMe, USB and desktop work. Both use
 up to 1,000 qualifying interrupts and share the existing jitter buffer.
@@ -494,7 +499,7 @@ the read workload continues. The separate `irq` maximum labels the first
 callback to set the current lateness record. This identifies the affected
 callback. It cannot identify the source of the delay.
 
-Core 0 timestamps the first local timer interrupt in each active wait after
+For these two idle probes, core 0 timestamps the first timer IRQ in each wait after
 checking the measurement flag and saving two registers. The foreground
 timestamps its return from the wait immediately after masking interrupts,
 before it checks the sample flag. The interval includes instrumentation, interrupt

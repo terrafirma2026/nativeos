@@ -2,7 +2,7 @@
 #include <stdint.h>
 enum { PARK,DONE,AGAIN };
 typedef struct {
-    uint64_t counters[13];
+    uint64_t counters[17];
     unsigned state[4],kind,arg,op,started;
     unsigned io,allowed,provision,power,quit,status,len,files;
 } Command;

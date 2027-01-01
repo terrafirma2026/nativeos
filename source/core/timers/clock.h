@@ -14,9 +14,12 @@ volatile UINT32 usb_notices[3];
 extern UINT8 module_vectors[][16];
 volatile UINT32 module_pending;
 static TablePtr native_table,firmware_table;
-volatile UINT32 device_pending,irq_waiting;
-volatile UINT64 irq_stamp;
-static uint32_t irq_wait_mode=IRQ_IDLE;
+volatile UINT32 device_pending;
+// The BSP vector tests these two bytes together. Only the low byte
+// describes idle state to device handlers.
+volatile struct {uint8_t wait,callback;} irq_scope __attribute__((aligned(2)));
+volatile UINT64 irq_stamp,irq_sequence;
+static uint8_t irq_wait_mode=IRQ_IDLE;
 volatile UINT64 foreground_irqs;
 static UINT64 idle_waits,idle_ticks,probe_waits;
 extern void gpu_vector(void),worker_vector(void),wifi_vector(void),audio_vector(void),usb_vector(void),nv_vector(void),clock_vector(void),ether_vector(void),other_vector(void),spurious_vector(void);
@@ -71,22 +74,18 @@ static UINT64 clock_wait(UINT64 start,UINT64 delay){
     UINT64 entered=ordered_time();
     if(tick_before(entered,when)){
         UINT64 before=clock_irqs;
-        irq_waiting=irq_wait_mode;
+        irq_scope.wait=irq_wait_mode;
         __asm__ volatile("sti":::"memory");
         while(!device_pending&&clock_irqs==before)__asm__ volatile("pause");
         __asm__ volatile("cli":::"memory");
         UINT64 resumed=ordered_time();
         elapsed=resumed-entered;
         // A device IRQ alone cannot complete a timer measurement.
-        if(__builtin_expect(irq_waiting==IRQ_STAMPED,0)){
-            if(command_wake.fire){
-                // The ISR stamps only the first timer in this wait.
-                timed_sample.stamped=before+1;
-                timed_sample.irq=irq_stamp;
-            }else store_gap(&timed_sample.late,resumed-irq_stamp);
+        if(__builtin_expect(irq_scope.wait==IRQ_STAMPED,0)){
+            store_gap(&timed_sample.late,resumed-irq_stamp);
             if(timed_sample.late.count==GAP_SAMPLES)irq_wait_mode=IRQ_IDLE;
         }
-        irq_waiting=0;
+        irq_scope.wait=0;
     }
     // Restore the queue alarm after borrowing the timer for a device.
     if(!tsc_mode||!timers.head||timers.head->due!=when)timer_rearm();

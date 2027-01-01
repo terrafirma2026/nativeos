@@ -35,8 +35,8 @@ static void performance_write(uint32_t reg,uint64_t desired){
 #include "../timers/sample.h"
 static struct {
     SampleWindow window;
-    Gaps late;
-    uint64_t irq,armed,stamped;
+    Gaps late,deadline;
+    uint64_t armed;
     unsigned direct,early,missing;
     uint32_t smi;
 } timed_sample;
@@ -70,6 +70,7 @@ static void cpu_report(uint64_t *v,uint8_t *brand){
 }
 // A connection can close while a measurement future is suspended.
 void lab_sample_cancel(void){
+    irq_scope.callback=0;
     irq_wait_mode=IRQ_IDLE;
     timer_cancel(&command_wake);
     command_wake.fire=NULL;
@@ -82,44 +83,50 @@ static inline void irq_measure_start(void){
     g->count=g->worst=0;
     irq_wait_mode=IRQ_MEASURE;
 }
-static inline void irq_measure_finish(uint64_t out[4]){
-    irq_wait_mode=IRQ_IDLE;
-    Gaps *g=&timed_sample.late;
+static void sample_stats(const Gaps *g,uint64_t out[4]){
     out[0]=g->count;out[1]=percentile(g,50);out[2]=percentile(g,99);out[3]=g->worst;
 }
-// The local timer count also advances outside the instrumented idle wait.
-// Attribute each callback once. Only the latest IRQ can supply its stamp.
+static inline void irq_measure_finish(uint64_t out[4]){
+    irq_wait_mode=IRQ_IDLE;
+    sample_stats(&timed_sample.late,out);
+}
+// Deadline timing is independent of IRQ attribution. Never subtract
+// a stamp that arrived after callback entry or belongs to another IRQ.
 static void sample_callback(NativeTimer *t,uint64_t late){
     uint64_t entered=ordered_time();
     (void)late;
-    uint64_t seq=clock_irqs;
-    irq_wait_mode=IRQ_IDLE;
+    uint64_t seq=clock_irqs,stamp=irq_stamp,stamped=irq_sequence;
+    store_gap(&timed_sample.deadline,entered-t->due);
     if(seq==timed_sample.armed)timed_sample.direct++;
-    else if(seq!=timed_sample.stamped)timed_sample.missing++;
-    else if(tick_before(timed_sample.irq,t->due))timed_sample.early++;
-    else store_gap(&timed_sample.late,entered-timed_sample.irq);
+    else if(seq!=stamped||tick_before(entered,stamp))timed_sample.missing++;
+    else if(tick_before(stamp,t->due))timed_sample.early++;
+    else store_gap(&timed_sample.late,entered-stamp);
     t->fire=NULL;
     timers.woke=1;
 }
 static int sample_pending(uint64_t now,unsigned mode){
     if(mode==8){
-        timed_sample.armed=timed_sample.stamped=clock_irqs;
-        irq_wait_mode=IRQ_MEASURE;
+        timed_sample.armed=clock_irqs;
         command_wake.fire=sample_callback;
     }
     timer_set(now,timed_sample.window.next,&command_wake);
     return -1;
 }
 // A negative result yields to the TCP executor. Zero means unavailable.
-// The caller retains and zero-initializes all thirteen result words.
+// The caller retains the result words across yields. Callback mode adds
+// a second count, median, p99 and maximum at words 13..16.
 int lab_sample(unsigned mode,uint64_t *v,int first){
     if(first){
         if(mode<2||(mode>4&&mode!=8)||!(monitor_cpu.cpu.d&16)||hz<1000000||hz>TSC_MAX_HZ)return 0;
         if(mode==3&&(!monitor_cpu.supported||!(monitor_cpu.power.a&1)))return 0;
         // Both IRQ measurements reuse the jitter buffer.
         if(mode!=3){
-            if(mode==8)timed_sample.direct=timed_sample.early=timed_sample.missing=0;
-            if(mode==4||mode==8)irq_measure_start();
+            if(mode==8){
+                timed_sample.direct=timed_sample.early=timed_sample.missing=0;
+                timed_sample.deadline.count=timed_sample.deadline.worst=0;
+                timed_sample.late.count=timed_sample.late.worst=0;
+                irq_scope.callback=1;
+            }else if(mode==4)irq_measure_start();
             else gap_reset(&timed_sample.late,hz);
             if(monitor_cpu.supported)timed_sample.smi=cpu_counter(0x34);
         }
@@ -157,6 +164,7 @@ int lab_sample(unsigned mode,uint64_t *v,int first){
         if(mode==8){
             v[1]=w->count;v[6]=timed_sample.direct;
             v[7]=timed_sample.early;v[8]=timed_sample.missing;
+            sample_stats(&timed_sample.deadline,v+13);
         }
         v[11]=GAP_SAMPLES-w->count;
     }else{

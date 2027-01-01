@@ -5,10 +5,11 @@
 #define VECTOR_CLOCK 0xf0
 #define VECTOR_MODULE 0xeb
 #define MODULE_VECTORS (VECTOR_CLOCK-VECTOR_MODULE)
-// Only the boot CPU uses the wait state. Nonzero states mark an idle IRQ.
+// Low byte of irq_scope. The timer stamps states >= IRQ_MEASURE.
+// A nonzero high byte enables every timer, including foreground IRQs.
 #define IRQ_IDLE 1
-#define IRQ_MEASURE 2
-#define IRQ_STAMPED 3
+#define IRQ_STAMPED 2
+#define IRQ_MEASURE 3
 #define VECTOR_WORKER 0xe6
 #define VECTOR_QUEUE 0xe7
 #define VECTOR_INTX 0xe8

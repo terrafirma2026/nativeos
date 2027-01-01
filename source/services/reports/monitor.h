@@ -98,16 +98,20 @@ static void report_limits(Report *r,const uint64_t *v,unsigned samples){
     SAY("Live reasons OR 0x");HEX(v[7],4);SAY(" | sticky log 0x");HEX(v[8],4);
     SAY(" | core status 0x");HEX(v[9],4);ENDL();
 }
+static void report_distribution(Report *r,const uint64_t *stats,uint64_t rate){
+    SAY("Median ");report_interval(r,stats[0],rate);SAY(" | p99 ");report_interval(r,stats[1],rate);
+    SAY(" | max ");report_interval(r,stats[2],rate);ENDL();
+}
 static void report_timing(Report *r,const uint64_t *v,unsigned mode){
     if(mode==4||mode==8){
         if(mode==8){
             SAY("Callbacks ");DEC(v[1]);SAY(" | paired ");DEC(v[2]);SAY(" | direct ");DEC(v[6]);
             SAY(" | early ");DEC(v[7]);SAY(" | unstamped ");DEC(v[8]);SAY(" | missed periods ");DEC(v[11]);ENDL();
+            SAY("Deadline to callback | ");DEC(v[13]);SAY(" samples | ");report_distribution(r,v+14,v[0]);
         }
         if(!v[2]){SAY("No matching timer IRQ timestamps.\r\n");return;}
         SAY(mode==8?"Core 0 | timer IRQ to callback while awake | ":"Core 0 | timer IRQ to foreground while awake | ");DEC(v[2]);SAY(" samples in ");DEC(v[12]);SAY(" us\r\n");
-        SAY("Median ");report_interval(r,v[3],v[0]);SAY(" | p99 ");report_interval(r,v[4],v[0]);
-        SAY(" | max ");report_interval(r,v[5],v[0]);ENDL();
+        report_distribution(r,v+3,v[0]);
     }else{
         uint64_t us=report_ns(v[1],v[0])/1000;
         SAY("Boot core | ");DEC(v[2]);SAY(" live timer samples in ");DEC(us/1000);SAY(".");
@@ -122,7 +126,7 @@ static void report_timing(Report *r,const uint64_t *v,unsigned mode){
 }
 // Modes 0..4 and 8 follow the processor sampler. Instant read-only queries do
 // not use the command timer and may run while a primary sample is pending.
-int lab_monitor(unsigned mode,int first,uint64_t v[13],unsigned char *dst,unsigned cap){
+int lab_monitor(unsigned mode,int first,uint64_t v[17],unsigned char *dst,unsigned cap){
     Report out={dst,0,cap},*r=&out;
     if(mode==5)report_irq(r);
     else if(mode==6||mode==7)report_status(r,mode==7);
