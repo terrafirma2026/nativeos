@@ -25,7 +25,13 @@ void pc_irq(unsigned line){
         local_apic[0xb0/4]=0;
         return;
     }
-    if(!line)calibrated=1;
+    if(!line){
+        if(!calibrated)calibrated=1;
+        else if(timers.direct){
+            NativeTimer *next=queue_irq(&timers,ordered_time());
+            if(next)pit_next(next);
+        }
+    }
     else if(line==8){if(rtc_reg(12)&16)refresh=1;}
     else ps_capture();
     if(line>=8)out8(0xa0,32);

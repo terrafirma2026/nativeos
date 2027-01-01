@@ -37,6 +37,7 @@ static struct {
     SampleWindow window;
     Gaps late,deadline;
     uint64_t armed;
+    volatile uint64_t entered;
     unsigned direct,early,missing;
     uint32_t smi;
 } timed_sample;
@@ -74,6 +75,7 @@ void lab_sample_cancel(void){
     irq_wait_mode=IRQ_IDLE;
     timer_cancel(&command_wake);
     command_wake.fire=NULL;
+    command_wake.mode=TIMER_DEFERRED;
 }
 // Only one console command can own this scratch space. These two
 // helpers also pair foreground timestamps during mixed I/O tests.
@@ -104,10 +106,16 @@ static void sample_callback(NativeTimer *t,uint64_t late){
     t->fire=NULL;
     timers.woke=1;
 }
+// Take the timestamp here. The foreground records it after reclaiming the node.
+static TIMER_IRQ_FN void direct_callback(NativeTimer *t,uint64_t late){
+    (void)t;(void)late;
+    timed_sample.entered=ordered_time();
+}
 static int sample_pending(uint64_t now,unsigned mode){
-    if(mode==8){
+    if(mode==8||mode==10){
         timed_sample.armed=clock_irqs;
-        command_wake.fire=sample_callback;
+        command_wake.mode=mode==10?TIMER_DIRECT:TIMER_DEFERRED;
+        command_wake.fire=mode==10?direct_callback:sample_callback;
     }
     timer_set(now,timed_sample.window.next,&command_wake);
     return -1;
@@ -117,11 +125,11 @@ static int sample_pending(uint64_t now,unsigned mode){
 // a second count, median, p99 and maximum at words 13..16.
 int lab_sample(unsigned mode,uint64_t *v,int first){
     if(first){
-        if(mode<2||(mode>4&&mode!=8)||!(monitor_cpu.cpu.d&16)||hz<1000000||hz>TSC_MAX_HZ)return 0;
+        if(mode<2||(mode>4&&mode!=8&&mode!=10)||!(monitor_cpu.cpu.d&16)||hz<1000000||hz>TSC_MAX_HZ)return 0;
         if(mode==3&&(!monitor_cpu.supported||!(monitor_cpu.power.a&1)))return 0;
         // Both IRQ measurements reuse the jitter buffer.
         if(mode!=3){
-            if(mode==8){
+            if(mode==8||mode==10){
                 timed_sample.direct=timed_sample.early=timed_sample.missing=0;
                 timed_sample.deadline.count=timed_sample.deadline.worst=0;
                 timed_sample.late.count=timed_sample.late.worst=0;
@@ -133,11 +141,17 @@ int lab_sample(unsigned mode,uint64_t *v,int first){
         timed_sample.window=sample_window(ordered_time(),hz,mode==3?100:GAP_SAMPLES);
         return sample_pending(timed_sample.window.start,mode);
     }
-    if(mode==8&&command_wake.fire)return -1;
+    if((mode==8&&command_wake.fire)||(mode==10&&command_wake.queue))return -1;
     SampleWindow *w=&timed_sample.window;
     uint64_t now=ordered_time(),late;
     if(!w->left)return 0;
     if(!sample_take(w,now,&late))return -1; // Earlier IRQ, same wake remains armed.
+    if(mode==10){
+        uint64_t delta=timed_sample.entered-command_wake.due;
+        store_gap(&timed_sample.deadline,delta);
+        if(command_wake.delivered)store_gap(&timed_sample.late,delta-command_wake.irq_late);
+        else timed_sample.direct++; // foreground claimed an already due timer
+    }
     if(mode==2)add_gap(&timed_sample.late,late);
     else if(mode==3){
         uint32_t reasons=cpu_counter(0x64f),status=cpu_counter(0x19c);
@@ -161,7 +175,7 @@ int lab_sample(unsigned mode,uint64_t *v,int first){
         v[0]=hz;v[1]=now-w->start;
         irq_measure_finish(v+2);
         if(mode==2){v[6]=g->us1;v[7]=g->us10;v[8]=g->us100;}
-        if(mode==8){
+        if(mode==8||mode==10){
             v[1]=w->count;v[6]=timed_sample.direct;
             v[7]=timed_sample.early;v[8]=timed_sample.missing;
             sample_stats(&timed_sample.deadline,v+13);

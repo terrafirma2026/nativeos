@@ -478,13 +478,13 @@ int lab_telemetry(unsigned mode,uint64_t *v,uint8_t *name){
 
 void lab_sample_cancel(void){timer_phase=0;}
 int lab_sample(unsigned mode,uint64_t *v,int first){
- assert(mode==2||mode==3||mode==4||mode==8);
+ assert(mode==2||mode==3||mode==4||mode==8||mode==10);
  if(first){test_progress();timer_phase=1;return -1;}
  if(timer_phase==3){timer_phase=4;return -1;}
  assert(timer_phase==2);
  timer_phase=0;
- if(mode==4||mode==8){
-  if(mode==8){
+ if(mode==4||mode==8||mode==10){
+  if(mode==8||mode==10){
    v[1]=965;v[6]=13;v[7]=6;v[8]=1;v[11]=35;
    v[13]=965;v[14]=800;v[15]=1600;v[16]=2000;
   }

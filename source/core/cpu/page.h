@@ -42,16 +42,17 @@
 #define AP_QUEUE_SEEN    0x318
 #define AP_INTX_HEAD     0x320
 #define AP_INTX_FN       0x328
+#define AP_TIMER_FN      0x330
 #define JOB_REPLY        0x340
 #define JOB_ACK          (JOB_REPLY+4)
-#define JOB_PRIVATE      (JOB_REPLY+CACHE_LINE)
+#define JOB_PRIVATE      0x380
 
-#define AP_ENTRY64       0x400
-#define AP_CLOCK_STUB    0x540
-#define AP_EOI_STUB      0x558
-#define AP_SPURIOUS_STUB 0x590
-#define AP_QUEUE_STUB    0x5a0
-#define AP_INTX_STUB     0x600
+#define AP_ENTRY64       0x440
+#define AP_CLOCK_STUB    0x580
+#define AP_EOI_STUB      0x598
+#define AP_SPURIOUS_STUB 0x5d0
+#define AP_QUEUE_STUB    0x5e0
+#define AP_INTX_STUB     0x640
 #define AP_CODE_LIMIT    0xb00
 #ifndef __ASSEMBLER__
 #include <stdint.h>

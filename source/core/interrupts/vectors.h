@@ -3,6 +3,7 @@
 #ifndef NATIVE_VECTORS_H
 #define NATIVE_VECTORS_H
 #define VECTOR_CLOCK 0xf0
+#define TIMER_DIRECT_COUNT 56
 #define VECTOR_MODULE 0xeb
 #define MODULE_VECTORS (VECTOR_CLOCK-VECTOR_MODULE)
 // Low byte of irq_scope. The timer stamps states >= IRQ_MEASURE.

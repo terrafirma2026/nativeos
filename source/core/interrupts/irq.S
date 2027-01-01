@@ -7,6 +7,11 @@ clock_vector:
     cmpw $IRQ_MEASURE,irq_scope(%rip)
     jae .Lmeasure
     incq clock_irqs(%rip)
+    cmpl $0,timers+TIMER_DIRECT_COUNT(%rip)
+    je .Leoi
+    irq_save
+    call clock_direct
+    irq_restore
     jmp .Leoi
 .Lmeasure:
     # Both probes timestamp at the same instruction, before EOI.
@@ -22,12 +27,21 @@ clock_vector:
     cmpb $0,irq_scope+1(%rip)
     jne .Lcallback
     movb $IRQ_STAMPED,irq_scope(%rip)  # first timer in this wait only
-    push %rcx
-    jmp .Lack
+    jmp .Lcheck_direct
 .Lcallback:
     # Publish the sequence with the stamp. Leave the wait state intact.
     movq clock_irqs(%rip),%rdx
     movq %rdx,irq_sequence(%rip)
+.Lcheck_direct:
+    cmpl $0,timers+TIMER_DIRECT_COUNT(%rip)
+    je .Ltrace_only
+    pop %rdx
+    pop %rax
+    irq_save
+    call clock_direct
+    irq_restore
+    jmp .Leoi
+.Ltrace_only:
     push %rcx
     jmp .Lack
 # Device vectors share one priority class. Keep their in-service bit

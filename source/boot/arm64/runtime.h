@@ -4,8 +4,16 @@
 static inline UINT64 ticks(void){return arm_ticks();}
 static inline UINT64 ordered_time(void){return ticks();}
 #include "core/timers/timer.h"
-// The next compare is programmed once, with IRQs masked just before WFI.
-static void timer_rearm(void){}
+// Deferred work shares the final compare at WFI. A direct timer must
+// also be able to preempt an active foreground turn.
+static void timer_rearm(void){
+    if(timers.direct&&timers.head)arm_alarm(timers.head->due);
+}
+void arm_timer_irq(void){
+    if(!timers.direct)return;
+    NativeTimer *next=queue_irq(&timers,arm_ticks());
+    if(next)arm_alarm(next->due);
+}
 static void stop(const char *why){
     arm_log(why);
     for(;;)__asm__ volatile("wfi");

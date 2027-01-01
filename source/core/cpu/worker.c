@@ -39,10 +39,10 @@ static inline void process(Worker *w,WorkerPrivate *local,const Simd *simd){
 }
 // All worker state fits below the trampoline code in its existing page.
 // Only changes of head or an early countdown interrupt reprogram the alarm.
-static void worker_arm(uint8_t *page,WorkerPrivate *local,uint64_t now){
-    uint64_t when=local->queue.head?local->queue.head->due:0;
+static TIMER_IRQ_FN void worker_alarm(uint8_t *page,WorkerPrivate *local,uint64_t now,NativeTimer *next){
+    uint64_t when=next?next->due:0;
     uint32_t irq=*(volatile uint32_t *)(page+AP_TIMER_COUNT);
-    if(local->queue.head){
+    if(next){
         if(!tick_before(now,when))return;
         if(when<now)when=UINT64_MAX;
     }
@@ -64,7 +64,16 @@ static void worker_arm(uint8_t *page,WorkerPrivate *local,uint64_t now){
     }
 #endif
 }
-static void end_benchmark(NativeTimer *t,uint64_t late){
+static inline void worker_arm(uint8_t *page,WorkerPrivate *local,uint64_t now){
+    worker_alarm(page,local,now,local->queue.head);
+}
+_Static_assert(offsetof(WorkerPrivate,queue.direct)==16+TIMER_DIRECT_COUNT,"worker timer offset");
+TIMER_IRQ_FN void worker_timer_irq(uint8_t *page){
+    WorkerPrivate *local=(WorkerPrivate *)(page+JOB_PRIVATE);
+    NativeTimer *next=queue_irq(&local->queue,ordered_time());
+    if(next)worker_alarm(page,local,ordered_time(),next);
+}
+static TIMER_IRQ_FN void end_benchmark(NativeTimer *t,uint64_t late){
     (void)late;
     WorkerPrivate *local=(WorkerPrivate *)((uint8_t *)t-offsetof(WorkerPrivate,stop));
     local->expired=1;
@@ -109,6 +118,7 @@ unsigned worker_step(uint8_t *page){
             if(mode==JOB_BENCH){
                 local->expired=0;
                 local->stop.fire=end_benchmark;
+                local->stop.mode=TIMER_DIRECT;
                 uint64_t due=w->started+*(uint64_t *)(page+JOB_CLOCK);
                 queue_set(&local->queue,w->started,due,&local->stop);
                 worker_arm(page,local,w->started);

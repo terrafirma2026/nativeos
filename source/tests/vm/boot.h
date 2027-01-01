@@ -875,12 +875,6 @@ static void vm_check(void){
        sample[4]>sample[5]||sample[5]>sample[1]||irq_scope.wait||irq_wait_mode!=IRQ_IDLE)
         stop("VM timer wake timing");
     if(lab_sample(8,sample,1)!=-1||!irq_scope.callback)stop("VM callback arm");
-    // Keep core 0 in the foreground until the first timer arrives.
-    // This must work without ever entering the instrumented idle wait.
-    uint64_t armed=timed_sample.armed,limit=ticks()+hz/10;
-    while(clock_irqs==armed&&tick_before(ticks(),limit))__asm__ volatile("pause");
-    if(clock_irqs==armed||irq_sequence!=clock_irqs||irq_scope.wait)
-        stop("VM foreground IRQ stamp");
     while(lab_sample(8,sample,0)<0){
         engine_dispatch();engine_wait(0,0);
     }
@@ -889,6 +883,29 @@ static void vm_check(void){
        sample[13]!=sample[1]||sample[14]>sample[15]||sample[15]>sample[16]||
        command_wake.fire||command_wake.queue||irq_scope.callback||irq_wait_mode!=IRQ_IDLE)
         stop("VM callback accounting");
+    if(lab_sample(10,sample,1)!=-1)stop("VM direct IRQ arm");
+    while(lab_sample(10,sample,0)<0){
+        engine_dispatch();engine_wait(0,0);
+    }
+    if(!sample[2]||sample[2]+sample[6]!=sample[1]||sample[1]+sample[11]!=GAP_SAMPLES||
+       sample[13]!=sample[1]||command_wake.mode||command_wake.queue||irq_scope.callback)
+        stop("VM direct IRQ accounting");
+    if(lab_sample(10,sample,1)!=-1)stop("VM direct IRQ restart");
+    lab_sample_cancel();
+    if(command_wake.mode||command_wake.queue||command_wake.fire)stop("VM direct cancel");
+    // A cold TCG translation can outlast a 100 us measurement period. Give
+    // this independent delivery probe 5 ms and never dispatch or enter idle.
+    NativeTimer probe_irq={.mode=TIMER_DIRECT,.fire=direct_callback};
+    irq_scope.callback=1;
+    uint64_t armed=clock_irqs,limit=ticks()+hz/10;
+    if(!timer_after_ms(5,&probe_irq))stop("VM probe arm");
+    while(!probe_irq.delivered&&tick_before(ticks(),limit))__asm__ volatile("pause");
+    if(!probe_irq.delivered||tick_before(timed_sample.entered,probe_irq.due)||
+       clock_irqs==armed||irq_sequence!=clock_irqs||irq_scope.wait)
+        stop("VM foreground direct IRQ stamp");
+    timer_cancel(&probe_irq);
+    irq_scope.callback=0;
+    timers.woke=0;
     // Let ordinary timer IRQs run after both completion and cancellation.
     if(lab_sample(8,sample,1)!=-1)stop("VM callback restart");
     lab_sample_cancel();

@@ -1,10 +1,14 @@
-// Boot-core foreground only. Zero-initialize a timer before first use.
+// Only the foreground schedules or cancels. Zero-initialize before first use.
 // A timer belongs to its caller until cancelled
 // or fired. Store it in persistent memory, never on a returning stack frame.
 #ifndef NATIVE_TIMER_H
 #define NATIVE_TIMER_H
 #include "queue.h"
+#ifdef NATIVE_BSP_QUEUE
+TimerQueue timers;
+#else
 static TimerQueue timers;
+#endif
 static TimerCallback worst_callback;
 static NativeTimer wake_timer,command_wake;
 static void timer_rearm(void);
@@ -50,7 +54,14 @@ TIMER_UNITS(seconds)
 static int timer_fire(uint64_t now){
     queue_batch(&timers,now);
     timer_rearm();
-    return queue_run_tracked(&timers,ordered_time,&worst_callback);
+    int result=queue_run_tracked(&timers,ordered_time,&worst_callback);
+    // A direct command can finish before this turn starts. Publish its
+    // wake on retirement, when the owner is free to arm the next request.
+    if(command_wake.mode==TIMER_DIRECT&&!command_wake.queue){
+        timers.woke=1;
+        return TIMER_WOKE;
+    }
+    return result;
 }
 static inline int timer_dispatch(uint64_t now){
     return queue_due(&timers,now)?timer_fire(now):0;

@@ -6,7 +6,7 @@
     incl .Lpage+AP_TIMER_COUNT(%rip)
     cmpl $1,.Lpage+AP_TIMER_COUNT(%rip)
     je .Lclock_ready
-    jmp .Lap_eoi
+    jmp .Lworker_timer
 .org speed_start+AP_EOI_STUB
 .Lap_eoi:
     push %rax
@@ -50,6 +50,14 @@
     pin_dispatch .Lpage+AP_INTX_HEAD, *.Lpage+AP_INTX_FN(%rip)
     jz .Lap_eoi
     incl .Lpage+AP_QUEUE_IRQ(%rip)
+    jmp .Lap_eoi
+.Lworker_timer:
+    cmpl $0,.Lpage+JOB_PRIVATE+16+TIMER_DIRECT_COUNT(%rip)
+    je .Lap_eoi
+    irq_save
+    leaq .Lpage(%rip),%rdi
+    call *.Lpage+AP_TIMER_FN(%rip)
+    irq_restore
     jmp .Lap_eoi
 # The first one-shot proves that this AP can accept timed work. Its
 # setup acknowledgement may already have reached the boot processor.

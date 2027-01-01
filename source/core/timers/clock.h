@@ -48,6 +48,18 @@ static inline void clock_deadline(UINT64 when){
     __asm__ volatile("wrmsr"::"c"(0x6e0u),"a"((UINT32)when),"d"((UINT32)(when>>32)):"memory");
 }
 #include "alarm.h"
+_Static_assert(offsetof(TimerQueue,direct)==TIMER_DIRECT_COUNT,"clock vector queue offset");
+// The vector has saved volatile GPRs. Countdowns must use a fresh clock
+// after callbacks, while an absolute compare needs only the next deadline.
+TIMER_IRQ_FN void clock_direct(void){
+    UINT64 now=irq_scope.callback?irq_stamp:ordered_time();
+    NativeTimer *next=queue_irq(&timers,now);
+    if(next){
+        UINT64 when=next->due;
+        now=ticks();
+        if(tick_before(now,when))clock_until(now,when);
+    }
+}
 static int interrupts_enabled(void){
     UINT64 flags;
     __asm__ volatile("pushfq;popq %0":"=r"(flags)::"memory");
@@ -189,6 +201,8 @@ static unsigned worker_enter(UINT8 *page){
     for(unsigned j=32;j<256;j++)set_gate(gates[j],24,(UINTN)page+AP_EOI_STUB);
     set_gate(gates[VECTOR_CLOCK],24,(UINTN)page+AP_CLOCK_STUB);
     set_gate(gates[VECTOR_QUEUE],24,(UINTN)page+AP_QUEUE_STUB);
+    extern void worker_timer_irq(uint8_t *);
+    *(UINT64 *)(page+AP_TIMER_FN)=(UINTN)worker_timer_irq;
     *(UINT64 *)(page+AP_INTX_FN)=(UINTN)intx_dispatch;
     set_gate(gates[VECTOR_INTX],24,(UINTN)page+AP_INTX_STUB);
     set_gate(gates[VECTOR_SPURIOUS],24,(UINTN)page+AP_SPURIOUS_STUB);

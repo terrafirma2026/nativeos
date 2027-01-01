@@ -49,6 +49,11 @@ unsigned arm_address(void);
 const char *arm_link_name(void);
 int arm_transport(int working,int completed);
 void arm_ssh_status(unsigned state);
+static inline void arm_alarm(uint64_t deadline){
+    __asm__ volatile("msr cntp_cval_el0,%0; msr cntp_ctl_el0,%1; isb"
+                     ::"r"(deadline),"r"(1UL):"memory");
+}
+void arm_timer_irq(void);
 uint64_t arm_wait(void);
 // All ARM deadlines use the physical counter. Only uptime needs an epoch.
 static inline uint64_t arm_ticks(void){

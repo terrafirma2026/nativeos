@@ -7,7 +7,10 @@ void arm_irq(void){
 #ifdef ARM_IRQ_TRACE
     ARM_IRQ_TRACE(id);
 #endif
-    if(id==30)__asm__ volatile("msr cntp_ctl_el0,xzr; isb":::"memory");
+    if(id==30){
+        __asm__ volatile("msr cntp_ctl_el0,xzr; isb":::"memory");
+        arm_timer_irq();
+    }
     else if(hw.uart&&id==hw.uart_irq)uart_irq();
     else board_irq(id);
     gic_done(ack);
@@ -27,8 +30,8 @@ uint64_t arm_wait(void){
         uint64_t deadline=board_deadline(arm_io_deadline(arm_ticks()));
         uint64_t before=arm_ticks();
         if(deadline>before){
-            __asm__ volatile("msr cntp_cval_el0,%0; msr cntp_ctl_el0,%1; isb; wfi"
-                ::"r"(deadline),"r"(1UL):"memory");
+            arm_alarm(deadline);
+            __asm__ volatile("wfi":::"memory");
             idle=arm_ticks()-before;
         }
     }

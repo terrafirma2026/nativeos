@@ -93,15 +93,14 @@ static const char *settings_warning;
 static SoundPreferences sound_preferences;
 static struct {int pointer_step;} panel;
 static struct {unsigned solid,clock_off,blank_minutes,wall,last_target,dirty,borrowed;} desk;
-typedef struct NativeTimer {void (*fire)(struct NativeTimer *,uint64_t);uint64_t at;} NativeTimer;
+#include "core/timers/queue.h"
 typedef struct {int run;} Task;
 static Task desktop_job;
 static uint64_t ticks(void){return now;}
 static uint64_t ticks_ms(unsigned ms){return ms;}
-static int tick_before(uint64_t a,uint64_t b){return a<b;}
-static void timer_cancel(NativeTimer *t){t->at=0;}
-static void timer_at_ticks(uint64_t at,NativeTimer *t){t->at=at;}
-static void timer_after_ms(unsigned ms,NativeTimer *t){t->at=now+ms;}
+static void timer_cancel(NativeTimer *t){t->due=0;}
+static void timer_at_ticks(uint64_t at,NativeTimer *t){t->due=at;}
+static void timer_after_ms(unsigned ms,NativeTimer *t){t->due=now+ms;}
 static int task_start_pages(Task *job,Task *owner,void (*run)(void),unsigned pages){
     assert(job==owner&&owner==&desktop_job&&!job->run&&pages);
     if(refuse_task)return 0;
@@ -334,8 +333,8 @@ static void global_test(void){
     sound_preferences.data[1]=42;save_sound();
     save_frequency(2100);
     NativeTimer *timer=&pending_settings.timer;
-    assert(!settings_dispatch()&&timer->at&&!writes);
-    now=timer->at;timer->fire(timer,0);
+    assert(!settings_dispatch()&&timer->due&&!writes);
+    now=timer->due;timer->fire(timer,0);
     assert(!writes&&pending_settings.due);
     assert(settings_dispatch()&&writes==1&&!pending_settings.dirty);
     desk.clock_off=desk.solid=desk.blank_minutes=0;sound_preferences=(SoundPreferences){0};
@@ -375,12 +374,12 @@ static void global_test(void){
 
     // Unrelated device wakes can re-enter the power path before a retry fires.
     reset();power_pending=refuse_task=1;save_desktop();
-    assert(settings_dispatch()&&timer->at);
-    assert(settings_dispatch()&&timer->at);
+    assert(settings_dispatch()&&timer->due);
+    assert(settings_dispatch()&&timer->due);
     assert(!settings_dispatch()&&pending_settings.power_error);
-    assert(!timer->at&&!pending_settings.due&&!pending_settings.dirty&&!writes);
+    assert(!timer->due&&!pending_settings.due&&!pending_settings.dirty&&!writes);
     power_pending=refuse_task=0;
-    save_desktop();now=timer->at;timer->fire(timer,0);
+    save_desktop();now=timer->due;timer->fire(timer,0);
     assert(settings_dispatch()&&writes==1&&!pending_settings.power_error);
     puts("PASS exhausted power-save retries cancel the timer and permit the next save");
 }

@@ -28,8 +28,7 @@ static uint64_t epoch;
 #include "core/timers/ordered.h"
 #include "core/timers/timer.h"
 #include "core/timers/epoch.h"
-// The PIT is rearmed once at the end of each foreground turn.
-static void timer_rearm(void){}
+static void pit_next(NativeTimer *next);
 #define LIFE_NOW() ticks()
 #include "core/lifecycle.h"
 static void ui_locks(unsigned);
@@ -51,6 +50,23 @@ void device_turn(void){ps_service();}
 static void arm(unsigned count){
     out8(0x43,0x30);
     out8(0x40,count);out8(0x40,count>>8);
+}
+// The PIT takes a low and a high byte. Keep both writes together even
+// if a previous timer expires during a foreground rearm.
+static void pit_delay(uint64_t delay){
+    unsigned count=delay>=hz/20?59659:(delay*1193182+hz-1)/hz;
+    arm(count<2?2:count);
+}
+static void pit_next(NativeTimer *next){
+    uint64_t left=next->due-ticks();
+    if((int64_t)left>0)pit_delay(left);
+}
+static void timer_rearm(void){
+    if(!timers.direct||!timers.head||!hz)return;
+    unsigned flags;
+    __asm__ volatile("pushfl; popl %0; cli":"=r"(flags)::"memory");
+    pit_next(timers.head);
+    if(flags&512)__asm__ volatile("sti":::"memory");
 }
 static void start_clock(void){
     unsigned a,b,c,d;
@@ -187,10 +203,7 @@ void multiboot_main(uint8_t *mb){
         if(due)delay=remaining(start,delay,due);
         if(online)delay=ether_delay(start,delay);
         if(!delay)continue;
-        if(delay<INT64_MAX){
-            unsigned count=delay>=hz/20?59659:(delay*1193182+hz-1)/hz;
-            arm(count<2?2:count);
-        }
+        if(delay<INT64_MAX)pit_delay(delay);
         __asm__ volatile("sti; hlt; cli":::"memory");
         idle_waits++;
         idle+=ticks()-start;

@@ -126,6 +126,9 @@ client -i good lab@192.0.2.2 irq callback >irq-callback
 grep -F 'Deadline to callback | 965 samples | Median 800 ticks (320 ns) | p99 1600 ticks (640 ns) | max 2000 ticks (800 ns)' irq-callback
 grep -F 'Callbacks 965 | paired 945 | direct 13 | early 6 | unstamped 1 | missed periods 35' irq-callback
 grep -F 'timer IRQ to callback while awake | 945 samples in 100001 us' irq-callback
+client -i good lab@192.0.2.2 irq direct >irq-direct
+grep -F 'Callbacks 965 | paired 945 | foreground 13 | early 6 | unstamped 1 | missed periods 35' irq-direct
+grep -F 'timer IRQ to direct callback | 945 samples in 100001 us' irq-direct
 client -i good lab@192.0.2.2 irq latency >irq-latency
 grep -F 'timer IRQ to foreground while awake | 945 samples in 100001 us' irq-latency
 grep -F 'Median 500 ticks (200 ns) | p99 1550 ticks (620 ns) | max 1830 ticks (732 ns)' irq-latency

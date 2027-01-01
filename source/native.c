@@ -11,6 +11,7 @@
 #include "core/engine.h"
 #include "core/timers/tsc.h"
 #include "core/timers/ordered.h"
+#define NATIVE_BSP_QUEUE
 #include "core/timers/timer.h"
 #include "core/io.h"
 extern volatile UINT64 clock_irqs,foreground_irqs;

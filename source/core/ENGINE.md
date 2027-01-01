@@ -154,8 +154,48 @@ Each online CPU owns one foreground loop, one ordered timer queue and one local
 alarm. Only that CPU changes its list or programs its alarm. Zero-initialize
 each timer before first use. Cancelling an armed timer takes constant time,
 including while it awaits its turn in the ready batch. The queue releases
-the timer before calling its handler, so that handler can rearm it.
+a deferred timer before calling its handler, so that handler can rearm it.
 A different queue cannot claim the timer while it is armed.
+
+### Direct timer callbacks
+
+`TIMER_DEFERRED` is the default. Choose `TIMER_DIRECT` for a bounded
+integer-only signal that must be able to preempt foreground work. Keep the
+same timer API and configure the callback and mode before submission.
+
+```c
+static volatile unsigned expired;
+static TIMER_IRQ_FN void mark_expired(NativeTimer *self,uint64_t late){
+    (void)self;
+    (void)late;
+    expired=1;
+}
+static NativeTimer alarm={.mode=TIMER_DIRECT,.fire=mark_expired};
+static int start_alarm(void){
+    return timer_after_us(100,&alarm);
+}
+```
+
+The local timer vector checks at most eight entries in the same sorted
+queue before acknowledging the interrupt. It checks the actual deadline,
+marks each due direct timer once and leaves the links intact. The foreground
+publishes a complete forward link in one store, detaches a batch and accounts
+for delivered timers without calling them again. This keeps long insertion
+walks interruptible. A direct timer that the foreground claims first runs
+there once. Overdue requests need no extra interrupt. Entries beyond the
+bounded batch remain runnable.
+
+Keep the timer alive and its mode and function unchanged until retirement
+or cancellation. Cancellation removes a linked timer and cannot undo a
+callback that already ran. Direct callbacks must work in either context.
+Use only IRQ-safe integer operations. No queue edits, floating point, SIMD,
+allocation, waits, driver calls or re-enabling interrupts. The foreground
+owns rearming and all heavier work. The settings timer only raises a flag.
+Worker benchmark expiry follows the same rule.
+
+The x86-64 vector uses TSC deadline or the APIC countdown. i686 retains
+its PIT one-shot and ARM64 uses the physical counter and GIC. Direct mode
+never advances the deadline or adds a busy wait.
 
 Before firmware handoff Native reads package, core, thread and APIC IDs
 from UEFI MP Services.
@@ -238,7 +278,7 @@ The next foreground callback waits for the current one to yield or return.
 Separate online cores can run in parallel.
 
 1. Observe pending work and sample the local TSC. Take the earliest due timers in
-   stable order, up to eight. A callback may cancel a peer or rearm itself. Work
+   stable order, up to eight. A deferred callback may cancel a peer or rearm itself. Work
    submitted during dispatch is eligible on the next turn. An overdue head keeps
    the dispatcher runnable. A large due list cannot monopolize turns by recursion.
    A batch that releases a wake-only timer returns control to its owner before
@@ -325,7 +365,8 @@ must return after one step, take no blocking lock and never enter a nested
 dispatcher. Eight calls leave room for all current boot-core timers plus
 concurrent completions. One slow callback can still delay other work.
 The first due tick remains the scheduling target under overload. Equal deadlines
-are FIFO. Periodic users skip missed periods or explicitly choose a new interval.
+are FIFO within each mode. A direct IRQ can precede a deferred callback
+with the same deadline. Periodic users skip missed periods or explicitly choose a new interval.
 
 ## Startup and idle
 
@@ -350,7 +391,7 @@ An IRQ is a hint. The completion ring, request state or published reply is the
 source of truth. Two interrupts may coalesce. One interrupt may cover many
 completions. Consume only the owner's bounded share, then leave remaining work
 runnable. A stale or duplicate notification is harmless. Do not allocate,
-format text, run callbacks or free a DMA buffer in an interrupt handler.
+format text, run device callbacks or free a DMA buffer in an interrupt handler.
 
 For compute jobs the boot CPU is the only command writer. It publishes a sequence
 and an operation to the monitored cache line. The worker writes its result under
@@ -469,11 +510,17 @@ tick. Compare median, p99, maximum, skipped periods, underruns and timeouts agai
 the same workload. A host benchmark with simulated registers cannot establish
 a physical interrupt bound.
 
-Use `irq callback` for two measurements at the same callback entry.
+Use `irq direct` to time a direct callback on core 0. Its first clock read
+records entry. The console reports the deadline distribution across all
+callbacks, the interrupt distribution for actual IRQ deliveries, and a
+separate foreground count when dispatch won the race. The next one-shot
+is submitted after the old node is retired.
+
+Use `irq callback` for the same two measurements on deferred callbacks.
 Deadline lateness covers every callback, including direct dispatch.
 IRQ latency covers only callbacks with a matching timer timestamp.
 
-During this command the boot core timestamps every local timer interrupt,
+During `irq callback` the boot core timestamps every local timer interrupt,
 including interrupts during foreground work. It retains the latest stamp
 and its sequence number. Each arm records the timer IRQ count. Each callback
 falls into exactly one group.
@@ -590,7 +637,7 @@ A transfer completes only after the ring, endpoint and ticket match.
 
 | Area | During a wait | Limit |
 | --- | --- | --- |
-| Timer queues | Up to eight due callbacks per turn on each CPU | Earlier deadlines can require a walk. Use `irq callback` for dispatch latency on core 0 |
+| Timer queues | Up to eight due callbacks per turn on each CPU | Earlier deadlines can require a walk. Compare `irq callback` and `irq direct` on core 0 |
 | Workers | Explicit core selection, local alarms and reply interrupts | A missing reply still needs a bounded timeout |
 | NVMe | Two groups of up to four reads can complete out of order | An ordered writer or EFI request needs exclusive access |
 | USB | Drain up to 32 events per host per pass. Rotate one topology action across hosts, slots and ports | One action can include multiple serial control transfers. Only confirmed Disable Slot releases pages |

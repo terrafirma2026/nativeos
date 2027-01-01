@@ -5,17 +5,20 @@ extern int ws_ready(void);
 extern void ws_save_begin(void),ws_save_end(void);
 typedef struct {
     NativeTimer timer;
-    unsigned dirty,due,retries,frequency,sequence,power_error;
+    unsigned dirty;
+    volatile unsigned due;
+    unsigned retries,frequency,sequence,power_error;
     uint64_t confirm_until;
 } PendingSettings;
 static PendingSettings pending_settings;
-static void settings_wake(NativeTimer *t,uint64_t late){
+static TIMER_IRQ_FN void settings_wake(NativeTimer *t,uint64_t late){
     (void)t;(void)late;
     pending_settings.due=1;
 }
 static void settings_changed_later(void){
     pending_settings.dirty=1;pending_settings.retries=0;
     pending_settings.timer.fire=settings_wake;
+    pending_settings.timer.mode=TIMER_DIRECT;
     if(!pending_settings.due)timer_after_ms(250,&pending_settings.timer);
 }
 #ifndef BOARD_DISPLAY_ADAPTER

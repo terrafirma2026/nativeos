@@ -102,5 +102,13 @@ int main(void){
         assert(!worker_step(page)&&now==due);
     }
     puts("PASS APs stay awake on pending deadlines, park only after jobs and timers drain");
+    local->stop=(NativeTimer){.mode=TIMER_DIRECT,.fire=end_benchmark};
+    local->expired=0;
+    assert(queue_set(&local->queue,now,now+2,&local->stop));
+    worker_timer_irq(page);assert(!local->expired);
+    worker_timer_irq(page);assert(local->expired&&local->stop.delivered);
+    local->expired=0;
+    assert(!worker_step(page)&&!local->expired&&!local->queue.direct);
+    puts("PASS worker IRQ expiry before foreground, no replay");
     puts("PASS independent worker job lifecycle, FIR reference, timing and auto-stop");
 }

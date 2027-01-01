@@ -103,14 +103,14 @@ static void report_distribution(Report *r,const uint64_t *stats,uint64_t rate){
     SAY(" | max ");report_interval(r,stats[2],rate);ENDL();
 }
 static void report_timing(Report *r,const uint64_t *v,unsigned mode){
-    if(mode==4||mode==8){
-        if(mode==8){
-            SAY("Callbacks ");DEC(v[1]);SAY(" | paired ");DEC(v[2]);SAY(" | direct ");DEC(v[6]);
+    if(mode==4||mode==8||mode==10){
+        if(mode==8||mode==10){
+            SAY("Callbacks ");DEC(v[1]);SAY(" | paired ");DEC(v[2]);SAY(mode==10?" | foreground ":" | direct ");DEC(v[6]);
             SAY(" | early ");DEC(v[7]);SAY(" | unstamped ");DEC(v[8]);SAY(" | missed periods ");DEC(v[11]);ENDL();
             SAY("Deadline to callback | ");DEC(v[13]);SAY(" samples | ");report_distribution(r,v+14,v[0]);
         }
         if(!v[2]){SAY("No matching timer IRQ timestamps.\r\n");return;}
-        SAY(mode==8?"Core 0 | timer IRQ to callback while awake | ":"Core 0 | timer IRQ to foreground while awake | ");DEC(v[2]);SAY(" samples in ");DEC(v[12]);SAY(" us\r\n");
+        SAY(mode==10?"Core 0 | timer IRQ to direct callback | ":mode==8?"Core 0 | timer IRQ to callback while awake | ":"Core 0 | timer IRQ to foreground while awake | ");DEC(v[2]);SAY(" samples in ");DEC(v[12]);SAY(" us\r\n");
         report_distribution(r,v+3,v[0]);
     }else{
         uint64_t us=report_ns(v[1],v[0])/1000;
