@@ -24,8 +24,8 @@ The [registry test](../../tests/usb/device_registry_test.c) covers multiple cont
 ## Register a function
 
 1. Check the port's `caps`. Bits 1 through 15 of `in` and `out` indicate available endpoint numbers. Check `types & (1u << USB_PIPE_BULK)` for bulk support and the corresponding bit for interrupt or isochronous data. Check `tx_fifos`, `fifo_words` and `max_control` too.
-2. Build a `UsbDeviceProfile` with an assigned vendor and product ID in its 18-byte device descriptor. Supply `count` complete configuration trees in `full` and, for a high-speed port, `high`. Match configuration values and interface counts by array index. Keep the trees and callback context alive and immutable while connected.
-3. Supply a dedicated DMA arena aligned to 64 bytes. Reserve the largest service payload for each endpoint address across all configurations and speeds, rounded up to 64 bytes per address. IN and OUT have separate buffers. Use low RAM below 1 GiB on Pi 4. On Orange Pi 5 Plus, allocate from the ARM DMA pool. The port copies the profile structure and retains the pointers.
+2. Build a `UsbDeviceProfile` with an assigned vendor and product ID in its 18-byte device descriptor. Supply `count` complete configuration trees in `full` and, for a high-speed port, `high`. For SuperSpeed, add matching `super` trees with a six-byte companion descriptor immediately after each endpoint. Match configuration values and interface counts by array index. Controllers without `caps.super_speed` ignore these extra trees. Keep the trees and callback context alive and immutable while connected.
+3. Supply a dedicated DMA arena aligned to 64 bytes. Reserve the largest service payload for each endpoint address across all configurations and speeds, rounded up to 64 bytes per address. Round OUT payloads up to a whole packet first. IN and OUT have separate buffers. Use low RAM below 1 GiB on Pi 4. On Orange Pi 5 Plus, allocate from the ARM DMA pool. The port copies the profile structure and retains the pointers.
 4. Call `port->configure(&profile)` while disconnected, then `port->connect(1)`. A one means accepted. On DWC3, connection completes asynchronously. The host selects the configuration. Only declared endpoints in the selected alternate settings open. Configuration zero closes them all.
 
 Selecting a configuration activates each interface's default alternate. A later `SET_INTERFACE` changes only that interface. DWC2 blocks new submissions on affected endpoints and holds the control status stage until their DMA and IN FIFO flushes finish. Other interfaces can continue to transfer. A new SETUP cancels the pending control change. Stops already requested still complete.
@@ -46,7 +46,7 @@ static int send_packet(UsbDevicePort *port, const void *src, unsigned size) {
 }
 ```
 
-Call `submit(out_address, ep->payload)` to arm a receive. After a successful submission the controller owns the buffer until completion, confirmed cancellation, reset or detach. Use `ep->size` for a single packet and `ep->payload` for a full periodic service interval. The endpoint buffer also holds one bulk packet.
+Call `submit(out_address, usb_device_capacity(ep, out_address))` to arm a receive. After a successful submission the controller owns the buffer until completion, confirmed cancellation, reset or detach. Use `ep->size` for a single packet and `ep->payload` for a full periodic service interval. The endpoint buffer also holds one bulk packet.
 
 ## Queue DMA transfers
 
@@ -64,7 +64,7 @@ Use `port->enqueue(address, &request)` for a stream. Each endpoint direction has
 | `USB_DEV_COMPLETE` | Endpoint address | Actual bytes |
 | `USB_DEV_CANCELLED` | Endpoint address | 0 |
 | `USB_DEV_HALT` | Endpoint address | Halted flag |
-| `USB_DEV_SPEED` | 0 | High-speed flag |
+| `USB_DEV_SPEED` | 0 | 0 full speed, 1 high speed, 2 SuperSpeed |
 | `USB_DEV_ERROR` | Endpoint address, or 0 for controller failure | 0 |
 | `USB_DEV_RESET`, `USB_DEV_DETACH` | 0 | 0 |
 | `USB_DEV_SUSPEND`, `USB_DEV_RESUME` | 0 | 0 |
@@ -83,12 +83,18 @@ DWC2 currently supports EP0 at 64 bytes, up to 896 bytes of callback data, 16 in
 
 The [register tests](../../tests/usb/dwc2_test.c) simulate both device mode and boot-keyboard host mode. They cover interrupted control transfers, concurrent stops and timer deadlines. Physical enumeration, throughput and isochronous timing still need a Pi and an external host.
 
-[Orange Pi 5 Plus DWC3](dwc3/discover.h) requires a firmware-selected device role with VBUS present at discovery and connection. It supports USB 2 full and high speed, EP0 at 64 bytes, configuration trees and control payloads up to 2,048 bytes, bulk, single-transaction interrupt transfers and host-authorized remote wake. It reserves one DMA page for events, transfer descriptors and control data.
+[Orange Pi 5 Plus DWC3](dwc3/discover.h) requires a firmware-selected device role with VBUS present at discovery and connection. It supports control, bulk, interrupt and isochronous transfers. EP0 uses 64 bytes at full and high speed and 512 bytes at SuperSpeed. Control payloads and configuration trees can each reach 2,048 bytes. It reserves one DMA page for events, transfer descriptors and control data.
+
+### SuperSpeed
+
+DWC3 offers 5 Gbit/s signalling when firmware leaves the SuperSpeed PHY active, the device tree allows it and the profile supplies `super`. The host and device share the [endpoint and companion decoder](transfer.h). The device engine generates the BOS and speed-specific device descriptors. Use `port->super` for the negotiated speed. A USB 2 connection selects the matching full- or high-speed tree.
+
+Bulk and periodic endpoints can declare bursts of up to 16 packets. Isochronous endpoints can request up to three bursts per interval. For a 1,025-byte OUT interval with 1,024-byte packets, arm 2,048 bytes of DMA space. The driver reports an error if the host sends more than 1,025 bytes. Bulk stream IDs, U1/U2 entry and SuperSpeed function wake are unsupported. Remote wake applies to USB 2 only.
 
 ### DWC3 isochronous streams
 
-Declare bandwidth on a nonzero alternate setting. DWC3 accepts `bInterval` from 1 to 14 and up to three transactions per high-speed interval. Use `caps.iso_transactions` and `caps.iso_interval` when set. Zero selects the general transaction count and the USB 2 interval limit, respectively. For OUT, reserve the whole `ep->payload` even when short packets are expected. For IN, queue the actual length.
+Declare bandwidth on a nonzero alternate setting. DWC3 accepts `bInterval` from 1 to 14 and up to three transactions per high-speed interval. Use `caps.iso_transactions` and `caps.iso_interval` when set. Zero selects the general transaction count and the USB 2 interval limit, respectively. For OUT, reserve the whole receive capacity even when short packets are expected. For IN, queue the actual length.
 
 An isochronous profile reserves one additional DMA page for all directions. Each direction can stage six requests from its queue. The controller starts on a host timing event and consumes one request per interval. Queue ahead to keep it running. If an interval is missed, the driver stops that direction before returning its buffers. Requeue after all callbacks arrive.
 
-The [register model](../../tests/usb/dwc3_test.c) runs on the host and [in ARM64 QEMU](../../tests/usb/dwc3.sh). It covers both speeds, concurrent streams, remote wake, reset and fault recovery. This tests the driver logic. It cannot establish physical throughput, frame accuracy or electrical behavior. SuperSpeed and live role switching remain unsupported.
+The [register model](../../tests/usb/dwc3_test.c) runs on the host and [in ARM64 QEMU](../../tests/usb/dwc3.sh). It covers all three speeds, concurrent streams, remote wake, reset and fault recovery. This tests the driver logic. It cannot establish physical throughput, frame accuracy or electrical behavior. Firmware selects the role at boot. Live role switching remains unsupported.

@@ -53,17 +53,19 @@ static void d3_command(unsigned n,unsigned cmd,unsigned a,unsigned b){
     else d3_command_done(0);
 }
 static void d3_config_ep(unsigned n){
-    unsigned size=64,type=0,interval=0;
+    unsigned size=d3.mps,type=0,interval=0,attr=0;
     if(n>=2){
         UsbDeviceEndpoint *ep=&d3f.ep[d3_slot(n)];
         type=ep->type;size=ep->size;
+        if(d3f.port.super)attr=(unsigned)ep->burst<<22;
         if(type==USB_PIPE_INTERRUPT||type==USB_PIPE_ISO)interval=ep->interval>14?13:ep->interval-1;
         if(type==USB_PIPE_ISO)memset(&d3.stream[d3_slot(n)],0,sizeof *d3.stream);
     }
+    if(n<2&&d3.phase==D3_LIVE)attr=1u<<31; // modify without resetting EP0
     unsigned events=256; // XferComplete
     if(n<2||type==USB_PIPE_ISO)events|=1024; // XferNotReady
     if(type==USB_PIPE_ISO)events|=512; // XferInProgress for each service interval
-    d3_command(n,D3_CONFIG,(type<<1)|(size<<3)|((n&1?n/2:0)<<17),
+    d3_command(n,D3_CONFIG,attr|(type<<1)|(size<<3)|((n&1?n/2:0)<<17),
                (n<<25)|(interval<<16)|events);
 }
 static volatile D3Trb *d3_trb(unsigned n){
@@ -89,7 +91,9 @@ static void d3_prepare(void){
     d3_write(D3_EVENT,(uintptr_t)d3.page);
     d3_write(D3_EVENT+4,(uintptr_t)d3.page>>32);
     d3_write(D3_SIZE,D3_RING);
-    d3_write(D3_CFG,d3_read(D3_CFG)&~0x3ffu); // high speed, address zero
+    d3.mps=d3f.profile.super?512:64;
+    // Keep USB2 LPM disabled, in line with the advertised BOS.
+    d3_write(D3_CFG,(d3_read(D3_CFG)&~(0x3ffu|(1u<<22)))|(d3f.profile.super?4:0));
     d3_write(D3_EVENTS,0xa57); // disconnect, reset, speed, wake, suspend, error, overflow
 }
 static void d3_boot(void){

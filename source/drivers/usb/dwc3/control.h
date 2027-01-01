@@ -15,17 +15,17 @@ static void d3_request(void){
         if(bytes>sizeof d3.page->control){d3.stage=D3_REJECT;return;}
         if(d3f.reply!=data)memcpy(data,d3f.reply,bytes);
         if(d3f.other&&bytes>=2)data[1]=7;
-        d3.zlp=bytes&&bytes<s->length&&!(bytes&63);
+        d3.zlp=bytes&&bytes<s->length&&!(bytes&(d3.mps-1));
         d3.stage=D3_DATA;d3.dir=1;d3.length=bytes;
     }else d3.stage=D3_WAIT;
 }
 static void d3_control_done(unsigned n,unsigned residue){
     if(d3.stage==D3_SETUP){
         int out=usb_decode_setup(&d3f,d3.page->control);
-        d3.zlp=d3.status=0;
+        d3.zlp=0;
         if(residue||out<0)d3.stage=D3_REJECT;
         else if(out){
-            d3.stage=D3_DATA;d3.dir=0;d3.length=(out+63)&~63u;
+            d3.stage=D3_DATA;d3.dir=0;d3.length=(out+d3.mps-1)&~(d3.mps-1);
         }else d3_request();
     }else if(d3.stage==D3_DATA){
         if(residue>d3.length||d3.length-residue!=(n?d3.length:d3f.setup.length))d3.stage=D3_REJECT;

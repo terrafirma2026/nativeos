@@ -39,6 +39,33 @@ static inline int usb_payload(const uint8_t *p,int high,unsigned alt,unsigned li
     if(n>1024||(m>1&&interval!=1)||(m==2&&n<513)||(m==3&&n<683))return -1;
     return n*m;
 }
+// Shared host/peripheral SuperSpeed descriptor pair. The caller checks
+// the enclosing interface. Streams require an explicit backend opt-in.
+typedef struct {unsigned packet,burst,mult,payload,interval;} UsbEndpointPlan;
+static inline int usb_super_plan(UsbEndpointPlan *plan,const uint8_t *p,unsigned n,unsigned alt){
+    if(n<7||p[0]<7||p[0]>n||p[1]!=5||!usb_valid_ep(p[2]))return 0;
+    unsigned kind=p[3]&3,w=usb_word(p+4);
+    *plan=(UsbEndpointPlan){.packet=w};
+    if(n-p[0]<6||!kind||w>1024)return 0;
+    const uint8_t *c=p+p[0];
+    if(c[0]!=6||c[1]!=48||c[2]>15)return 0;
+    plan->burst=c[2];
+    unsigned bytes=usb_word(c+4);
+    if(kind==USB_PIPE_BULK){
+        if(w!=1024||p[3]!=2||c[3]>16||bytes)return 0;
+        plan->payload=w;
+    }else{
+        if(!p[6]||p[6]>16)return 0;
+        if(kind==USB_PIPE_ISO){
+            if((p[3]&192)||(p[3]&48)==48||c[3]>2)return 0;
+            if(!alt)return !w&&!bytes&&!c[2]&&!c[3];
+            plan->mult=c[3];
+        }else if(p[3]!=3||c[3]||(!alt&&(w>64||c[2])))return 0;
+        if(!bytes||bytes>w*(c[2]+1)*(plan->mult+1))return 0;
+        plan->payload=bytes;
+    }
+    return 1;
+}
 enum UsbDeviceEvent {
     USB_DEV_RESET, USB_DEV_SPEED, USB_DEV_CONFIG, USB_DEV_INTERFACE,
     USB_DEV_COMPLETE, USB_DEV_CANCELLED, USB_DEV_ERROR, USB_DEV_HALT,

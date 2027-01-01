@@ -1,4 +1,4 @@
-// Portable USB 2.0 request engine. The controller owns packet DMA and status stages.
+// Shared USB 2 and SuperSpeed request engine. The controller owns packet DMA and status stages.
 #pragma once
 #include "device.h"
 #include "../interfaces.h"
@@ -28,7 +28,7 @@ static inline void usb_identity_start(UsbFunction *f,unsigned vid,unsigned pid){
     static const UsbDescriptor tree={cfg,sizeof cfg};
     uint8_t id[]={18,1,0,2,0,0,0,64,vid,vid>>8,pid,pid>>8,0,1,0,0,0,1};
     memcpy(f->identity,id,sizeof id);
-    UsbDeviceProfile profile={.device=f->identity,.full=&tree,.high=&tree,.count=1};
+    UsbDeviceProfile profile={.device=f->identity,.full=&tree,.high=&tree,.super=&tree,.count=1};
     if(f->port.configure(&profile))f->port.connect(1);
 }
 static inline unsigned usb_slot(unsigned a){return (a&15)+(a&128?0:16);}
@@ -46,16 +46,17 @@ static inline int usb_device_accept(UsbFunction *f,unsigned i,UsbTransfer *r,uns
     UsbDeviceEndpoint *ep=&f->ep[i];
     const UsbDeviceCaps *caps=&f->port.caps;
     UsbQueue *q=&f->queue[i];
+    unsigned capacity=usb_device_capacity(ep,usb_address(i));
     if(ep->halted||!ep->size||bytes>caps->max_bytes||bytes>caps->max_packets*ep->size||
-       (i>=16&&(!bytes||bytes%ep->size))||(bytes>ep->payload&&(!r||ep->type!=USB_PIPE_BULK)))return 0;
+       (i>=16&&(!bytes||bytes%ep->size))||(bytes>capacity&&(!r||ep->type!=USB_PIPE_BULK)))return 0;
     if(!r)return !ep->busy&&!q->first;
     return (!ep->busy||q->head)&&usb_queue_push(q,r);
 }
 // Reserve the largest packet for each endpoint across speeds and alternate settings.
 // Interfaces may share an address only across alternate settings of the same interface.
-static int usb_tree(const UsbDeviceCaps *c,UsbDescriptor tree,int high,uint16_t *need){
+static int usb_tree(const UsbDeviceCaps *c,UsbDescriptor tree,unsigned speed,uint16_t *need){
     const uint8_t *p=tree.data;
-    if(!usb_config_header(p,tree.size)||p[4]>16||((p[7]&32)&&!c->remote_wake))return 0;
+    if(!usb_config_header(p,tree.size)||p[4]>16||((p[7]&32)&&(speed==4||!c->remote_wake)))return 0;
     const uint8_t *end=p+tree.size;
     unsigned available=(unsigned)c->out<<16|c->in;
     unsigned interfaces=p[4],iface=0,alt=0,left=0,seen=0,defaults=0,alts[16]={0};
@@ -76,14 +77,22 @@ static int usb_tree(const UsbDeviceCaps *c,UsbDescriptor tree,int high,uint16_t 
                 if(c->iso_interval&&p[6]>c->iso_interval)return 0;
                 if(c->iso_transactions)limit=c->iso_transactions;
             }
-            int n=usb_payload(p,high,alt,limit);
+            int n;
+            if(speed==4){
+                UsbEndpointPlan plan;
+                if(!usb_super_plan(&plan,p,end-p,alt))return 0;
+                if(type==USB_PIPE_BULK&&p[p[0]+3])return 0; // no stream IDs
+                n=plan.payload;
+                if(n&&!(p[2]&128))n=(n+plan.packet-1)/plan.packet*plan.packet;
+            }else n=usb_payload(p,speed==3,alt,limit);
             if(n<0||(unsigned)n>c->max_bytes||!(c->types&(1u<<type)))return 0;
             if(n)types|=1u<<type;
             unsigned i=usb_slot(p[2]),bit=1u<<i;
             if(!(available&bit)||(seen&bit)||(owner[i]&&owner[i]!=iface+1))return 0;
             seen|=bit;owner[i]=iface+1;left--;
             if(need[i]<n)need[i]=n;
-        }else if(p[1]==1||p[1]==2||p[1]==7)return 0;
+            if(speed==4)p+=p[0]; // loop increment consumes the validated companion
+        }else if(p[1]==1||p[1]==2||p[1]==7||p[1]==48||p[1]==49)return 0;
     }
     return !left&&defaults==(1u<<interfaces)-1?types:0;
 }
@@ -96,16 +105,20 @@ static unsigned usb_requirements(const UsbDeviceCaps *c,const UsbDeviceProfile *
     UsbInterfaces values={0};
     unsigned types=0;
     for(unsigned k=0;k<p->count;k++){
-        unsigned full=usb_tree(c,p->full[k],0,need);
+        unsigned full=usb_tree(c,p->full[k],1,need);
         if(!full)return 0;
         types|=full;
         const uint8_t *a=p->full[k].data;
         if(usb_has(&values,a[5]))return 0;
         usb_mark(&values,a[5]);
         if(!c->high_speed)continue;
-        unsigned high=usb_tree(c,p->high[k],1,need);
+        unsigned high=usb_tree(c,p->high[k],3,need);
         if(!high||a[5]!=p->high[k].data[5]||a[4]!=p->high[k].data[4])return 0;
         types|=high;
+        if(!c->super_speed||!p->super)continue;
+        unsigned super=usb_tree(c,p->super[k],4,need);
+        if(!super||a[5]!=p->super[k].data[5]||a[4]!=p->super[k].data[4])return 0;
+        types|=super;
     }
     return types;
 }
@@ -118,6 +131,7 @@ static unsigned usb_arena_bytes(const uint16_t *need){
 }
 static void usb_bind_profile(UsbFunction *f,const UsbDeviceProfile *p,const uint16_t *need){
     f->profile=*p;
+    if(!f->port.caps.super_speed)f->profile.super=NULL;
     unsigned offset=0;
     for(unsigned i=1;i<32;i++){
         f->ep[i]=(UsbDeviceEndpoint){0};
@@ -133,11 +147,13 @@ static unsigned usb_affected(const UsbFunction *f,unsigned mask){
 static int usb_decode_setup(UsbFunction *f,const uint8_t *p){
     f->setup=(UsbSetup){p[0],p[1],usb_word(p+2),usb_word(p+4),usb_word(p+6)};
     if((p[0]&128)||!f->setup.length)return 0;
+    if(!p[0]&&p[1]==0x30&&f->port.super&&f->port.address&&
+       !f->setup.value&&!f->setup.index&&f->setup.length==6)return 6; // SET_SEL
     if((!(p[0]&0x60)&&p[1]!=7)||!f->profile.control||f->setup.length>f->port.caps.max_control)return -1;
     return f->setup.length;
 }
 static const uint8_t *usb_device_config(const UsbFunction *f,unsigned value){
-    const UsbDescriptor *list=f->port.high?f->profile.high:f->profile.full;
+    const UsbDescriptor *list=f->port.super?f->profile.super:f->port.high?f->profile.high:f->profile.full;
     for(unsigned i=0;i<f->profile.count;i++)if(list[i].data[5]==value)return list[i].data;
     return 0;
 }
@@ -166,8 +182,15 @@ static unsigned usb_select(UsbFunction *f){
         *mask|=1u<<i;opened|=1u<<i;
         UsbDeviceEndpoint *ep=&f->ep[i];
         ep->type=p[3]&3;ep->interval=p[6];ep->size=w&2047;
-        ep->transactions=1+(w>>11);
-        ep->payload=ep->size*ep->transactions;
+        if(f->port.super){
+            const uint8_t *comp=p+p[0];
+            ep->burst=comp[2];
+            ep->transactions=(1+ep->burst)*(1+comp[3]);
+            ep->payload=ep->type==USB_PIPE_BULK?ep->size:usb_word(comp+4);
+        }else{
+            ep->transactions=1+(w>>11);
+            ep->payload=ep->size*ep->transactions;
+        }
     }
     return opened;
 }
@@ -183,15 +206,31 @@ static int usb_request(UsbFunction *f,uint8_t *data){
     switch(r){
     case 0x0680: // GET_DESCRIPTOR
         if(!n)return -1;
-        if(v==0x100&&!x){f->reply=p->device;return 18;}
-        if(v==0x600&&!x&&d->caps.high_speed){
+        if(v==0x100&&!x){
+            if(!p->super)f->reply=p->device;
+            else{
+                memcpy(data,p->device,18);
+                data[2]=d->super?0:0x10;data[3]=d->super?3:2;
+                data[7]=d->super?9:64;
+            }
+            return 18;
+        }
+        if(v==0x0f00&&!x&&p->super){
+            // USB 2 extension plus 5 Gbit/s capability. This controller
+            // advertises full/high/super, no U1/U2 entry or latency messages.
+            static const uint8_t bos[]={5,15,22,0,2, 7,16,2,0,0,0,0,
+                                        10,16,3,0,14,0,1,0,0,0};
+            f->reply=bos;return sizeof bos;
+        }
+        if(v==0x600&&!x&&d->caps.high_speed&&!d->super){
             memcpy(data,p->device,8);data[0]=10;data[1]=6;data[8]=p->count;data[9]=0;
+            if(p->super){data[2]=0x10;data[3]=2;}
             return 10;
         }
         if((v>>8)==2||(v>>8)==7){
             f->other=(v>>8)==7;
-            if(x||(v&255)>=p->count||(f->other&&!d->caps.high_speed))return -1;
-            UsbDescriptor tree=(d->high!=f->other?p->high:p->full)[v&255];
+            if(x||(v&255)>=p->count||(f->other&&(d->super||!d->caps.high_speed)))return -1;
+            UsbDescriptor tree=(d->super?p->super:d->high!=f->other?p->high:p->full)[v&255];
             f->reply=tree.data;return tree.size;
         }
         if((v>>8)==1||(v>>8)==6)return -1;
@@ -205,6 +244,12 @@ static int usb_request(UsbFunction *f,uint8_t *data){
     case 0x0c82: // SYNCH_FRAME needs the function's pattern start frame
         if(!active||ep->type!=USB_PIPE_ISO||v||n!=2)return -1;
         break;
+    case 0x3000: // SET_SEL. No periodic link exit is requested with U1/U2 off.
+        if(!d->super||!d->address||v||x||n!=6)return -1;
+        memcpy(d->sel,data,6);return 0;
+    case 0x3100: // SET_ISOCH_DELAY
+        if(!d->super||x||n)return -1;
+        d->isoch_delay=v;return 0;
     case 0x0500:
         if(v>127||x||n||d->configured)return -1;
         d->address=v;return 0;
@@ -218,10 +263,14 @@ static int usb_request(UsbFunction *f,uint8_t *data){
         data[0]=d->configured;return 1;
     case 0x0080:case 0x0081:case 0x0082:
         if(!d->address||v||n!=2||(r==128&&x)||(r==129&&!iface)||(r==130&&x&&x!=128&&!active))return -1;
-        data[0]=r==128?((f->config?f->config:p->full[0].data)[7]>>6&1)|(d->wakeup<<1):
+        data[0]=r==128?((f->config?f->config:(d->super?p->super:p->full)[0].data)[7]>>6&1)|(d->wakeup<<1):
                 r==130&&active?ep->halted:0;
         data[1]=0;return 2;
     case 0x0100:case 0x0300:
+        if(d->super){
+            // This target leaves both link power states disabled.
+            return s->request==1&&(v==48||v==49)&&!x&&!n&&d->configured?0:-1;
+        }
         if(s->request==3&&v==2&&d->high&&!n&&!(x&255)&&(x>>8)>=1&&(x>>8)<=5){
             f->test=x>>8;return 0; // controller enters test mode after IN status
         }

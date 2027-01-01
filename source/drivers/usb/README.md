@@ -21,7 +21,7 @@ OHCI uses a hardware periodic list and reports completions through interrupts. I
 
 ## Transfers
 
-[transfer.h](transfer.h) defines the wire types, USB 2.0 payload checks and caller-owned queues. Each endpoint direction has its own FIFO. Submission and detaching an entire stopped chain take constant time. There is no software queue depth limit. RAM, DMA addressing and the controller's physical ring or FIFO still constrain active transfers.
+[transfer.h](transfer.h) defines the wire types, USB 2 payload checks, the shared SuperSpeed companion decoder and caller-owned queues. Each endpoint direction has its own FIFO. Submission and detaching an entire stopped chain take constant time. There is no software queue depth limit. RAM, DMA addressing and the controller's physical ring or FIFO still constrain active transfers.
 
 1. Zero-initialize a `UsbTransfer`. Set `data`, `bytes`, `done` and optionally `context`. Supply storage accessible to the selected controller.
 2. Submit once. A successful submission hands the request and its buffer to that controller. The next request can start before the previous callback runs.

@@ -1,6 +1,6 @@
 // Match the live role before handing each controller to a single engine.
 enum { D3_HOST=1,D3_DEVICE=2 };
-static struct {uintptr_t base,vbus;unsigned irq,slot,in,out;uint16_t vid,pid;} d3_port;
+static struct {uintptr_t base,vbus;unsigned irq,slot,in,out;uint16_t vid,pid;uint8_t super;} d3_port;
 Device hosts[USB_PORTS];
 unsigned host_count,host_first;
 #include "../xhci/arm_irq.h"
@@ -25,6 +25,11 @@ static unsigned dwc3_role(const void *dt,int n,uintptr_t base,unsigned irq,uint6
        (read32(base+0xc704)&0xc0000000)||!(read32(base+0xc70c)&(1u<<22))||
        (read32(base+0xc408)&65535)||read32(base+0xc40c)||read32(base+0xc720))return 0;
     d3_port.in=in;d3_port.out=total-in;
+    // USB-C can operate with only the USB2 wires. Respect the firmware
+    // speed ceiling and an unavailable PIPE without dropping that port.
+    d3_port.super=((p&3)==1||(p&3)==2)&&!(read32(base+0xc2c0)&(1u<<17))&&
+        (!fdt_getprop(dt,n,"maximum-speed",NULL)||match(dt,n,"maximum-speed","super-speed")||
+         match(dt,n,"maximum-speed","super-speed-plus"));
     return D3_DEVICE;
 }
 #else

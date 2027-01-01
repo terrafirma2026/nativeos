@@ -1,4 +1,4 @@
-// One USB2 function on the ARM board's dual-role DWC3. The shared engine
+// One USB function on the ARM board's dual-role DWC3. The shared engine
 // owns descriptors and queues. Only this backend sees physical endpoints.
 #pragma once
 #include "../device/device_control.h"
@@ -39,7 +39,7 @@ static struct D3Controller {
     volatile unsigned irq;
     unsigned phase,head,boot,cmd,phys,stage,dir,length,status;
     unsigned active,ready,stop,changing,opening,resources,stall,halt,enabled;
-    unsigned allocating,applying,zlp,reset;
+    unsigned allocating,applying,zlp,reset,modify,setup_pending,mps;
     unsigned direct[32];
     uint8_t index[32],routed,failed,kick;
 } d3;
@@ -47,7 +47,7 @@ static unsigned d3_read(unsigned r){return read32(d3_port.base+r);}
 static void d3_write(unsigned r,unsigned v){write32(d3_port.base+r,v);}
 static unsigned d3_phys(unsigned i){return usb_dci(usb_address(i));}
 static unsigned d3_slot(unsigned n){return usb_slot(usb_address_from_dci(n));}
-static unsigned d3_frame(void){return d3_read(D3_STATUS)>>(d3f.port.high?6:3)&2047;}
+static unsigned d3_frame(void){return d3_read(D3_STATUS)>>((d3f.port.high||d3f.port.super)?6:3)&2047;}
 static const UsbDeviceEndpoint *d3_endpoint(unsigned a){
     unsigned i=usb_slot(a);
     if(d3.phase!=D3_LIVE||!usb_valid_ep(a)||!(d3.active&(1u<<i)))return 0;
@@ -67,7 +67,8 @@ static int d3_configure(const UsbDeviceProfile *p){
     unsigned types=usb_requirements(&d3f.port.caps,p,need);
     if(!types)return 0;
     for(unsigned i=0;i<p->count;i++)
-        if(p->full[i].size>sizeof d3.page->control||p->high[i].size>sizeof d3.page->control)return 0;
+        if(p->full[i].size>sizeof d3.page->control||p->high[i].size>sizeof d3.page->control||
+           (d3f.port.caps.super_speed&&p->super&&p->super[i].size>sizeof d3.page->control))return 0;
     unsigned bytes=usb_arena_bytes(need);
     if(bytes&&(bytes>p->bytes||!d3_buffer(p->arena,p->bytes)))return 0;
     if(types&(1u<<USB_PIPE_ISO)){
@@ -87,7 +88,7 @@ static int d3_offer(unsigned a,UsbTransfer *r,unsigned bytes){
     unsigned i=usb_slot(a),bit=1u<<i;
     const UsbDeviceEndpoint *ep=d3_endpoint(a);
     if(!ep||d3f.port.suspended||((d3.stop|d3.changing|d3.stall)&bit))return 0;
-    if(i>=16&&ep->type==USB_PIPE_ISO&&bytes!=ep->payload)return 0;
+    if(i>=16&&ep->type==USB_PIPE_ISO&&bytes!=usb_device_capacity(ep,a))return 0;
     if(!usb_device_accept(&d3f,i,r,bytes))return 0;
     if(!r)d3.direct[i]=bytes;
     if(!d3f.ep[i].busy||d3f.ep[i].type==USB_PIPE_ISO){
@@ -167,13 +168,14 @@ static void d3_detach(void){
     d3_write(D3_EVENT,0);d3_write(D3_EVENT+4,0);
     for(unsigned i=1;i<32;i++)d3_retire(i,USB_DEV_CANCELLED,0);
     d3f.port.address=d3f.port.configured=d3f.port.suspended=d3f.port.wakeup=d3f.port.high=0;
+    d3f.port.super=0;d3f.port.isoch_delay=0;memset(d3f.port.sel,0,sizeof d3f.port.sel);
     d3f.config=NULL;
     d3f.action=d3f.test=0;
     d3=(struct D3Controller){.phase=d3.phase==D3_FAULT?D3_FAULT:D3_IDLE,.page=d3.page,.stream=d3.stream};
     usb_notify(&d3f,USB_DEV_DETACH,0,0);
 }
 static int d3_wake(void){
-    if(d3.phase!=D3_LIVE||!usb_can_resume(&d3f.port,arm_ticks()-d3.sleep,hz)||!d3_session())return 0;
+    if(d3.phase!=D3_LIVE||d3f.port.super||!usb_can_resume(&d3f.port,arm_ticks()-d3.sleep,hz)||!d3_session())return 0;
     unsigned status=d3_read(D3_STATUS),ctl=d3_read(D3_CTL),events=d3_read(D3_EVENTS);
     // Only a suspended USB2 link may request recovery. The controller
     // times the signal. Link-change IRQ stays enabled until U0 or reset.
@@ -189,7 +191,7 @@ static void d3_attach(void){
     d3.phase=D3_IDLE;
     d3f.port=(UsbDevicePort){
         .caps={.in=(1u<<d3_port.in)-2,.out=(1u<<d3_port.out)-2,.tx_fifos=d3_port.in-1,
-               .high_speed=1,.remote_wake=1,.transactions=1,.max_control=sizeof d3.page->control,
+               .high_speed=1,.super_speed=d3_port.super,.remote_wake=1,.transactions=1,.max_control=sizeof d3.page->control,
                .iso_transactions=3,.iso_interval=14,.max_bytes=0xffffff,.max_packets=0x1fffff,
                .types=(1<<USB_PIPE_BULK)|(1<<USB_PIPE_INTERRUPT)|(1<<USB_PIPE_ISO)},
         .configure=d3_configure,.connect=d3_connect,.endpoint=d3_endpoint,

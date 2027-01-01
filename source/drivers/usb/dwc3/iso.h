@@ -2,13 +2,14 @@
 // intervals. Never restart the endpoint on each packet or on a timer.
 static unsigned d3_iso_frame(unsigned event,unsigned interval){
     unsigned step=1u<<(interval-1);
-    if(d3f.port.high){
+    unsigned micro=d3f.port.high||d3f.port.super;
+    if(micro){
         // XferNotReady supplies 16 bits. DSTS updates the lower 14 if
         // the first buffer arrived after the token, including rollover.
         unsigned now=d3_read(D3_STATUS)>>3&0x3fff;
         event+=(now-event)&0x3fff;
     }
-    unsigned lead=d3f.port.high?4:1;
+    unsigned lead=micro?4:1;
     return (event+lead+step-1)&~(step-1)&65535;
 }
 static void d3_iso_arm(unsigned i,unsigned n){
@@ -24,7 +25,7 @@ static void d3_iso_arm(unsigned i,unsigned n){
     while(s->used<D3_DEPTH&&(r||!s->used)){
         uintptr_t p=(uintptr_t)(r?r->data:ep->data);
         unsigned len=r?r->bytes:d3.direct[i];
-        unsigned multi=(len>ep->size)+(len>2u*ep->size);
+        unsigned multi=d3f.port.high?(len>ep->size)+(len>2u*ep->size):0;
         unsigned j=(s->head+s->used)%D3_DEPTH;
         volatile D3Trb *t=&s->trb[j];
         // One request per service interval. Publish HWO last because an
@@ -61,7 +62,8 @@ static void d3_iso_event(unsigned n,unsigned kind,unsigned status,unsigned frame
     unsigned residual=t->size&0xffffff;
     // A ring has no last TRB. Unexpected termination or a missed service
     // interval fails the head and cancels followers only after hardware stops.
-    if(kind==1||!s->used||(status&9)||(t->control&1)||(t->size>>28)||residual>len){
+    if(kind==1||!s->used||(status&9)||(t->control&1)||(t->size>>28)||
+       residual>len||len-residual>d3f.ep[i].payload){
         if(kind==1)d3.index[n]=0;
         d3.stop|=bit;d3.errors|=bit;
         return;

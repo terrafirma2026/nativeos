@@ -20,7 +20,6 @@ static int usb_interval(unsigned speed,unsigned b,unsigned *exp){
 }
 // Decode one endpoint and its adjacent SuperSpeed companion. A zero
 // payload is an inactive isochronous endpoint in the default alternate.
-typedef struct {unsigned packet,burst,mult,payload,interval;} UsbEndpointPlan;
 static inline int usb_endpoint_plan(UsbEndpointPlan *plan,const uint8_t *p,unsigned n,unsigned speed,unsigned alt){
     if(n<7||p[0]<7||p[0]>n||p[1]!=5||!usb_valid_ep(p[2])||!speed||speed>5||alt>255)return 0;
     unsigned kind=p[3]&3,w=usb_word(p+4);
@@ -31,26 +30,7 @@ static inline int usb_endpoint_plan(UsbEndpointPlan *plan,const uint8_t *p,unsig
         if(!bytes)return 1; // inactive alternate
         plan->payload=bytes;
         plan->burst=w>>11;
-    }else{
-        if(n-p[0]<6||!kind||w>1024)return 0;
-        const uint8_t *c=p+p[0];
-        if(c[0]!=6||c[1]!=48||c[2]>15)return 0;
-        plan->burst=c[2];
-        unsigned bytes=usb_word(c+4);
-        if(kind==USB_PIPE_BULK){
-            if(w!=1024||p[3]!=2||c[3]>16||bytes)return 0;
-            plan->payload=w;
-        }else{
-            if(!p[6]||p[6]>16)return 0;
-            if(kind==USB_PIPE_ISO){
-                if((p[3]&192)||(p[3]&48)==48||c[3]>2)return 0;
-                if(!alt)return !w&&!bytes&&!c[2]&&!c[3];
-                plan->mult=c[3];
-            }else if(p[3]!=3||c[3]||(!alt&&(w>64||c[2])))return 0;
-            if(!bytes||bytes>w*(c[2]+1)*(plan->mult+1))return 0;
-            plan->payload=bytes;
-        }
-    }
+    }else if(!usb_super_plan(plan,p,n,alt))return 0;
     if(kind==USB_PIPE_ISO)plan->interval=p[6]-1+(speed==1?3:0);
     if(kind==USB_PIPE_INTERRUPT&&!usb_interval(speed,p[6],&plan->interval))return 0;
     return plan->interval<=15;

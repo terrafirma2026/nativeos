@@ -19,7 +19,7 @@ __attribute__((noreturn)) void test_exit(unsigned code){
 #define assert(c) do{if(!(c)){semihost(4,"FAIL " #c "\n");test_exit(1);}}while(0)
 #define puts(s) semihost(4,s "\n")
 #endif
-static struct {uintptr_t base;unsigned irq,slot,in,out;uint16_t vid,pid;} d3_port={0x10000,252,1,4,4};
+static struct {uintptr_t base;unsigned irq,slot,in,out;uint16_t vid,pid;uint8_t super;} d3_port={0x10000,252,1,4,4};
 static struct {const char *driver;} arm_device[2];
 static uint64_t now,hz=1000000;
 static uint64_t arm_ticks(void){return now;}
@@ -39,7 +39,7 @@ static int arm_dma_window(const void *p,uint64_t bytes){
 }
 static int gic_route(unsigned id,int on){assert(id==252);if(deny)return 0;route=on;return 1;}
 static unsigned regs[0xca00/4],producer,command,waiting;
-static unsigned starts[32],updates[32],frames[32],cursor[32],epopts[32];
+static unsigned starts[32],updates[32],frames[32],cursor[32],epopts[32],cfg[32];
 #define REG(x) regs[(x)/4]
 static unsigned read32(uintptr_t a){assert(a>=d3_port.base&&a-d3_port.base<sizeof regs);return REG(a-d3_port.base);}
 static void write32(uintptr_t,unsigned);
@@ -55,7 +55,7 @@ static void write32(uintptr_t a,unsigned v){
     if(off>=D3_EP&&(off&15)==12){
         unsigned n=(off-D3_EP)/16,cmd=v&15;
         assert((v&D3_ACTIVE)&&!waiting);
-        if(cmd==D3_CONFIG)epopts[n]=REG(off-8);
+        if(cmd==D3_CONFIG){epopts[n]=REG(off-8);cfg[n]=REG(off-4);}
         if(cmd==D3_START){
             uintptr_t p=((uintptr_t)REG(off-4)<<32)|REG(off-8);
             unsigned i=d3_slot(n);
@@ -155,7 +155,7 @@ static void interval(unsigned n,UsbTransfer *r,unsigned residue,int missed){
     cursor[n]++;
     assert(t->control==(0xc61|(n&1?0:8)));
     unsigned size=d3f.ep[i].size;
-    assert((t->size>>24)==(r->bytes>size)+(r->bytes>2*size));
+    assert((t->size>>24)==(d3f.port.high?(r->bytes>size)+(r->bytes>2*size):0));
     assert((t->size&0xffffff)==r->bytes&&((uintptr_t)t->hi<<32|t->lo)==(uintptr_t)r->data);
     t->control&=~1u;t->size=residue|(missed?1u<<28:0);
     event((missed?8u<<12:0)|(2<<6)|(n<<1));
@@ -248,6 +248,99 @@ static void check_iso(UsbDevicePort *p,UsbDeviceProfile profile){
     interval(5,q,0,0);pump();assert(!q->queued&&aborted==10);
     assert(p->connect(0));now=d3.due;d3_service();
     puts("PASS DWC3 ISO full-speed interval alignment, reuse during END and deferred DMA page release");
+}
+static void super_test(UsbDevicePort *p,UsbDeviceProfile profile){
+    uint8_t ss[]={
+        9,2,101,0,1,1,0,128,0,
+        9,4,0,0,2,255,0,0,0,
+        7,5,129,2,0,4,0,6,48,7,0,0,0,
+        7,5,1,2,0,4,0,6,48,3,0,0,0,
+        9,4,0,1,2,255,0,0,0,
+        7,5,130,1,0,4,1,6,48,3,2,0,48,
+        7,5,2,1,0,4,1,6,48,1,0,1,4,
+        9,4,0,2,1,255,0,0,0,
+        7,5,131,3,0,4,2,6,48,1,0,20,5};
+    UsbDescriptor super={ss,sizeof ss};
+    profile.super=&super;profile.bytes=18432;
+    assert(p->caps.super_speed);
+    // Reject broken companions before the driver claims DMA or changes roles.
+    unsigned bad[][2]={{2,100},{5,2},{25,7},{26,49},{27,16},{28,1},{29,1},
+                       {60,0},{63,3},{65,49},{78,9},{98,1},{100,9}};
+    for(unsigned i=0;i<sizeof bad/sizeof *bad;i++){
+        unsigned off=bad[i][0],v=ss[off];
+        ss[off]=bad[i][1];assert(!p->configure(&profile));ss[off]=v;
+    }
+    profile.bytes=17727;assert(!p->configure(&profile));profile.bytes++;
+    assert(p->configure(&profile)&&p->connect(1));
+    now=d3.due;d3_service();
+    assert((REG(D3_CFG)&7)==4&&p->connected&&((cfg[0]>>3)&2047)==512);
+    // Host request is already in the ring before software sees ConnectDone.
+    REG(D3_STATUS)=4;event(0x101);event(0x201);
+    UsbSetup first={128,6,256,0,18};
+    memcpy(d3.page->control,&first,sizeof first);finish(0,0);
+    uint8_t *data=d3.page->control;
+    assert(p->super&&!p->high&&d3_trb(1)->size==18&&data[7]==9&&usb_word(data+2)==0x300);
+    assert((cfg[0]>>31)&&(cfg[1]>>31)&&((cfg[1]>>3)&2047)==512);
+    finish(1,0);status(0);
+    setup(128,6,0xf00,0,5);assert(d3_trb(1)->size==5&&data[4]==2);finish(1,0);status(0);
+    setup(128,6,0xf00,0,64);
+    assert(d3_trb(1)->size==22&&usb_word(data+2)==22&&usb_word(data+16)==14);
+    finish(1,0);status(0);
+    setup(128,6,512,0,512);
+    assert(d3_trb(1)->size==sizeof ss&&!memcmp(data,ss,sizeof ss));finish(1,0);status(0);
+    setup(128,6,0x600,0,10);assert(d3.stage==D3_SETUP);
+    setup(128,6,0x700,0,10);assert(d3.stage==D3_SETUP);
+    setup(0,5,9,0,0);status(1);
+    setup(0,0x30,0,0,6);assert(d3_trb(0)->size==512);
+    memset(data,21,6);finish(0,506);status(1);assert(p->sel[5]==21);
+    setup(0,0x31,510,0,0);status(1);assert(p->isoch_delay==510);
+    setup(0,9,1,0,0);status(1);
+    assert(p->configured==1&&((cfg[3]>>22)&15)==7&&((cfg[2]>>22)&15)==3);
+    assert(p->endpoint(129)->size==1024);
+    setup(0,1,48,0,0);status(1);
+    setup(0,3,48,0,0);assert(d3.stage==D3_SETUP);
+    setup(0,1,49,0,0);status(1);
+    assert(p->submit(129,1024));pump();finish(3,0);
+    puts("PASS SuperSpeed descriptor pairs, BOS, 512-byte EP0, early setup, SET_SEL and bulk bursts");
+    setup(1,11,1,0,0);status(1);
+    UsbPipe in=usb_device_pipe(p,130),out=usb_device_pipe(p,2);
+    assert(in.payload==12288&&out.payload==1025&&out.capacity==2048);
+    UsbTransfer tx={in.data,in.payload,periodic_done},rx={out.data,out.capacity,periodic_done};
+    unsigned before=total;
+    assert(usb_pipe_submit(&in,&tx)&&usb_pipe_submit(&out,&rx));
+    REG(D3_STATUS)=4|(209u<<3);assert(p->frame()==26);
+    token(5,209);token(4,209);pump();assert(frames[5]==213&&frames[4]==213);
+    interval(5,&tx,0,0);interval(4,&rx,1023,0);pump();
+    assert(total-before==12288+1025);
+    unsigned errors=failed;
+    assert(usb_pipe_submit(&out,&rx));token(4,212);pump();
+    interval(4,&rx,1022,0);pump(); // 1,026 wire bytes exceed the declared interval
+    assert(failed==errors+1&&total-before==12288+1025&&!rx.queued&&p->connected);
+    setup(1,11,2,0,0);status(1);
+    assert(!p->endpoint(130)&&p->endpoint(131)->payload==1300);
+    assert(!p->submit(131,1301)&&p->submit(131,1300));pump();finish(7,0);
+    puts("PASS SuperSpeed periodic IN/OUT, rounded DMA, interval payload, interrupt and ISO alternate");
+    // Keep the profile connected while the cable negotiates a different speed.
+    for(unsigned speed=0;speed<2;speed++){
+        event(0x101);REG(D3_STATUS)=speed;event(0x201);pump();
+        assert(!p->super&&p->high==!speed&&!p->isoch_delay&&!p->sel[5]);
+        assert(((cfg[0]>>3)&2047)==64&&((cfg[1]>>3)&2047)==64);
+        setup(128,6,256,0,64);assert(data[7]==64&&usb_word(data+2)==0x210);
+        finish(1,0);status(0);
+        setup(128,6,0x700,0,9);assert(data[1]==7);finish(1,0);status(0);
+        setup(0,5,1,0,0);status(1);setup(0,9,1,0,0);status(1);
+        assert(p->endpoint(1)->size==(speed?64:512)&&!p->endpoint(1)->burst);
+    }
+    // A status token can follow SET_ADDRESS in the very same batch.
+    event(0x101);REG(D3_STATUS)=4;event(0x201);
+    UsbSetup address={0,5,12,0,0};
+    memcpy(data,&address,sizeof address);
+    d3_trb(0)->control&=~1u;d3_trb(0)->size=0;
+    event(1<<6);event((2<<12)|(3<<6)|2);pump();
+    assert(p->super&&p->address==12&&d3.stage==D3_STATUS2&&d3.index[1]);
+    finish(1,0);
+    assert(p->connect(0));now=d3.due;d3_service();
+    puts("PASS SuperSpeed to high/full reconnect, qualifier policy and endpoint resizing");
 }
 int main(void){
     uint8_t id[]={18,1,0,2,0,0,0,64,1,0,1,0,0,1,0,0,0,1};
@@ -353,8 +446,10 @@ int main(void){
     // A failed stop cannot return caller buffers. Recreate a fresh controller.
     d3=(struct D3Controller){0};d3f=(UsbFunction){0};waiting=0;
     d3_port.vid=d3_port.pid=0;
-    page_count=0;d3_attach();p=usb_device_port();assert(p&&!route&&!d3.due&&!p->connect(1));
-    assert(p->configure(&profile));
+    page_count=0;d3_port.super=1;
+    d3_attach();p=usb_device_port();assert(p&&!route&&!d3.due&&!p->connect(1));
+    super_test(p,profile);
+    assert(p->configure(&profile)&&page_count==1);
     start(p);assert(p->enqueue(1,&a));pump();
     REG(D3_COUNT)=D3_RING+4;assert(d3_irq(252));d3_service();
     REG(D3_STATUS)=0;now=d3.due;d3_service();

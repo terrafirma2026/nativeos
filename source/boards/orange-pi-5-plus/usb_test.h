@@ -148,6 +148,10 @@ static void check_hosts(const void *dt){
     scan_usb(dt,1,3);
     assert(d3_session()&&d3_port.base==0xfc000000&&d3_port.irq==252&&d3_port.in==4&&d3_port.out==4);
     assert(d3_port.slot==arm_count+1&&hosts[0].bar[0]==0xfc400000);
+    assert(!d3_port.super);
+    p[0x14c/4]|=1;scan_usb(dt,1,3);assert(d3_port.super);
+    p[0x2c0/4]=1u<<17;scan_usb(dt,1,3);assert(d3_port.base&&!d3_port.super);
+    p[0x2c0/4]=0;
     usb_grf[0][0xc0/4]=128;
     p[0x110/4]=0x1000;scan_usb(dt,2,3);
     assert(!d3_port.base);
@@ -166,13 +170,14 @@ static void check_hosts(const void *dt){
     assert(!fdt_delprop(alt,n,"iommus"));
     assert(!fdt_setprop_string(alt,n,"dr_mode","peripheral"));
     scan_usb(alt,1,2);
+    assert(!fdt_setprop_string(alt,n,"maximum-speed","high-speed"));
     int chosen=fdt_path_offset(alt,"/chosen");
     if(chosen<0)chosen=fdt_add_subnode(alt,0,"chosen");
     assert(chosen>=0);
     usb_grf[0][0xc0/4]=64;p[0x110/4]=0x2000;
     fdt32_t id[]={cpu_to_fdt32(0x1234),cpu_to_fdt32(0x5678)};
     assert(!fdt_setprop(alt,chosen,"native,usb-identity",id,sizeof id));
-    scan_usb(alt,1,3);assert(d3_port.vid==0x1234&&d3_port.pid==0x5678);
+    scan_usb(alt,1,3);assert(!d3_port.super&&d3_port.vid==0x1234&&d3_port.pid==0x5678);
     assert(!fdt_setprop(alt,chosen,"native,usb-identity",id,4));
     scan_usb(alt,1,3);assert(!d3_port.vid&&!d3_port.pid);
     id[1]=cpu_to_fdt32(65536);
