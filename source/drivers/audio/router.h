@@ -47,7 +47,7 @@ static void sound_arm_init(void){
     sound.status="No audio device";
 #ifdef BOARD_I2S
     if(board_audio_ready()){
-        sound_add(0,"Headphones",NULL,0);
+        sound_add(0,board_headphones(),NULL,0);
         sound_add(0,"Speaker",NULL,1);
     }
     unsigned outputs=board_audio_outputs();
@@ -112,6 +112,8 @@ failed:
 #ifdef BOARD_I2S
     if(in&&c->count&&!sound_usb(1)&&c->ports[c->selected].route==BOARD_HDMI_ROUTE)
         sound.status="Start hdmi stream with 48 kHz stereo PCM";
+    else if(!in&&c->count&&!sound_usb(0)&&c->ports[c->selected].route>=BOARD_HDMI_ROUTE)
+        sound.status="Check the HDMI display and 48 kHz stereo support";
     else
 #endif
         sound.status="Audio stream unavailable";

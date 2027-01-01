@@ -60,6 +60,7 @@ static int16_t pcm[2*PCM_FRAMES];
 static void (*io_checkpoint)(void *);
 static int done,ready;
 static unsigned output;
+static const char *board_headphones(void){return "Headphones";}
 static int board_audio_ready(void){return ready==1;}
 static unsigned board_audio_outputs(void){return ready==3?3:0;}
 static unsigned board_audio_inputs(void){return ready==2?4:ready?3:0;}

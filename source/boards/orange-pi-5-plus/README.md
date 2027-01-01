@@ -23,6 +23,10 @@ For NVMe, use firmware that can load boot.scr from namespace 1 on the onboard x4
 
 The [RK3588 resource driver](../../drivers/board/rk3588.h) resolves the power and clock controllers once. USB, storage, Ethernet and display drivers check the relevant power domains before accessing hardware. The PCIe driver identifies each root once and shares that list between NVMe and Ethernet. It rejects ambiguous domain numbers and checks power, link state and DMA routing when a driver attaches. The RGA2E accelerator checks the VDPU domain independently of HDMI.
 
+### Workspace activity
+
+The blue LED lights while NativeOS transfers workspace blocks on microSD, eMMC, USB or NVMe. Live RAM operations leave it off. The [indicator driver](../../drivers/board/rk3588_led.h) requires a matching GPIO3_A6 firmware description. It leaves the neighbouring headphone amplifier alone.
+
 ## PCIe setup
 
 The M.2 SSD and both Ethernet ports share one [DesignWare bridge driver](../../drivers/pci/designware.h). U-Boot must power the port and train the link. NativeOS checks the bus numbers, the memory range in the device tree and the bridge forwarding window. It can configure an unused bridge on an already trained link. It leaves active mappings in place.
@@ -56,6 +60,10 @@ The [infrared driver](../../drivers/input/rk3588_ir.h) accepts NEC remotes with 
 The receiver shares the [GPIO interrupt driver](../../drivers/board/rk3588_gpio.h) with HDMI input detection. It requires the board’s active-low GPIO4_B3 pin in input mode and an available bank interrupt. [Simulation](ir_test.h) covers timing errors, held keys, competing GPIO owners and teardown. Physical reception remains untested.
 
 ## Analog output
+
+The [headphone detector](../../drivers/audio/rk3588_jack.h) shares the GPIO1 interrupt with HDMI input. Each pin settles independently for 50 ms. **Headphones (out)** means the jack is empty. Unplugging stops a headphone preview without switching to the speaker. When jack detection is unavailable the manual controls still work.
+
+Older U-Boot trees invert GPIO1_D3. On this board the driver follows the [corrected active-high wiring](https://lists.infradead.org/pipermail/linux-arm-kernel/2025-August/1055412.html). Both firmware descriptions passed [GPIO simulation](gpio_test.h). Jack detection and LED behaviour still need a physical board test.
 
 In **Settings → Sound**, select **Headphones** or **Speaker** and play the preview. The [Sound router](../../drivers/audio/router.h) mixes the existing preview directly into DMA memory at 48 kHz, stereo, 16 bits. USB audio remains a separate choice. See [HDMI output](#hdmi-audio-output) and [HDMI input](#hdmi-audio-input) for the digital routes.
 

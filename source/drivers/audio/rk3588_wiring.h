@@ -23,10 +23,8 @@ static unsigned audio_inputs(const void *dt,int node){
 }
 static int audio_amp(const void *dt,fdt32_t ref,unsigned pin){
     int n=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(ref));
-    const fdt32_t *p=rk_cells(dt,n,"enable-gpios",3);
-    return p&&enabled_node(dt,n)&&!fdt_node_check_compatible(dt,n,"simple-audio-amplifier")&&
-        fdt_node_offset_by_phandle(dt,fdt32_to_cpu(p[0]))==fdt_path_offset(dt,"gpio3")&&
-        fdt32_to_cpu(p[1])==pin&&!p[2];
+    return enabled_node(dt,n)&&!fdt_node_check_compatible(dt,n,"simple-audio-amplifier")&&
+        rk_gpio_flags(dt,n,"enable-gpios",3,pin)==0;
 }
 static int audio_wired(const void *dt,int node,int bus,int dma){
     int n=fdt_path_offset(dt,"/sound");
@@ -42,7 +40,7 @@ static int audio_wired(const void *dt,int node,int bus,int dma){
     const fdt32_t *clk=rk_cells(dt,codec,"clocks",2),*dma_clk=rk_cells(dt,dma,"clocks",2);
     const fdt32_t *clocks=rk_cells(dt,node,"clocks",6),*map=rk_cells(dt,node,"dmas",4);
     int grf=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-sys-grf");
-    return rk_window(dt,grf,0,0xfd58c000,0x31c)&&rk_gpio_node(dt,3)&&pins&&
+    return rk_window(dt,grf,0,0xfd58c000,0x31c)&&pins&&
         audio_amp(dt,pins[0],16)&&audio_amp(dt,pins[1],7)&&
         enabled_node(dt,codec)&&fdt_parent_offset(dt,codec)==bus&&
         !fdt_node_check_compatible(dt,codec,"everest,es8388")&&prop(dt,codec,"reg")==ES_ADDR&&

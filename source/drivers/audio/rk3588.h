@@ -104,6 +104,7 @@ static void audio_end(int status){
         if(au.area){arm_dma_free(au.area);au.area=NULL;}
     }else audio_power_down();
 }
+#include "rk3588_jack.h"
 void board_audio_stop(void){
     if(au.phase!=AU_IDLE||au.area)audio_end(0);
     au.done=0;
@@ -119,7 +120,7 @@ int16_t *board_audio_buffer(unsigned input,unsigned route){
             hai.sink=arm_ports[i].sink;
             if(!hdmi_tx_live(i))return NULL;
         }
-    }else if(!board_audio_ready()||(input&&!(au.inputs&(1u<<route)))||
+    }else if((!input&&!route&&jack_empty)||!board_audio_ready()||(input&&!(au.inputs&(1u<<route)))||
        !rk_powered(RK_AUDIO)||!rk_clocks(7,17)||
        !audio_idle()||!audio_pins()||!rk_clocks(7,0xf1)||(input&&!audio_rx_pins()))return NULL;
     au.route=route;
@@ -151,6 +152,7 @@ int board_audio_start(void){
         audio_transfer();
         return au.phase==AU_RUN;
     }
+    if(!au.input&&!au.route&&jack_empty)return 0;
     au.phase=AU_SETUP;
     return audio_configure(0);
 }

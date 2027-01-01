@@ -51,26 +51,13 @@ static void hdmi_discover(const void *dt){
     if(!enabled_node(dt,n)||reg_address(dt,n,0)!=0xfdee0000||arm_count==ARM_DEVICES)return;
     unsigned index=arm_count;
     device("HDMI IN",0xfdee0000,0x040000,named_spi(dt,n,"dma"),NULL);
-    int len;
-    const fdt32_t *sense=fdt_getprop(dt,n,"hpd-gpios",&len);
-    // Orange Pi 5 Plus uses active-low GPIO1_C6. Reject other wiring.
-    if(!sense||len!=12||fdt32_to_cpu(sense[1])!=22||fdt32_to_cpu(sense[2])!=1)return;
-    int bank=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(sense[0]));
-    uint64_t size=0;
-    if(mux&&enabled_node(dt,bank)&&!fdt_node_check_compatible(dt,bank,"rockchip,gpio-bank")&&
-       reg_range(dt,bank,0,&size)==0xfec20000&&size>=0x7c&&spi(dt,bank)==310&&rk_gpio_node(dt,1))
-        hdmi[2]=(HdmiPort){.regs=0xfec20000,.index=index,.irq=310};
+    if(mux&&rk_gpio_flags(dt,n,"hpd-gpios",1,22)==1&&spi(dt,fdt_path_offset(dt,"gpio1"))==SENSE_IRQ)
+        hdmi[2]=(HdmiPort){.regs=rk_gpio(1),.index=index,.irq=SENSE_IRQ};
 }
 static void hdmi_mask(unsigned i,unsigned mask){
     uintptr_t base=hdmi[i].regs;
-    if(i==2){
-        unsigned bit=1u<<6;
-        rk_bits(base+0x1c,bit,mask?bit:0);
-        if(mask)rk_bits(base+0x64,bit,bit);
-    }else{
-        unsigned clear=1u<<(12+2*i);
-        rk_bits(base+0x308,3*clear,mask?2*clear:clear);
-    }
+    unsigned clear=1u<<(12+2*i);
+    rk_bits(base+0x308,3*clear,mask?2*clear:clear);
 }
 static void hdmi_level(unsigned i){
     static const char *const names[][2]={
@@ -101,14 +88,18 @@ static void hdmi_level(unsigned i){
         ddc_plug(i,up);
     }
 }
+static RkSense rx_sense;
+static void hdmi_input_level(void){
+    hdmi_level(2);
+    arm_display_changed();
+}
 static void hdmi_start(void){
     for(unsigned i=0;i<3;i++){
         HdmiPort *p=hdmi+i;
         uintptr_t base=p->regs;
         if(!base)continue;
         if(i==2){
-            RkEdge sense={0};
-            if(!rk_edge_start(&sense,1,22,p->irq))continue;
+            if(!rk_sense_start(&rx_sense,22,hdmi_input_level))continue;
         }else{
             RkPinChange change={0};
             unsigned mask=2u<<(12+2*i),sense=1u<<(12+i);
@@ -127,7 +118,7 @@ static void hdmi_start(void){
 }
 static int hdmi_irq(unsigned id){
     if(vop_irq(id)||rx_irq(id)||ddc_irq(id))return 1;
-    for(unsigned i=0;i<3;i++){
+    for(unsigned i=0;i<2;i++){
         HdmiPort *p=hdmi+i;
         if(!p->regs||p->irq!=id||!arm_device[p->index].driver)continue;
         hdmi_mask(i,1);
@@ -144,7 +135,7 @@ void board_detect(void){
 static void hdmi_dispatch(void){
     if(arm_ticks()<hdmi_due)return;
     hdmi_due=0;
-    for(unsigned i=0;i<3;i++)if(hdmi[i].masked){
+    for(unsigned i=0;i<2;i++)if(hdmi[i].masked){
         hdmi[i].masked=0;
         hdmi_mask(i,0);
         hdmi_level(i);

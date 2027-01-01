@@ -41,6 +41,9 @@ unsigned board_audio_peak(void);
 int board_audio_start(void);
 void board_audio_stop(void);
 int board_audio_result(void);
+#define BOARD_ACTIVITY rk_activity
+void rk_activity(int on);
+const char *board_headphones(void);
 #define BOARD_IR
 const char *board_ir(int action);
 #define BOARD_HDMI_INPUT

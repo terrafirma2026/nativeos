@@ -14,11 +14,9 @@ static struct {
 static void ir_discover(const void *dt){
     static const RkPins pins={IR_BANK,0,1,{{IR_PIN,0}}};
     int n=fdt_node_offset_by_compatible(dt,-1,"gpio-ir-receiver");
-    const fdt32_t *p=rk_cells(dt,n,"gpios",3);
-    if(!enabled_node(dt,n)||!p||arm_count==ARM_DEVICES||ir.irq||
-       fdt32_to_cpu(p[1])!=IR_PIN||fdt32_to_cpu(p[2])!=1||!rk_pins_declared(dt,n,&pins))return;
-    int bank=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(p[0]));
-    if(bank<0||bank!=fdt_path_offset(dt,"gpio4")||spi(dt,bank)!=313)return;
+    if(!enabled_node(dt,n)||arm_count==ARM_DEVICES||ir.irq||
+       rk_gpio_flags(dt,n,"gpios",IR_BANK,IR_PIN)!=1||!rk_pins_declared(dt,n,&pins)||
+       spi(dt,fdt_path_offset(dt,"gpio4"))!=313)return;
     ir.irq=313;
     device("Infrared receiver",rk_gpio(IR_BANK),0x098000,ir.irq,"GPIO IR");
 }

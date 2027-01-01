@@ -21,7 +21,7 @@ static uint32_t txphy[2][0x800],phygrf[2][33];
 static uint32_t input[0x6000/4],mux_d[2],vo_grf;
 static uint8_t edid[256];
 static unsigned input_reads,input_writes,edid_bytes,phy_writes;
-static uint32_t ts[256],pwm[4],pmuclk[1024],mux3,pull3,gpio3[6],gpio4[64],pads[0x10000/4],drop_pad;
+static uint32_t ts[256],pwm[4],pmuclk[1024],mux3,pull3,gpio3[64],gpio4[64],pads[0x10000/4],drop_pad;
 static unsigned sensor_reads,sensor_writes,pwm_writes,no_alarm;
 static uint32_t dbi[16],pcie[256],smmu[32],atu[0x224/4],config[1024];
 static uint32_t bar_mask[6],endpoint_regs[32];
@@ -208,6 +208,7 @@ static void write32(uintptr_t addr,uint32_t value){
         }
         *r=value;return;
     }
+    if(addr==0xfec20064){gpio[0x50/4]&=~((mask&value)<<16);return;}
     if(addr==0xfec50060){gpio4[0x50/4]&=~(mask&value);return;}
     if(addr==0xfd5a4008&&drop_pin)return;
     if(addr==0xfd7c04c0){
@@ -307,8 +308,9 @@ static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,con
     arm_device[arm_count++].irq=irq;
 }
 volatile uint64_t usb_irqs;
-static int route_fail,ir_route;
+static int route_fail,ir_route,sense_routes;
 static int gic_route(unsigned id,int on){if(route_fail)return 0;
+    if(id==310){sense_routes+=on?1:-1;return 1;}
     if(id==122||id==123||(id>=217&&id<=219)){
         unsigned bit=id>=217?4:1u<<(id-122);
         if(on)digital_routes|=bit;else digital_routes&=~bit;
@@ -324,7 +326,7 @@ static int gic_route(unsigned id,int on){if(route_fail)return 0;
     if(on)mc_route|=1u<<(126-id);
     else gic_mask(id);
     return 1;
-}return id==188||id==204||id==208||id==355||id==235||id==237||id==210||id==211||(id==429&&!no_alarm)||id==252||id==253||id==310||id==392||id==393;}
+}return id==188||id==204||id==208||id==355||id==235||id==237||id==210||id==211||(id==429&&!no_alarm)||id==252||id==253||id==392||id==393;}
 static uint32_t usb_grf[2][49],usb_regs[3][0xa00/4];
 static unsigned usb_reads[2];
 static unsigned read32(uintptr_t addr){
@@ -430,13 +432,14 @@ static void check_hdmi(void *dt){
     assert(strstr(arm_device[hdmi[0].index].name,"present"));
     assert(strstr(arm_device[hdmi[1].index].name,"absent"));
     assert(strstr(arm_device[hdmi[2].index].name,"no 5V"));
-    assert(!hdmi_irq(211)&&hdmi_irq(392)&&hdmi_irq(393)&&hdmi_irq(310));
+    gpio[0x50/4]=1<<22;
+    assert(!hdmi_irq(211)&&hdmi_irq(392)&&hdmi_irq(393)&&rk_sense_irq(310)&&!gpio[0x50/4]);
     assert(hdmi_due==50&&(grf[0x308/4]&0xa000)==0xa000&&gpio[0x1c/4]==64);
     grf[0x384/4]=1<<24;
     gpio[0x70/4]=0;
-    now=49;hdmi_dispatch();assert(!changed);
-    now=50;hdmi_dispatch();
-    assert(changed==1&&!hdmi_due&&!(grf[0x308/4]&0xa000)&&!gpio[0x1c/4]);
+    now=49;hdmi_dispatch();rk_sense_step();assert(!changed);
+    now=50;hdmi_dispatch();rk_sense_step();
+    assert(changed==2&&!hdmi_due&&!sense_due&&!(grf[0x308/4]&0xa000)&&!gpio[0x1c/4]);
     assert(strstr(arm_device[hdmi[0].index].name,"absent"));
     assert(strstr(arm_device[hdmi[1].index].name,"present"));
     assert(strstr(arm_device[hdmi[2].index].name,"(5V)"));
@@ -482,7 +485,9 @@ static unsigned host_irqs;
 void card_interrupt(void){assert(card.base==0xfe2e0000||card.base==0xfe2c0000);host_irqs++;}
 static void arm_log(const char *line){(void)line;}
 #include "rtc_test.h"
+static void check_gpio(const void *dt);
 #include "audio_test.h"
+#include "gpio_test.h"
 #include "hdmi_audio_test.h"
 static unsigned scmi_calls,scmi_fault;
 static int arm_smccc(unsigned fn,uint64_t a,uint64_t b,uint32_t *word){
@@ -673,6 +678,7 @@ int main(int argc,char **argv){
         memset(ddc,0,sizeof ddc);
         memset(&rx,0,sizeof rx);
         memset(gpio,0,sizeof gpio);
+        memset(edges,0,sizeof edges);rx_sense=(RkSense){0};senses=NULL;sense_routes=0;
         arm_count=0;gpio[0x78/4]=0x0101157c;
         check_hosts(dt);
         check_mali(dt);

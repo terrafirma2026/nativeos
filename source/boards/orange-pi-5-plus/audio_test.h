@@ -158,6 +158,7 @@ static void check_audio(const void *dt){
         assert(!(gpio3[0]&128)&&!(gpio3[1]&1));
         board_audio_stop();
     }
+    check_gpio(dt);
     check_mics(dt);
     preview(1);board_audio_stop();
     assert(!au.area&&!board_audio_result()&&!dma0[64]);

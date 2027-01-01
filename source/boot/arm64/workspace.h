@@ -18,19 +18,20 @@ int workspace_sync(void){return persistent!=ARM_USB||usb_flush(boot_usb);}
 #include "drivers/storage/nvme/arm.h"
 #endif
 static int raw_blocks(int wr,uint32_t s,unsigned n,uint8_t *b){
+#ifdef BOARD_NVME_WORKSPACE
+    if(persistent==ARM_NVME)return nv_blocks(wr?LAB_WRITE:LAB_READ,s,n,b);
+#endif
+    s+=DATA_LBA;
     if(persistent==card.kind)return card_blocks(wr,s,n,b);
     return usb_transfer(boot_usb,s,n,b,wr);
 }
 int lab_blocks(int wr,uint32_t s,unsigned n,uint8_t *b){
     if(!persistent)return live_blocks(wr,s,n,b);
     if(!b||!n||s>=data_blocks||n>data_blocks-s)return 0;
-#ifdef BOARD_NVME_WORKSPACE
-    if(persistent==ARM_NVME)return nv_blocks(wr?LAB_WRITE:LAB_READ,s,n,b);
-#endif
 #ifdef BOARD_ACTIVITY
     BOARD_ACTIVITY(1);
 #endif
-    int ok=raw_blocks(wr,DATA_LBA+s,n,b);
+    int ok=raw_blocks(wr,s,n,b);
 #ifdef BOARD_ACTIVITY
     BOARD_ACTIVITY(0);
 #endif
