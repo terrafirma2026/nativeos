@@ -7,7 +7,6 @@ static void inventory(const void *dt){
         {"rockchip,rk3588-pcie","PCIe",0x060400},
         {"rockchip,rk3588-dw-mshc","SD card",0x080500},
         {"rockchip,rk3588-dwcmshc","eMMC",0x080500},
-        {"rockchip,rk3588-tsadc","Thermal sensors",0x118000},
         {"rockchip,rk3588-ehci","USB EHCI",0x0c0320},
         {"rockchip,rk3588-ohci","USB OHCI",0x0c0310}
     };

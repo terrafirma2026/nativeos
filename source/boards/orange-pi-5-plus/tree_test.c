@@ -9,6 +9,8 @@ static unsigned arm_count,ip,role;
 static struct {unsigned irq;const char *name,*driver;} arm_device[ARM_DEVICES];
 static uint32_t grf[1024],gpio[64],display_regs[0x8000/4],pmu[256],cru[1024];
 static unsigned video_writes,video_reads;
+static uint32_t ts[256],pwm[4],pmuclk[1024],mux3,pull3,gpio3[5];
+static unsigned sensor_reads,sensor_writes,pwm_writes,no_alarm;
 static uint32_t dbi[16],pcie[256],smmu[32],atu[0x224/4],config[1024];
 static unsigned changed;
 static uint64_t now,hz=1000;
@@ -16,6 +18,18 @@ static uint64_t arm_ticks(void){return now;}
 static void arm_display_changed(void){changed++;}
 static uint32_t *mock_reg(uintptr_t addr){
     assert(!(addr&3));
+    if(addr-0xfec00000<sizeof ts){
+        assert(!(cru[0x830/4]&1)&&!(cru[0xa30/4]&3));
+        return ts+(addr-0xfec00000)/4;
+    }
+    if(addr-0xfd8b0030<sizeof pwm){
+        assert(!(pmuclk[0x804/4]&0x3000));
+        return pwm+(addr-0xfd8b0030)/4;
+    }
+    if(addr-0xfd7f0000<sizeof pmuclk)return pmuclk+(addr-0xfd7f0000)/4;
+    if(addr==0xfd5f8068)return &mux3;
+    if(addr==0xfd5fa134)return &pull3;
+    if(addr-0xfec40000<sizeof gpio3)return gpio3+(addr-0xfec40000)/4;
     if(addr-0xa40000000ULL<sizeof dbi)return dbi+(addr-0xa40000000ULL)/4;
     if(addr-0xa40300000ULL<sizeof atu)return atu+(addr-0xa40300000ULL)/4;
     if(addr-0xfe150000<sizeof pcie)return pcie+(addr-0xfe150000)/4;
@@ -33,6 +47,17 @@ static uint32_t *mock_reg(uintptr_t addr){
 }
 static void write32(uintptr_t addr,uint32_t value){
     uint32_t *r=mock_reg(addr),mask=value>>16;
+    if(addr-0xfec00000<sizeof ts){
+        sensor_writes++;
+        if(addr==0xfec00024){*r&=~value;return;}
+        if(addr>=0xfec0006c){*r=value;return;}
+    }
+    if(addr-0xfd8b0030<sizeof pwm){
+        if(addr!=0xfd8b003c)assert(pwm[3]&64);
+        *r=value;
+        pwm_writes++;
+        return;
+    }
     if(addr-0xa40300200ULL<0x24){*r=value;return;}
     if(addr-0xfdd90000<sizeof display_regs){
         assert(addr<0xfdd92000&&video_writes<4);
@@ -49,8 +74,9 @@ static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,con
     arm_device[arm_count].name=name;
     arm_device[arm_count++].irq=irq;
 }
-static int gic_route(unsigned id,int on){return id==253||id==310||id==392||id==393;}
+static int gic_route(unsigned id,int on){return (id==429&&!no_alarm)||id==253||id==310||id==392||id==393;}
 static unsigned read32(uintptr_t addr){
+    if(addr-0xfec00000<sizeof ts)sensor_reads++;
     if(addr-0xfdd90000<sizeof display_regs)video_reads++;
     if(addr!=0xfc40c120&&addr!=0xfc40c110)return *mock_reg(addr);
     assert(addr==0xfc40c120||addr==0xfc40c110);
@@ -75,7 +101,10 @@ static void check_hosts(const void *dt){
     puts("PASS DWC3 host selection, role, reset and interrupt binding");
 }
 
+#include "drivers/board/rk3588.h"
 #include "drivers/gpu/rk3588_hdmi.h"
+#include "drivers/board/rk3588_thermal.h"
+#include "thermal_test.h"
 static void check_hdmi(void *dt){
     int gpu=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-mali");
     assert(named_spi(dt,gpu,"gpu")==126&&!named_spi(dt,gpu,"hpd"));
@@ -119,7 +148,6 @@ static void check_hdmi(void *dt){
     puts("PASS named IRQs, both HDMI output levels, input 5V and GPIO bank ownership");
 }
 
-#include "drivers/board/rk3588.h"
 #include "drivers/gpu/rk3588_vop.h"
 #include "vop_test.h"
 #include "drivers/storage/nvme/platform.h"
@@ -177,6 +205,7 @@ int main(int argc,char **argv){
     check_hdmi(dt);
     check_vop(dt);
     check_m2(dt);
+    check_thermal(dt);
     assert(!simplefb(dt).pixels);
     int chosen=fdt_path_offset(dt,"/chosen");
     char tag[16];

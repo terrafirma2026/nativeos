@@ -1,0 +1,103 @@
+// Use the actual board tree with simulated clock, sensor, pad and PWM banks.
+static void ts_reset(void){
+    memset(&fan,0,sizeof fan);
+    memset(&thermal,0,sizeof thermal);
+    memset(ts,0,sizeof ts);
+    memset(pwm,0,sizeof pwm);
+    memset(pmuclk,0,sizeof pmuclk);
+    memset(cru,0,sizeof cru);
+    cru[0x830/4]=3;
+    pmuclk[0x804/4]=0x3000;
+    pmuclk[0x308/4]=2<<9;
+    mux3=0xa00f;pull3=0xffff;
+    arm_count=changed=sensor_reads=sensor_writes=pwm_writes=no_alarm=0;
+    now=1000;
+}
+static void check_thermal(void *dt){
+    ts_reset();
+    assert(!arm_temperature()&&!thermal_irq(429));
+    assert(ts_degrees(285)==25&&ts_degrees(350)==85&&ts_degrees(395)==125);
+    for(unsigned c=1;c<=125;c++){
+        unsigned value=ts_degrees(ts_code(c*1000));
+        if(c>=25)assert(value<=c&&c-value<=1);
+    }
+    cru[0xa30/4]=2;
+    thermal_start(dt);
+    assert(!sensor_reads&&!thermal.base&&!fan.base);
+    ts_reset();
+    cru[0x804/4]=2;
+    thermal_start(dt);
+    assert(!sensor_reads);
+    ts_reset();
+    ts[7]=2;
+    thermal_start(dt);
+    assert(!thermal.base&&!sensor_writes&&!pwm_writes&&cru[0x830/4]==3);
+    ts_reset();
+    cru[0x830/4]=0;
+    ts[1]=1;ts[3]=15;ts[5]=2;
+    ts[0x2c/4]=285;
+    thermal_start(dt);
+    assert(thermal.base&&!thermal.irq&&!sensor_writes&&!fan.base&&arm_temperature()==25);
+    ts_reset();
+    pwm[3]=11;
+    no_alarm=1;
+    thermal_start(dt);
+    assert(thermal.base&&!fan.base&&!pwm_writes&&!thermal.irq&&pmuclk[0x804/4]==0x3000);
+    ts_reset();
+    mux3=0x200;
+    thermal_start(dt);
+    assert(!fan.base&&!pwm_writes&&mux3==0x200);
+    ts_reset();
+    thermal_start(dt);
+    assert(thermal.irq==1&&thermal.sources==127&&arm_count==2);
+    assert(cru[0x3a4/4]==0x10b&&ts[0x154/4]==5000&&ts[0x158/4]==5000);
+    assert(ts[1]==1&&ts[3]==127&&ts[5]==127&&ts[7]==127);
+    assert(fan.base&&pwm[1]==1200&&pwm[2]==1200&&pwm[3]==11);
+    assert(mux3==0xab0f&&pull3==0xffcf);
+    uint32_t *values=ts+0x2c/4;
+    for(unsigned i=0;i<7;i++){
+        assert(ts[0x10c/4+i]==389&&ts[0x6c/4+i]==317);
+        values[i]=285;
+    }
+    now+=1000;
+    assert(arm_temperature()==25&&!fan.duty);
+    values[2]=319;
+    ts[9]=4;
+    assert(!thermal_irq(31)&&thermal_irq(429)&&!ts[5]&&!ts[9]&&thermal.pending);
+    thermal_dispatch();
+    assert(!thermal.pending&&changed==1&&ts[5]==127&&thermal.level==1);
+    assert(pwm[2]==1200&&thermal.armed==328);
+    now+=500;
+    assert(arm_temperature()==56&&pwm[2]==330);
+    unsigned writes=pwm_writes;
+    values[2]=316;
+    arm_temperature();
+    assert(pwm_writes==writes&&thermal.level==1);
+    values[5]=350;
+    assert(arm_temperature()==54&&thermal.level==3&&pwm[2]==1200&&!ts[5]);
+    values[5]=329;
+    arm_temperature();
+    assert(thermal.level==2&&pwm[2]==471&&thermal.armed==350);
+    values[5]=511;
+    arm_temperature();
+    assert(pwm[2]==1200);
+    assert(strstr(arm_device[0].name,"no data"));
+    values[5]=355;
+    arm_temperature();
+    assert(strstr(arm_device[0].name,"hot"));
+    values[5]=285;values[2]=285;
+    arm_temperature();
+    assert(!pwm[2]&&thermal.level==0&&ts[5]==127);
+    ts_reset();
+    gpio3[2]=1u<<10;
+    thermal_start(dt);
+    assert(!fan.base&&!pwm_writes&&thermal.armed==350&&mux3==0xa00f);
+    gpio3[2]=0;
+    int node=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-tsadc");
+    ts_reset();
+    assert(!fdt_setprop_u32(dt,node,"rockchip,hw-tshut-mode",1));
+    thermal_start(dt);
+    assert(!sensor_writes&&!thermal.base&&!fan.base);
+    assert(!fdt_setprop_u32(dt,node,"rockchip,hw-tshut-mode",0));
+    puts("PASS TSADC calibration, shutdown handoff, thermal IRQ, fan mux, boost and hysteresis");
+}

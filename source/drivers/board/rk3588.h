@@ -18,3 +18,12 @@ static int rk_powered(unsigned repair,unsigned idle){
 static int rk_clocks(unsigned gate,unsigned bits){
     return rk.cru&&!(read32(rk.cru+0x800+4*gate)&bits);
 }
+// Rockchip masked registers use upper-half write enables.
+static void rk_bits(uintptr_t reg,unsigned mask,unsigned value){
+    write32(reg,mask<<16|value);
+}
+static const fdt32_t *rk_cells(const void *dt,int n,const char *key,unsigned count){
+    int len;
+    const fdt32_t *p=n>=0?fdt_getprop(dt,n,key,&len):NULL;
+    return p&&len==4*count?p:NULL;
+}

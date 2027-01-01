@@ -37,19 +37,15 @@ static void hdmi_discover(const void *dt){
        reg_range(dt,bank,0,&size)==0xfec20000&&size>=0x7c&&spi(dt,bank)==310)
         hdmi[2]=(HdmiPort){0xfec20000,index,310,0};
 }
-// Both GRF and GPIO V2 use upper-half write enables.
-static void hdmi_bits(uintptr_t reg,unsigned mask,unsigned value){
-    write32(reg,mask<<16|value);
-}
 static void hdmi_mask(unsigned i,unsigned mask){
     uintptr_t base=hdmi[i].regs;
     if(i==2){
         unsigned bit=1u<<6;
-        hdmi_bits(base+0x1c,bit,mask?bit:0);
-        if(mask)hdmi_bits(base+0x64,bit,bit);
+        rk_bits(base+0x1c,bit,mask?bit:0);
+        if(mask)rk_bits(base+0x64,bit,bit);
     }else{
         unsigned clear=1u<<(12+2*i);
-        hdmi_bits(base+0x308,3*clear,mask?2*clear:clear);
+        rk_bits(base+0x308,3*clear,mask?2*clear:clear);
     }
 }
 static void hdmi_level(unsigned i){
@@ -76,12 +72,12 @@ static void hdmi_start(void){
         hdmi_mask(i,1);
         if(!gic_route(p->irq,1))continue;
         if(i==2){
-            hdmi_bits(base+0x24,64,64);
-            hdmi_bits(base+0x34,64,64);
-            hdmi_bits(base+0x14,64,64);
+            rk_bits(base+0x24,64,64);
+            rk_bits(base+0x34,64,64);
+            rk_bits(base+0x14,64,64);
         }else{
             unsigned sense=1u<<(12+i);
-            hdmi_bits(base+0x31c,sense,sense);
+            rk_bits(base+0x31c,sense,sense);
         }
         arm_device[p->index].irq=p->irq;
         arm_device[p->index].driver=i==2?"5V sense":"HPD";

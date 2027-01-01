@@ -7,8 +7,9 @@
 static RkBoard hw;
 #include "drivers/board/gicv3.h"
 #include "drivers/board/psci.h"
-#include "drivers/gpu/rk3588_hdmi.h"
 #include "drivers/board/rk3588.h"
+#include "drivers/gpu/rk3588_hdmi.h"
+#include "drivers/board/rk3588_thermal.h"
 #include "drivers/gpu/rk3588_vop.h"
 #include "../../boot/arm64/workers.h"
 #ifdef ARM_VIRT_TEST
@@ -20,9 +21,12 @@ static unsigned timer_seen,usb_seen_irq;
 #include "drivers/pci/rk3588.h"
 #endif
 static inline int board_irq_ready(void){return 1;}
-static inline int board_pending(void){return 0;}
+static inline int board_pending(void){return thermal.pending;}
 static inline uint64_t board_deadline(uint64_t due){return hdmi_due&&hdmi_due<due?hdmi_due:due;}
-static inline void board_dispatch(void){if(hdmi_due)hdmi_dispatch();}
+static inline void board_dispatch(void){
+    if(thermal.pending)thermal_dispatch();
+    if(hdmi_due)hdmi_dispatch();
+}
 #include "../../boot/arm64/events.h"
 #include "drivers/board/dw_uart.h"
 
@@ -38,7 +42,7 @@ void arm_irq(void){
 #endif
     if(id==30)__asm__ volatile("msr cntp_ctl_el0,xzr; isb":::"memory");
     else if(id==hw.irq)uart_irq();
-    else if(!arm_nvme_irq(id)&&!hdmi_irq(id))for(unsigned i=0;i<host_count;i++){
+    else if(!arm_nvme_irq(id)&&!hdmi_irq(id)&&!thermal_irq(id))for(unsigned i=0;i<host_count;i++){
         if(id!=arm_device[host_first+i].irq)continue;
         volatile uint32_t *reg=usb_iman[i];
         if(reg&&(*reg&1)){*reg=3;arm_xirq();}
@@ -47,7 +51,6 @@ void arm_irq(void){
     gic_done(id);
 }
 unsigned arm_clock(unsigned seconds){return seconds%86400;}
-unsigned arm_temperature(void){return 0;}
 static void board_start(const void *dt){
     if(!rk_discover(dt,&hw))return;
 #ifdef ARM_VIRT_TEST
@@ -71,6 +74,7 @@ static void board_start(const void *dt){
     if(!gic_start()||!gic_route(hw.irq,1)){arm_log("GIC unavailable\n");return;}
     uart_start();
     arm_nvme_discover(dt,workspace==3);
+    thermal_start(dt);
     hdmi_start();
     unsigned mask=start_cores();
     if(hw.fb.pixels)device("Framebuffer",(uintptr_t)hw.fb.pixels,0x030000,0,"SimpleFB");

@@ -25,6 +25,12 @@ The [framebuffer driver](../../drivers/gpu/simplefb.h) accepts 32-bit RGB or BGR
 
 The desktop uses the shared renderer and ARM NEON. Cable events do not switch modes or start capture.
 
+## Temperature and cooling
+
+Settings and Task Manager show the hottest valid package or CPU cluster reading. The [TSADC driver](../../drivers/board/rk3588_thermal.h) uses all seven channels for cooling, including the GPU and NPU. It reads firmware-owned automatic sensors without changing their shutdown policy. On a cold start it requires a supported device-tree shutdown route before starting conversions.
+
+The [fan driver](../../drivers/board/rk3588_pwm.h) checks the PWM3 pin, power and clocks before claiming an idle channel. It uses the board's two cooling trips, requests full duty at 85 °C or on invalid data, and leaves an active firmware PWM alone. Rising temperatures can trigger an interrupt. The normal desktop sample handles cooldown. Simulated tests cover register programming and thresholds. Fan speed, sensor accuracy and physical thermal shutdown still need a board test.
+
 ## Validation
 
 From source, after preparing the Raspberry Pi toolchain and U-Boot sources, run
