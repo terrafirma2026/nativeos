@@ -16,9 +16,11 @@ static int usb_irq_stop(Device *d,unsigned *mode,IntxSource *pin){
 }
 #include "../../boot/arm64/usb.h"
 #include "ui/adapters/snapshot.h"
+#include "drivers/gpu/rga2.h"
 static void board_io_start(void){
     if(!screen.pixels)board_video(&screen,dma_pages);
-    if(!screen.pixels){
+    if(screen.pixels)rga_start();
+    else{
         uint32_t *ram=(uint32_t *)(uintptr_t)pages_get(1024*768/1024,0);
         if(!ram)stop("No display memory");
         screen=(Display){ram,1024,768,1024,0};

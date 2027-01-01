@@ -70,11 +70,7 @@ static int bcm_render(const Display *out,const SceneList *scene,const uint32_t *
                       Damage *damage,unsigned n){
     if(blitter.fault)return GPU_FAULT;
     if(n!=1||executing!=&desktop_job)return GPU_DECLINED;
-    Damage original=*damage,r=original;
-    if(r.x<0){r.w+=r.x;r.x=0;}
-    if(r.y<0){r.h+=r.y;r.y=0;}
-    if(r.x+r.w>(int)out->width)r.w=(int)out->width-r.x;
-    if(r.y+r.h>(int)out->height)r.h=(int)out->height-r.y;
+    Damage original=*damage,r=tile_clip(out,original);
     GpuTile tiles[TILE_LIMIT];
     unsigned count;
     int left=tile_plan(scene,r,damage,tiles,&count);

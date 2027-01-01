@@ -14,6 +14,7 @@ static RkBoard hw;
 #include "drivers/gpu/rk3588_hdmi.h"
 #include "drivers/board/rk3588_thermal.h"
 #include "drivers/gpu/rk3588_vop.h"
+#include "drivers/gpu/rk3588_rga.h"
 #include "../../boot/arm64/workers.h"
 #ifdef ARM_VIRT_TEST
 static unsigned timer_seen,usb_seen_irq;
@@ -28,7 +29,7 @@ static unsigned timer_seen,usb_seen_irq;
 #endif
 #include "drivers/network/ethernet/rtl8125.h"
 static inline int board_irq_ready(void){return 1;}
-static inline int board_pending(void){return rtc_bus.result||thermal.pending||rx.event||shot.result||rtl_pending();}
+static inline int board_pending(void){return rga.result||rtc_bus.result||thermal.pending||rx.event||shot.result||rtl_pending();}
 static inline uint64_t board_deadline(uint64_t due){
     due=arm_net_deadline(rtl_deadline(due));
     if(hdmi_due&&hdmi_due<due)due=hdmi_due;
@@ -52,7 +53,8 @@ static inline void virt_irq_trace(unsigned id){
 }
 #endif
 static inline void board_irq(unsigned id){
-    if(!card_irq(id)&&!arm_nvme_irq(id)&&!hdmi_irq(id)&&!thermal_irq(id)&&!rk_i2c_irq(&rtc_bus,id)&&!rtl_irq(id))usb_host_irq(id);
+    if(card_irq(id)||arm_nvme_irq(id)||hdmi_irq(id)||thermal_irq(id))return;
+    if(!rk_i2c_irq(&rtc_bus,id)&&!rtl_irq(id)&&!rga_irq(id))usb_host_irq(id);
 }
 #include "../../boot/arm64/events.h"
 static void board_start(const void *dt){
@@ -72,6 +74,7 @@ static void board_start(const void *dt){
     rk_resources(dt);
     hdmi_discover(dt);
     vop_discover(dt);
+    rga_discover(dt,&hw.fb);
     inventory(dt);
     usb_hosts(dt);
     memory();

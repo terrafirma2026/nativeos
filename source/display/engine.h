@@ -12,6 +12,7 @@ typedef struct {
     void (*shutdown)(void);
     // Return remaining region count, GPU_DECLINED with damage intact,
     // or GPU_FAULT if writes to the target are no longer safe.
+    // damage points to the full MAX_LAYERS*2 output array, count is its input length.
     // A driver may park its owner. Retire any device work before returning.
     int (*render)(const Display *,const SceneList *,const uint32_t *base,
                   Damage *damage,unsigned count);

@@ -28,6 +28,13 @@ static int tile_source(const SceneList *s,Damage tile,const DrawOp **source,unsi
 }
 typedef struct {Damage rect;const DrawOp *op;} GpuTile;
 enum { TILE_LIMIT=96 };
+static inline Damage tile_clip(const Display *out,Damage r){
+    if(r.x<0){r.w+=r.x;r.x=0;}
+    if(r.y<0){r.h+=r.y;r.y=0;}
+    if(r.x+r.w>(int)out->width)r.w=(int)out->width-r.x;
+    if(r.y+r.h>(int)out->height)r.h=(int)out->height-r.y;
+    return r;
+}
 // Pitched source for a 1:1 image or a tightly packed background.
 // A null source denotes a constant fill. Offsets use the original bounds.
 static inline const uint32_t *tile_pixels(const GpuTile *tile,const SceneList *scene,

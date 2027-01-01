@@ -41,7 +41,9 @@ Both HDMI outputs report cable presence through RK3588 hot-plug interrupts. Inpu
 
 The [framebuffer driver](../../drivers/gpu/simplefb.h) accepts 32-bit RGB or BGR surfaces in the device tree, including a buffer referenced by `memory-region`. When that description is absent, the [VOP2 driver](../../drivers/gpu/rk3588_vop.h) can take over an active, full-screen linear RGB eSmart plane on either HDMI output. It preserves the existing timing and PHY configuration. It checks power, clocks, direct addressing and the active mode before allocating a scanout from the shared DMA pool. The driver supports one progressive surface up to 4096 × 2160. It leaves translated, scaled and mirrored planes alone.
 
-The desktop uses the shared renderer and ARM NEON. Cable events do not switch display modes or start capture.
+The [RGA2E driver](../../drivers/gpu/rk3588_rga.h) can accelerate solid fills and unscaled, opaque copies from the DMA pool. It needs the VDPU power domain and shared clock roots active, resets released, a direct 32-bit scanout and the supported 3.2.63318 revision. The [shared renderer](../../drivers/gpu/tiles.h) leaves text, blends, scaling and cached images to the CPU. The [command encoder](../../drivers/gpu/rga2.h) reserves 12 KiB on attachment. It submits a batch only for eligible damage and wakes the waiting job on completion or timeout.
+
+The [register simulation](../../tests/gpu/rga2_test.c) compares a mixed frame against the CPU output, including pitch padding, and tests failed and missing completions. Physical rendering speed, colour order and reset timing are unverified. The Mali-G610 is listed in the device inventory. Shader execution is unavailable. Cable events do not switch display modes or start capture.
 
 ## HDMI input
 
