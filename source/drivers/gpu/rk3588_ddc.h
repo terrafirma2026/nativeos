@@ -12,7 +12,7 @@ enum { DDC_ADDR=0xf4,DDC_SEG=0xf8,DDC_DATA=0x10c,
 typedef struct {
     uintptr_t base;
     uint64_t due;
-    unsigned irq,used,length,video,pins;
+    unsigned irq,used,length,video,pins,pcm48;
     uint16_t gate60,gate61;
     volatile unsigned active;
     uint8_t bytes[1024];
@@ -176,6 +176,7 @@ static void ddc_publish(unsigned i,HdmiDdc *d){
             *p++=arm_ports[i].model[j]=name[j];
         arm_ports[i].model[j]=0;
     }
+    d->pcm48=modes.pcm48;
     arm_ports[i].sink=gpu_sink_key(d->bytes);
     arm_port_revision++;
     if(modes.count){

@@ -88,6 +88,7 @@ static void hdmi_level(unsigned i){
         port->present=up;
         port->model[0]=0;
         port->sink=0;
+        ddc[i].pcm48=0;
         arm_port_revision++;
         unsigned bit=1u<<i;
         waiting_tx&=~bit;

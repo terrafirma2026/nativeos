@@ -10,16 +10,29 @@ typedef struct {SoundChoice channels[2];} SoundPreferences;
 _Static_assert(sizeof(SoundPreferences)==40,"sound preferences layout");
 static SoundPreferences sound_preferences;
 
+#ifdef BOARD_I2S
+static void sound_onboard(SoundChoice *p,unsigned in,unsigned route){
+    p->kind=SOUND_I2S;p->route=route;
+    if(route<BOARD_HDMI_ROUTE){
+        p->controller=BOARD_AUDIO_CONTROLLER;p->device=BOARD_AUDIO_CODEC;
+    }else if(in){
+        p->controller=BOARD_HDMI_I2S;p->device=BOARD_HDMI_CODEC;
+    }else{
+        unsigned i=route-BOARD_HDMI_ROUTE;
+        p->controller=BOARD_TX_I2S+0x4000*i;p->device=BOARD_TX_CODEC+0x20000*i;
+    }
+}
+#endif
 static int sound_choice_valid(const SoundChoice *p,unsigned in){
     if(!p->kind)return eq((const uint8_t *)p,(const uint8_t *)&(SoundChoice){0},sizeof *p);
     if(p->level>100||p->muted>1||(in&&!p->muted)||p->bdf>65535||
        !p->controller||p->controller==~0u||!p->device||p->device==~0u)return 0;
 #ifdef BOARD_I2S
     if(p->kind==SOUND_I2S){
-        if(p->bdf||p->port)return 0;
-        if(in&&p->route==BOARD_HDMI_ROUTE)
-            return p->controller==BOARD_HDMI_I2S&&p->device==BOARD_HDMI_CODEC;
-        return p->route<2&&p->controller==BOARD_AUDIO_CONTROLLER&&p->device==BOARD_AUDIO_CODEC;
+        if(p->bdf||p->port||p->route>BOARD_HDMI_ROUTE+!in)return 0;
+        SoundChoice expected;
+        sound_onboard(&expected,in,p->route);
+        return p->controller==expected.controller&&p->device==expected.device;
     }
 #endif
 #ifndef AUDIO_NO_HDA
@@ -42,10 +55,7 @@ static int sound_identify(unsigned in,const SoundPort *port,SoundChoice *p){
         p->port=s->port;p->route=s->route;
     }else{
 #ifdef BOARD_I2S
-        int hdmi=in&&port->route==BOARD_HDMI_ROUTE;
-        p->kind=SOUND_I2S;p->route=port->route;
-        p->controller=hdmi?BOARD_HDMI_I2S:BOARD_AUDIO_CONTROLLER;
-        p->device=hdmi?BOARD_HDMI_CODEC:BOARD_AUDIO_CODEC;
+        sound_onboard(p,in,port->route);
         return 1;
 #elif defined(AUDIO_NO_HDA)
         return 0;

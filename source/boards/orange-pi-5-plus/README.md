@@ -57,7 +57,7 @@ The receiver shares the [GPIO interrupt driver](../../drivers/board/rk3588_gpio.
 
 ## Analog output
 
-In **Settings → Sound**, select **Headphones** or **Speaker** and play the preview. The [Sound router](../../drivers/audio/router.h) mixes the existing preview directly into DMA memory at 48 kHz, stereo, 16 bits. USB audio remains a separate choice. HDMI output audio is unavailable. See [HDMI audio input](#hdmi-audio-input) for the receiver.
+In **Settings → Sound**, select **Headphones** or **Speaker** and play the preview. The [Sound router](../../drivers/audio/router.h) mixes the existing preview directly into DMA memory at 48 kHz, stereo, 16 bits. USB audio remains a separate choice. See [HDMI output](#hdmi-audio-output) and [HDMI input](#hdmi-audio-input) for the digital routes.
 
 For a live input level, select **Onboard mic** or **Mic jack** and unmute it. Each input starts muted. Switching inputs or leaving Sound stops capture. The level slider scales the meter. NativeOS does not save a recording. The analog inputs and outputs share one DMA channel, so use USB for one direction if you need both at once.
 
@@ -164,6 +164,12 @@ Use the local Console with an unprotected progressive RGB8 source. Input is off 
 A [frame consumer](../../drivers/gpu/capture.h) receives a top-down BGR24 view in the foreground. The driver selects the next buffer at mid-frame and publishes the finished buffer at idle. While a callback or snapshot holds that buffer, the receiver keeps writing to the other one and skips delivery. The console streams into RAM without opening a file.
 
 The shared 64 MiB DMA pool must have about 25.3 MiB of contiguous space per buffer in case the source changes resolution. A single grab uses one buffer. Streaming uses two. A large display can leave too little space for both. After an unconfirmed transfer the driver keeps that memory unavailable until reboot. A missing PHY interrupt ends startup on a one-shot timeout. Recording to a video file is unavailable.
+
+### HDMI audio output
+
+In **Settings → Sound**, choose **HDMI OUT 0** or **HDMI OUT 1** and play the preview. Each port needs an active RGB8 TMDS picture and a display that advertises 48 kHz, 16-bit stereo PCM in its EDID. NativeOS checks the connected display again when you start playback.
+
+The [transmitter driver](../../drivers/audio/rk3588_hdmi_tx.h) uses I²S5 or I²S6 and the same PCM buffer and interrupt-driven playback as the analog outputs. The [HDMI routes](../../drivers/audio/rk3588_hdmi.h) share one DMA controller, so only one onboard stream runs at a time. Both ports passed [register simulation](hdmi_audio_test.h). Physical sound and link stability still need a board test.
 
 ### HDMI audio input
 

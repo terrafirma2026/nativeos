@@ -22,6 +22,10 @@ static void check_hdmi_audio(void *dt){
     uint32_t old[sizeof cru/4];memcpy(old,cru,sizeof cru);
     static uint8_t tree[512*1024] __attribute__((aligned(8)));
     assert(!fdt_open_into(dt,tree,sizeof tree));
+    for(unsigned i=0;i<2;i++){
+        int n=fdt_path_offset(tree,i?"/i2s@fddf4000":"/i2s@fddf0000");
+        if(n>=0)assert(!fdt_setprop_string(tree,n,"status","disabled"));
+    }
     int node=fdt_path_offset(tree,"/i2s@fddf8000");
     hdmi_audio_attach(tree);
     assert(node>=0&&!rx.audio&&arm_count==count);
@@ -117,4 +121,80 @@ static void check_hdmi_audio(void *dt){
     memset(&au,0,sizeof au);memset(&hai,0,sizeof hai);
     arm_count=count;now=saved;hz=rate;memcpy(cru,old,sizeof cru);
     puts("PASS HDMI audio I2S7, 128 DMA periods, EDID, ACR, FIFO drift, stop, xrun and clock restore");
+}
+
+// Run after the frame interrupts have latched two real VOP2 modes.
+static void check_playback(const void *dt){
+    unsigned count=arm_count;
+    uint64_t saved=now,rate=hz,before=available;
+    uint32_t old[sizeof cru/4];memcpy(old,cru,sizeof cru);
+    hdmi_audio_attach(dt);
+    assert(hai.outputs==3&&arm_count==count+3&&board_audio_outputs()==3);
+    hz=1000000;
+    cru[0x280/4]=4;cru[0x1c0/4]=99;cru[0x1c4/4]=2;cru[0x1d8/4]=1<<15;
+    cru[0x8f8/4]=0xf1c0;cru[0x8fc/4]=8;cru[0x828/4]=128;
+    dma2[0xfe0/4]=0x30;dma2[0xfe4/4]=0x13;dma2[0xfe8/4]=0x24;
+    dma2[0xe00/4]=0x1f071;dma2[0xe0c/4]=1;dma2[0xe10/4]=20;dma2[0xe14/4]=(15<<20)|3;
+    assert(!board_audio_buffer(0,4)&&!board_audio_buffer(1,3));
+    for(unsigned i=0;i<2;i++){
+        unsigned route=2+i,mask=4u<<(2*i),grf=tx_vo[3+3*i];
+        uint32_t *q=tx[i],*p=sai_out[i];
+        unsigned packets=q[0xaa8/4],disable=q[17];
+        uintptr_t frac=0x534+16*i;
+        cru[frac/4]=1234;
+        assert(!board_audio_buffer(0,route));
+        HdmiDdc *d=ddc+i;
+        memcpy(d->bytes,edid,128);d->used=256;
+        uint8_t *e=d->bytes;
+        e[126]=1;e[127]--;
+        memcpy(e+128,(uint8_t[128]){2,3,8,0,0x23,9,4,1},128);
+        for(unsigned j=128;j<255;j++)e[255]-=e[j];
+        e[134]=2;e[255]+=2;
+        ddc_publish(i,d);
+        assert(!d->pcm48&&!board_audio_buffer(0,route));
+        if(i){e[131]=64;e[255]-=64;}else{e[134]=4;e[255]-=2;}
+        ddc_publish(i,d);assert(d->pcm48);
+        q[0xaa8/4]=8192;
+        q[0x968/4]=i?16:0;
+        struct {uint32_t *reg,mask;} busy[]={
+            {q+0xaa8/4,2},{q+0x968/4,1},{dma2+0xe10/4,mask},{p+7,1},
+            {p+4,256},{cru+0xaf8/4,256u<<(7*i)},{phygrf[i]+32,2}
+        };
+        for(unsigned j=0;j<sizeof busy/sizeof *busy;j++){
+            *busy[j].reg^=busy[j].mask;
+            assert(board_audio_buffer(0,route)&&!board_audio_start());board_audio_stop();
+            *busy[j].reg^=busy[j].mask;
+            assert(!digital_routes&&!au.area&&!hai.dma.base&&available==before);
+        }
+        route_fail=1;
+        assert(board_audio_buffer(0,route)&&!board_audio_start());board_audio_stop();route_fail=0;
+        assert(!hat.frac&&!hat.active&&cru[frac/4]==1234);
+        for(unsigned test=0;test<5;test++){
+            assert(board_audio_buffer(0,route)&&board_audio_start());
+            assert(!board_audio_buffer(0,3-i)&&!board_audio_buffer(1,2));
+            assert(digital_routes==7&&p[7]==1&&p[4]==0x110&&p[14]==0x101);
+            assert((1u<<hai.request)==mask&&hai.irq==217+i&&dma2[64]==7);
+            assert(!q[0x968/4]&&q[0xaa8/4]==(8192|HDMI_PACKETS)&&q[0xe40/4]==6144);
+            assert(q[0xe44/4]==((i?74250u:148500u)<<4|2)&&q[0xc24/4]==0x170);
+            if(test==0){
+                dma2[64]=0;dma2[9]=dma2[10]=1;
+                assert(audio_irq(122)&&audio_pending());
+                audio_step();assert(au.phase==AU_DRAIN);
+                now=au.due;audio_step();
+            }else if(test==1){p[6]=2;assert(audio_irq(217+i));audio_step();}
+            else if(test==2){arm_ports[i].present=0;audio_step();arm_ports[i].present=1;}
+            else if(test==3){now=au.due;audio_step();}
+            else board_audio_stop();
+            assert(au.phase==AU_OFF);
+            now=au.due;audio_step();
+            assert(au.phase==AU_IDLE&&board_audio_result()==(!test?1:test==4?0:-1));
+            assert(!au.area&&available==before&&!digital_routes&&!hai.dma.base);
+            assert(q[0x968/4]==16*i&&!p[4]&&!p[7]&&q[0xaa8/4]==8192&&q[17]==disable&&tx_vo[3+3*i]==grf);
+            assert(cru[frac/4]==1234&&cru[0x8f8/4]==0xf1c0&&cru[0x8fc/4]==8&&cru[0x828/4]==128);
+        }
+        q[0xaa8/4]=packets;q[0x968/4]=0;d->pcm48=0;
+    }
+    memset(&au,0,sizeof au);memset(&hai,0,sizeof hai);
+    arm_count=count;now=saved;hz=rate;memcpy(cru,old,sizeof cru);
+    puts("PASS HDMI playback I2S5/6, EDID, dual TMDS clocks, DMA, unplug, cancel and drain");
 }

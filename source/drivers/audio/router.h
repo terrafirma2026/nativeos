@@ -35,6 +35,8 @@ static const char *sound_label(unsigned in){
     SoundChannel *ch=sound.channels+in;
     if(in&&ch->count&&ch->ports[ch->selected].route==BOARD_HDMI_ROUTE)
         return "HDMI input   /   48 kHz stereo";
+    if(!in&&ch->count&&ch->ports[ch->selected].route>=BOARD_HDMI_ROUTE)
+        return "HDMI output   /   48 kHz stereo";
     return BOARD_AUDIO_NAME "   /   48 kHz stereo";
 #else
     return "HD Audio   /   48 kHz stereo";
@@ -48,6 +50,9 @@ static void sound_arm_init(void){
         sound_add(0,"Headphones",NULL,0);
         sound_add(0,"Speaker",NULL,1);
     }
+    unsigned outputs=board_audio_outputs();
+    if(outputs&1)sound_add(0,"HDMI OUT 0",NULL,BOARD_HDMI_ROUTE);
+    if(outputs&2)sound_add(0,"HDMI OUT 1",NULL,BOARD_HDMI_ROUTE+1);
     unsigned inputs=board_audio_inputs();
     if(inputs&1)sound_add(1,"Onboard mic",NULL,0);
     if(inputs&2)sound_add(1,"Mic jack",NULL,1);

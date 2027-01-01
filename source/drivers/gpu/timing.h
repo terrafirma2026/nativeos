@@ -12,7 +12,7 @@ typedef struct {
     uint32_t flags;
 } GpuTiming;
 _Static_assert(sizeof(GpuTiming)==24,"exact timing comparison requires no padding");
-typedef struct {unsigned count;GpuTiming mode[48];} GpuTimings;
+typedef struct {unsigned count;GpuTiming mode[48];unsigned pcm48;} GpuTimings;
 static inline unsigned timing_millihz(const GpuTiming *t){
     uint64_t total=(uint64_t)t->htotal*t->vtotal;
     if(!total)return 0;

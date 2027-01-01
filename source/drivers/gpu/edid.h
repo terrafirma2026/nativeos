@@ -93,6 +93,7 @@ static __attribute__((cold)) void edid_video(EdidModes *m,unsigned vic){
 
 static __attribute__((cold)) int edid_cta(EdidModes *m,const uint8_t *c){
     unsigned end=c[2];
+    if(c[1]>=2&&(c[3]&64))m->list->pcm48=1; // CTA basic audio
     if(!end)return 1;
     if(end<4||end>127)return 0;
     if(c[1]>=3){
@@ -100,6 +101,8 @@ static __attribute__((cold)) int edid_cta(EdidModes *m,const uint8_t *c){
             unsigned tag=c[i]>>5,size=c[i]&31;
             i++;
             if(size>end-i)return 0;
+            if(tag==1&&!(size%3))for(unsigned j=i;j<i+size;j+=3)
+                if((c[j]>>3)==1&&(c[j]&7)&&(c[j+1]&4)&&(c[j+2]&1))m->list->pcm48=1;
             if(tag==2)for(unsigned j=0;j<size;j++)edid_video(m,c[i+j]);
             i+=size;
         }
@@ -110,7 +113,7 @@ static __attribute__((cold)) int edid_cta(EdidModes *m,const uint8_t *c){
 
 static __attribute__((cold)) int edid_parse(GpuTimings *list,const uint8_t *e,unsigned bytes,
                                             unsigned width,unsigned height,char name[32],unsigned *hz){
-    list->count=0;name[0]=0;*hz=0;
+    list->count=list->pcm48=0;name[0]=0;*hz=0;
     if(!e||bytes<128||e[0]||e[7]||e[18]!=1||e[19]>4||bytes!=128u*(e[126]+1))return 0;
     for(unsigned i=1;i<7;i++)if(e[i]!=255)return 0;
     for(unsigned i=0;i<bytes;i+=128){
@@ -126,7 +129,7 @@ static __attribute__((cold)) int edid_parse(GpuTimings *list,const uint8_t *e,un
         edid_detailed(&m,d);
     }
     for(unsigned i=128;i<bytes;i+=128){
-        if(e[i]==2&&!edid_cta(&m,e+i)){list->count=0;return 0;}
+        if(e[i]==2&&!edid_cta(&m,e+i)){list->count=list->pcm48=0;return 0;}
     }
     // GOP supplies dimensions only. Report an advertised rate only if
     // all matching exact timings agree. The live display engine has priority.

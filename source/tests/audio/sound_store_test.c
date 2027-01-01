@@ -54,13 +54,14 @@ static void save_sound(void){assert(!audio_control);saves++;}
 #define AUDIO_NO_HDA
 #define BOARD_AUDIO_NAME "Test codec"
 #include "drivers/audio/pcm.h"
-enum { BOARD_HDMI_I2S=44,BOARD_HDMI_CODEC=45,BOARD_HDMI_ROUTE=2 };
+enum { BOARD_TX_I2S=46,BOARD_TX_CODEC=47,BOARD_HDMI_I2S=44,BOARD_HDMI_CODEC=45,BOARD_HDMI_ROUTE=2 };
 enum { BOARD_AUDIO_FRAMES=PCM_FRAMES,BOARD_AUDIO_CONTROLLER=42,BOARD_AUDIO_CODEC=43 };
 static int16_t pcm[2*PCM_FRAMES];
 static void (*io_checkpoint)(void *);
 static int done,ready;
 static unsigned output;
 static int board_audio_ready(void){return ready==1;}
+static unsigned board_audio_outputs(void){return ready==3?3:0;}
 static unsigned board_audio_inputs(void){return ready==2?4:ready?3:0;}
 static int16_t *board_audio_buffer(unsigned input,unsigned route){
     if((sound.playing&&!sound_usb(0))||(sound.listening&&!sound_usb(1)))return NULL;
@@ -143,6 +144,14 @@ int main(void){
     reset();assert(sound_add(1,"Other input",NULL,1));sound_arm_init();
     sound_preferences_load(&stored);
     assert(mic->selected==1&&mic->level==75&&mic->muted&&!sound.listening&&!starts);
+    reset();ready=3;sound_arm_init();
+    assert(out->count==2&&strstr(sound_label(0),"HDMI"));
+    sound_action(SOUND_SELECT,0,0);sound_action(SOUND_PREVIEW,0,0);
+    assert(output==3&&sound.playing);
+    c=sound_preferences.channels[0];
+    assert(c.controller==46+0x4000&&c.device==47+0x20000&&sound_choice_valid(&c,0));
+    c.route=2;assert(!sound_choice_valid(&c,0));
+    audio_quiesce();
     puts("PASS HDMI-only input, saved route, explicit unmute and close");
     puts("PASS shared I2S and USB routes, selection across replug, preview, fault and shutdown");
 }

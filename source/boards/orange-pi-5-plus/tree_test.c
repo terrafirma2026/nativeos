@@ -13,7 +13,7 @@ static uint32_t mc[0x2800/4];
 static unsigned mc_reads,mc_writes,mc_route,mc_drop,mc_carry;
 static unsigned mc_fail,mc_updates,mc_bells;
 static uint32_t i2c7[0x220/4],sai[16],dma0[1024],audio_routes;
-static uint32_t sai7[16],dma2[1024],digital_routes;
+static uint32_t sai_out[2][16],sai7[16],dma2[1024],digital_routes;
 static void gic_mask(unsigned id){if(id==122||id==123){digital_routes&=~(1u<<(id-122));return;}if(id==118||id==119){audio_routes&=~(1u<<(id-118));return;}assert(id>=124&&id<=126);mc_route&=~(1u<<(126-id));}
 static uint32_t tx[2][0x3030/4],tx_vo[10],ddc_mux[3];
 static unsigned tx_access;
@@ -49,6 +49,13 @@ static uint32_t *mock_reg(uintptr_t addr){
     if(addr-0xfec90000<sizeof i2c7){
         assert(!(cru[0x828/4]&16384)&&!(cru[0x82c/4]&64));
         return i2c7+(addr-0xfec90000)/4;
+    }
+    for(unsigned i=0;i<2;i++){
+        unsigned off=addr-(0xfddf0000+0x4000*i);
+        if(off<sizeof sai_out[i]){
+            assert(!(cru[0x8f8/4+i]&(i?8:4096)));
+            return sai_out[i]+off/4;
+        }
     }
     if(addr-0xfddf8000<sizeof sai7){
         assert(!(cru[0x8f0/4]&1)&&(pmu[0x290/4]&(1<<18)));
@@ -166,7 +173,11 @@ static void write32(uintptr_t addr,uint32_t value){
     }
     uint32_t *r=mock_reg(addr),mask=value>>16;
     if(addr==drop_pad)return;
-    if(addr==0xfd7c052c||addr==0xfd7c0364||addr==0xfd7c036c){*r=value;return;}
+    if(addr>=0xfddf0000&&addr<0xfddf8000){
+        if((addr&0xff)==0x14){r[1]&=~((value&0x40004)>>1);value&=~0x40004u;}
+        *r=value;return;
+    }
+    if(addr==0xfd7c0534||addr==0xfd7c0544||addr==0xfd7c052c||addr==0xfd7c0364||addr==0xfd7c036c){*r=value;return;}
     if(addr-0xfec90000<sizeof i2c7){
         if(addr==0xfec9001c)*r&=~value;else *r=value;
         return;
@@ -211,7 +222,8 @@ static void write32(uintptr_t addr,uint32_t value){
     }
     if(addr>=0xfde80000&&addr<0xfdec0000){
         unsigned off=addr&0x1ffff;
-        assert(off==0x44||off==0x968||off==0x80||off==0xe4||off==0xec||off==0xf4||off==0xf8||off==0x3024||off==0x3028);
+        assert(off==0x40||off==0x820||off==0x82c||off==0xaa8||(off>=0xc20&&off<=0xc2c)||
+               off==0xe20||off==0xe40||off==0xe44||off==0xe60||off==0xe64||off==0x44||off==0x968||off==0x80||off==0xe4||off==0xec||off==0xf4||off==0xf8||off==0x3024||off==0x3028);
         if(off==0x3028)r[-2]&=~value;
         else *r=value;
         return;
@@ -297,8 +309,8 @@ static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,con
 volatile uint64_t usb_irqs;
 static int route_fail,ir_route;
 static int gic_route(unsigned id,int on){if(route_fail)return 0;
-    if(id==122||id==123||id==219){
-        unsigned bit=id==219?4:1u<<(id-122);
+    if(id==122||id==123||(id>=217&&id<=219)){
+        unsigned bit=id>=217?4:1u<<(id-122);
         if(on)digital_routes|=bit;else digital_routes&=~bit;
         return 1;
     }
@@ -373,6 +385,7 @@ unsigned ohci_count;
 #include "ir_test.h"
 static void check_capture(void);
 static void check_hdmi_audio(void *dt);
+static void check_playback(const void *dt);
 #include "rx_test.h"
 #include "ddc_test.h"
 static void check_hdmi(void *dt){
@@ -588,7 +601,7 @@ int main(int argc,char **argv){
     check_hdmi(dt);
     check_power(dt);
     check_vop(dt);
-    check_wake();
+    check_wake(dt);
     check_pcie(dt);
     check_emmc(dt);
     check_sd(dt);
@@ -674,7 +687,7 @@ int main(int argc,char **argv){
         power_input();
         check_ddc();
         vop_discover(dt);
-        check_wake();
+        check_wake(dt);
         puts("PASS enabled receiver binds from the shared ISO board tree");
     }
 }

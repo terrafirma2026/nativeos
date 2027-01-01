@@ -44,12 +44,12 @@ static inline uint64_t board_deadline(uint64_t due){
 }
 static inline void board_dispatch(void){
     if(d3_pending()||d3.due)d3_service();
-    if(au.due)audio_step();
     if(ir_pending())ir_dispatch();
     rtl_step();
     if(thermal.pending)thermal_dispatch();
     if(mali.due)mali_service();
     hdmi_service();
+    if(au.due)audio_step(); // Consume cable changes before finishing a period.
 }
 #include "drivers/board/arm_serial.h"
 

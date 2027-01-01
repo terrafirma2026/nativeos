@@ -391,7 +391,7 @@ static void check_unrouted(void){
     puts("PASS dual EDID to independent DMA planes from powered-down VO1 and VOP");
 }
 // Firmware left two independent TMDS clocks running but no active pixels.
-static void check_wake(void){
+static void check_wake(const void *dt){
     assert(hdptx[0]&&hdptx[1]&&vop.irq==188&&vop.wired==3);
     memset(cru,0,sizeof cru);memset(pmuclk,0,sizeof pmuclk);
     pmu[0x290/4]=0x50000;
@@ -478,6 +478,7 @@ static void check_wake(void){
     display_regs[0]=0;display_regs[0xb8/4]=32;
     assert(hdmi_irq(188));hdmi_service();
     assert(arm_ports[1].mode.width==1280&&available==held&&!vop.armed&&!vop.due);
+    check_playback(dt);
     video_writes=0;
     for(unsigned i=0;i<2;i++){
         arm_ports[i].mode=(Display){0};
