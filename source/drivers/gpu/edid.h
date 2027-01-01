@@ -130,7 +130,8 @@ static __attribute__((cold)) int edid_parse(GpuTimings *list,const uint8_t *e,un
     }
     // GOP supplies dimensions only. Report an advertised rate only if
     // all matching exact timings agree. The live display engine has priority.
-    if(!m.rate)return 1;
+    // A connector probe can request identification before scanout exists.
+    if((width||height)&&!m.rate)return 1;
     if(!m.ambiguous)*hz=(m.rate+500)/1000;
     if(!label)return 1;
     unsigned n=0;

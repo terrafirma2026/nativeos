@@ -29,17 +29,14 @@ static unsigned timer_seen,usb_seen_irq;
 #endif
 #include "drivers/network/ethernet/rtl8125.h"
 static inline int board_irq_ready(void){return 1;}
-static inline int board_pending(void){return rga.result||rtc_bus.result||thermal.pending||rx.event||shot.result||rtl_pending();}
+static inline int board_pending(void){return hdmi_pending()||rga.result||rtc_bus.result||thermal.pending||rtl_pending();}
 static inline uint64_t board_deadline(uint64_t due){
-    due=arm_net_deadline(rtl_deadline(due));
-    if(hdmi_due&&hdmi_due<due)due=hdmi_due;
-    return rx.due&&rx.due<due?rx.due:due;
+    return hdmi_deadline(arm_net_deadline(rtl_deadline(due)));
 }
 static inline void board_dispatch(void){
     rtl_step();
     if(thermal.pending)thermal_dispatch();
-    if(hdmi_due)hdmi_dispatch();
-    if(rx.event||rx.due||shot.result)rx_dispatch();
+    hdmi_service();
 }
 #include "drivers/board/arm_serial.h"
 

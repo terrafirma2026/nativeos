@@ -7,7 +7,14 @@ typedef struct {
 } HdmiPort;
 static HdmiPort hdmi[3]; // two TX sense lines and RX 5 V detect
 static volatile uint64_t hdmi_due;
+static char *hdmi_number(char *out,unsigned value){
+    unsigned div=1;
+    while(value/div>=10)div*=10;
+    do{*out++='0'+value/div;value%=div;div/=10;}while(div);
+    return out;
+}
 #include "rk3588_rx.h"
+#include "rk3588_ddc.h"
 
 static void hdmi_discover(const void *dt){
     int n=-1;
@@ -20,8 +27,10 @@ static void hdmi_discover(const void *dt){
         uint64_t len=0;
         if(irq==392+i&&enabled_node(dt,grf)&&
            !fdt_node_check_compatible(dt,grf,"rockchip,rk3588-sys-grf")&&
-           reg_range(dt,grf,0,&len)==0xfd58c000&&len>=0x388)
+           reg_range(dt,grf,0,&len)==0xfd58c000&&len>=0x388){
             hdmi[i]=(HdmiPort){0xfd58c000,arm_count,irq,0};
+            ddc_discover(dt,n,i,base);
+        }
         device(i?"HDMI OUT 1":"HDMI OUT 0",base,0x038000,irq,NULL);
     }
     n=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-hdmirx-ctrler");
@@ -59,6 +68,7 @@ static void hdmi_level(unsigned i){
     unsigned up=i==2?!(read32(base+0x70)&(1u<<22)):(read32(base+0x384)>>(16+i*8))&1;
     arm_device[hdmi[i].index].name=names[i][up];
     if(i==2)rx_plug(up);
+    else ddc_plug(i,up);
 }
 static void hdmi_start(void){
     for(unsigned i=0;i<3;i++){
@@ -88,7 +98,7 @@ static void hdmi_start(void){
     }
 }
 static int hdmi_irq(unsigned id){
-    if(rx_irq(id))return 1;
+    if(rx_irq(id)||ddc_irq(id))return 1;
     for(unsigned i=0;i<3;i++){
         HdmiPort *p=hdmi+i;
         if(!p->regs||p->irq!=id||!arm_device[p->index].driver)continue;
@@ -108,4 +118,18 @@ static void hdmi_dispatch(void){
         hdmi_level(i);
     }
     arm_display_changed();
+}
+
+static uint64_t hdmi_deadline(uint64_t due){
+    if(hdmi_due&&hdmi_due<due)due=hdmi_due;
+    if(rx.due&&rx.due<due)due=rx.due;
+    return ddc_next&&ddc_next<due?ddc_next:due;
+}
+static inline int hdmi_pending(void){
+    return ddc_pending||rx.event||shot.result;
+}
+static void hdmi_service(void){
+    if(hdmi_due)hdmi_dispatch();
+    if(ddc_pending||ddc_next)ddc_dispatch();
+    if(rx.event||rx.due||shot.result)rx_dispatch();
 }

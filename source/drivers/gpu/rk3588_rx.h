@@ -161,12 +161,6 @@ static void rx_program(void){
 static int rx_locked(void){
     return (rx_read(0x150)&2)&&(rx_read(0x4454)&8)&&(rx_read(0x7c)&16);
 }
-static char *rx_number(char *out,unsigned value){
-    unsigned div=1;
-    while(value/div>=10)div*=10;
-    do{*out++='0'+value/div;value%=div;div/=10;}while(div);
-    return out;
-}
 static void rx_measure(void){
     unsigned mode=rx_read(0x4458),active=rx_read(0x4434),total=rx_read(0x4438);
     unsigned sync=rx_read(0x443c),back=rx_read(0x4440),khz=rx_read(0x84);
@@ -186,9 +180,9 @@ static void rx_measure(void){
     if(rate<20000||rate>240000){rx_status("HDMI IN (invalid rate)");return;}
     rx.timing=t;
     memcpy(rx.name,"HDMI IN ",8);
-    char *s=rx_number(rx.name+8,w);*s++='x';
-    s=rx_number(s,h);*s++=' ';
-    s=rx_number(s,(rate+500)/1000);
+    char *s=hdmi_number(rx.name+8,w);*s++='x';
+    s=hdmi_number(s,h);*s++=' ';
+    s=hdmi_number(s,(rate+500)/1000);
     memcpy(s," Hz",4);
     rx_status(rx.name);
     rx.phase=RX_VIDEO;

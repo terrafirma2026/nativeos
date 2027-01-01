@@ -47,7 +47,9 @@ Register simulation covers both PCIe roots, DHCP, ring wrap, malformed frames, f
 
 ## HDMI and graphics
 
-Both HDMI outputs report cable presence through RK3588 hot-plug interrupts. Input sensing needs an enabled receiver with its active-low GPIO1_C6 pin configured as an input and the GPIO interrupt bank free. The U-Boot 2025.10 tree leaves the receiver disabled. NativeOS leaves that hardware alone. Settings shows connector state after a one-shot debounce. A 5 V indication only reports source power.
+Both HDMI outputs report cable presence through RK3588 hot-plug interrupts. If firmware has enabled the transmitter, DDC pins and timebase, [each output](../../drivers/gpu/rk3588_ddc.h) reads up to eight EDID blocks at boot and on reconnect. Device Manager shows the monitor name when available. The size marked **EDID** is the first progressive timing the [shared parser](../../drivers/gpu/edid.h) recognizes. The desktop keeps its current mode. A busy bus, an invalid response or a timeout leaves cable sensing available. [Tests](ddc_test.h) use simulated transmitters.
+
+Input sensing needs an enabled receiver with its active-low GPIO1_C6 pin configured as an input and the GPIO interrupt bank free. The U-Boot 2025.10 tree leaves the receiver disabled. NativeOS leaves that hardware alone. Settings shows connector state after a one-shot debounce. A 5 V indication only reports source power.
 
 The [framebuffer driver](../../drivers/gpu/simplefb.h) accepts 32-bit RGB or BGR surfaces in the device tree, including a buffer referenced by `memory-region`. When that description is absent, the [VOP2 driver](../../drivers/gpu/rk3588_vop.h) can take over an active, full-screen linear RGB eSmart plane on either HDMI output. It preserves the existing timing and PHY configuration. It checks power, clocks, direct addressing and the active mode before allocating a scanout from the shared DMA pool. The driver supports one progressive surface up to 4096 × 2160. It leaves translated, scaled and mirrored planes alone.
 

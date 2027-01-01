@@ -9,6 +9,8 @@ static unsigned arm_count;
 static struct {unsigned irq,id;uintptr_t base;const char *name,*driver;} arm_device[ARM_DEVICES];
 static uint32_t grf[1024],gpio[64],display_regs[0x8000/4],pmu[256],cru[1024];
 static unsigned video_writes,video_reads;
+static uint32_t tx[2][0x3030/4],tx_vo[10],ddc_mux[3];
+static unsigned tx_access;
 static uint32_t input[0x6000/4],mux_d[2],vo_grf;
 static uint8_t edid[128];
 static unsigned input_reads,input_writes,edid_bytes,phy_writes;
@@ -41,6 +43,16 @@ static uint32_t *mock_reg(uintptr_t addr){
     if(addr-0xfd5f0000<sizeof ioc0)return ioc0+(addr-0xfd5f0000)/4;
     if(addr-0x10f000<sizeof scmi)return scmi+(addr-0x10f000)/4;
     if(addr-0xfe2e0000<sizeof emmc)return emmc+(addr-0xfe2e0000)/4;
+    if(addr==0xfd5f8074)return ddc_mux;
+    if(addr-0xfd5f808c<8)return ddc_mux+1+(addr-0xfd5f808c)/4;
+    if(addr-0xfd5a800c<28)return tx_vo+(addr-0xfd5a8000)/4;
+    for(unsigned i=0;i<2;i++){
+        uintptr_t offset=addr-(0xfde80000+i*0x20000);
+        if(offset<sizeof tx[i]){
+            tx_access++;
+            return tx[i]+offset/4;
+        }
+    }
     if(addr-0xfdee0000<sizeof input)return input+(addr-0xfdee0000)/4;
     if(addr-0xfd5f8078<8)return mux_d+(addr-0xfd5f8078)/4;
     if(addr==0xfd5a8008)return &vo_grf;
@@ -75,6 +87,13 @@ static uint32_t *mock_reg(uintptr_t addr){
 }
 static void write32(uintptr_t addr,uint32_t value){
     uint32_t *r=mock_reg(addr),mask=value>>16;
+    if(addr>=0xfde80000&&addr<0xfdec0000){
+        unsigned off=addr&0x1ffff;
+        assert(off==0xec||off==0xf4||off==0xf8||off==0x3024||off==0x3028);
+        if(off==0x3028)r[-2]&=~value;
+        else *r=value;
+        return;
+    }
     if(addr==0xfc800060||addr==0xfc880060){
         assert(!value);
         companion_writes++;
@@ -136,7 +155,7 @@ static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,con
 }
 volatile uint64_t usb_irqs;
 static int route_fail;
-static int gic_route(unsigned id,int on){if(route_fail)return 0;return id==355||id==235||id==237||id==210||id==211||(id==429&&!no_alarm)||id==252||id==253||id==310||id==392||id==393;}
+static int gic_route(unsigned id,int on){if(route_fail)return 0;return id==204||id==208||id==355||id==235||id==237||id==210||id==211||(id==429&&!no_alarm)||id==252||id==253||id==310||id==392||id==393;}
 static uint32_t usb_grf[2][49],usb_regs[3][0x300/4];
 static unsigned usb_reads[2];
 static unsigned read32(uintptr_t addr){
@@ -165,6 +184,7 @@ unsigned ohci_count;
 #include "thermal_test.h"
 static void check_capture(void);
 #include "rx_test.h"
+#include "ddc_test.h"
 static void check_hdmi(void *dt){
     int gpu=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-mali");
     assert(named_spi(dt,gpu,"gpu")==126&&!named_spi(dt,gpu,"hpd"));
@@ -207,6 +227,7 @@ static void check_hdmi(void *dt){
     assert(strstr(arm_device[hdmi[1].index].name,"present"));
     assert(strstr(arm_device[hdmi[2].index].name,"(5V)"));
     check_rx(dt);
+    check_ddc();
     assert(!fdt_setprop_u32(dt,rx,"interrupts",0)&&!named_spi(dt,rx,"dma"));
     puts("PASS named IRQs, both HDMI output levels, input 5V and GPIO bank ownership");
 }
@@ -440,6 +461,7 @@ int main(int argc,char **argv){
         bytes=fread(dt,1,sizeof dt,file);fclose(file);
         assert(bytes==fdt_totalsize(dt));
         memset(hdmi,0,sizeof hdmi);
+        memset(ddc,0,sizeof ddc);
         memset(&rx,0,sizeof rx);
         memset(gpio,0,sizeof gpio);
         arm_count=0;gpio[0x78/4]=0x0101157c;
@@ -447,6 +469,7 @@ int main(int argc,char **argv){
         check_rtc(dt);
         hdmi_discover(dt);hdmi_start();rx_attach(dt);
         assert(rx.base==0xfdee0000&&rx.phase==RX_OFF);
+        check_ddc();
         puts("PASS enabled receiver binds from the shared ISO board tree");
     }
 }
