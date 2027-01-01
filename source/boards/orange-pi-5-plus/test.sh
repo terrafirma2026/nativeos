@@ -35,6 +35,8 @@ bash boot/arm64/build.sh "$here" cortex-a55 "$out/opi5plus" native.img -DARM_VIR
 python3 -B "$here/check.py" "$out/opi5plus/native.img"
 python3 -B "$here/check.py" "$out/opi5plus/native.img" --ohci
 python3 -B "$here/check.py" "$out/opi5plus/native.img" --mixed
+python3 -B "$here/check.py" "$out/opi5plus/native.img" --hubs
+python3 -B "$here/check.py" "$out/opi5plus/native.img" --fanout
 if (($#)); then
     python3 -B "$here/install_test.py" "$1" "$out/opi5plus/native.img"
     python3 -B "$here/install_test.py" "$1" "$out/opi5plus/native.img" --emmc

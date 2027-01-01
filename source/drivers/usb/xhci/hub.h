@@ -1,3 +1,4 @@
+#include "../classes/hub.h"
 // Hub-only state lives in the slot's existing page, between the control
 // response and the change bitmap. No extra allocation on HID or disk slots.
 typedef struct {UINT64 due;unsigned phase;} HubPort;
@@ -16,16 +17,17 @@ static void hub_notice(UsbTransfer *t,enum UsbDeviceEvent event,unsigned got){
     XSlot *h=t->context;
     if(h->retiring)return;
     if(event!=USB_DEV_COMPLETE){retire_branch(h->host,h->port,h->route);return;}
-    if(got)h->changes|=(t->data[0]|(got>1?t->data[1]<<8:0))&((2u<<h->ports)-1);
+    h->changes|=hub_bitmap(t->data,got,h->ports);
     xdeadline(h->host,1);
 }
+static int xhub_control(void *ctx,UsbSetup q){return usb_host_control(ctx,q);}
+static inline UsbHub xhub(XSlot *s){return (UsbHub){s,xhub_control,s->data,s->speed>=4};}
 static int xhub_bind(XSlot *s,UsbInterface f){
     unsigned bytes=f.bytes<2?f.bytes:2;
     unsigned ss=s->speed>=4;
     if(ss&&!usb_host_setup(s,(UsbSetup){0x20,12,usb_depth(s->route),0,0}))return 0;
     UINT8 *a=s->data;
-    if(!usb_host_setup(s,(UsbSetup){0xa0,6,ss?0x2a00:0x2900,0,ss?12:7})||
-       a[1]!=(ss?0x2a:0x29)||!a[2]||a[2]>USB_HUB_PORTS||bytes*8<=a[2])return 0;
+    if(!hub_descriptor((UsbHub){s,xclass_setup,a,ss},bytes))return 0;
     s->ports=a[2];
     unsigned delay=a[5]*2+20;
     if(!usb_host_hub(s,f,a[3]))return 0;
@@ -36,19 +38,6 @@ static int xhub_bind(XSlot *s,UsbInterface f){
     *hub_state(s)=(HubState){.power=1,.delay=delay,.status=pipe,
         .notice={.data=pipe.data,.bytes=bytes,.context=s,.done=hub_notice}};
     xdeadline(s->host,1);
-    return 1;
-}
-static int hub_status(XSlot *h,unsigned port,UINT32 *status){
-    if(!usb_host_control(h,(UsbSetup){0xa3,0,0,port,4}))return 0;
-    UINT32 st=u32le(h->data);*status=st;
-    // USB 2 changes 0..4 use features 16..20. USB 3 assigns distinct
-    // selectors to warm reset, link state and configuration error.
-    static const UINT8 ss_features[8]={16,0,0,19,20,29,25,26};
-    for(unsigned changes=(st>>16)&(h->speed>=4?0xffu:31u);changes;changes&=changes-1){
-        unsigned k=__builtin_ctz(changes);
-        unsigned f=h->speed>=4?ss_features[k]:16+k;
-        if(f&&!usb_host_control(h,(UsbSetup){0x23,1,f,port,0}))return 0;
-    }
     return 1;
 }
 // Wait on the same deadline queue as network and HID. A reset completion
@@ -152,13 +141,10 @@ static void xhub_service(XSlot *h){
     }
     unsigned j=hub_pick(h,now);
     if(!j){
-        if(!usb_host_setup(h,(UsbSetup){0xa0,0,0,0,4}))goto failed;
-        unsigned changes=h->data[2];
-        for(unsigned i=0;i<2;i++)if((changes>>i)&1)
-            if(!usb_host_setup(h,(UsbSetup){0x20,1,i,0,0}))goto failed;
+        if(!hub_read(xhub(h),0,NULL))goto failed;
     }else if(j<=h->ports){
         UINT32 st;
-        if(!hub_status(h,j,&st))goto failed;
+        if(!hub_read(xhub(h),j,&st))goto failed;
         if(!h->retiring)hub_port(h,j,st);
     }
     if(!h->retiring&&!b->notice.queued&&!h->changes&&

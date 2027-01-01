@@ -10,12 +10,12 @@ The [RK3588 handoff](xhci/rk3588.h) checks each controller before the [DWC3 driv
 
 | Role | Controller | Where data goes |
 | --- | --- | --- |
-| Host | xHCI, including root and external hubs. [OHCI](ohci/ohci.h) for direct keyboards and mice on RK3588 | IN receives from a peripheral. OUT sends to it. |
+| Host | xHCI, including root and external hubs. [OHCI](ohci/ohci.h) for keyboards and mice on RK3588, directly or through full-speed hubs | IN receives from a peripheral. OUT sends to it. |
 | Device | DWC2 on Pi 4 USB-C | IN sends to the attached computer. OUT receives from it. |
 
 Use [device controller discovery](DEVICE.md#discover-a-controller) to find ready peripheral ports on any target. An endpoint address belongs to one device on one bus. A hub routes traffic to the addressed child. It has its own control endpoint and interrupt IN status endpoint. EP0 stays with the owner of each bus. Host discovery does not connect the device port or select a device profile. Moving data between roles requires an explicit application and separate DMA ownership.
 
-OHCI uses a hardware periodic list and reports completions through interrupts. It shares the [configuration parser](host/config.h), [HID selection](classes/hid/bind_hid.h) and [input handling](classes/hid/input.h) with xHCI. Each admitted bus uses two DMA pages for the schedule, descriptors and control data. The general host pipe API below currently applies to xHCI.
+OHCI uses a hardware periodic list and reports completions through interrupts. It shares the [configuration parser](host/config.h), [HID selection](classes/hid/bind_hid.h) and [input handling](classes/hid/input.h) with xHCI. The [hub class](classes/hub.h) decodes the same status bitmaps and change requests for both controllers. OHCI supports up to five external hub tiers, 15 ports per hub and 127 addresses per bus, subject to available bandwidth and memory. Two DMA pages cover the first 15 devices. The controller allocates seven more on demand when the tree outgrows that space. The general host pipe API below currently applies to xHCI.
 
 ## Transfers
 

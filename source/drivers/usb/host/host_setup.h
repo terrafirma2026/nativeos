@@ -5,6 +5,7 @@
 static inline int usb_host_setup(XSlot *s,UsbSetup q){
     return !s->retiring&&q.length<=4096&&xctrl(s,q.type|(q.request<<8),q.value,q.index,q.length);
 }
+static inline int xclass_setup(void *ctx,UsbSetup q){return usb_host_setup(ctx,q);}
 // Commit a bulk pair or one/two independent interrupt inputs in one command.
 static int usb_host_pair(XSlot *s,UsbInterface first,UsbInterface second,int bulk){
     if(s->retiring||!first.in||!xring(s->host,&s->rx))return 0;

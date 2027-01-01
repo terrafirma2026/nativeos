@@ -28,7 +28,7 @@ static unsigned hw_usb_count(void){
 #endif
     for(unsigned i=0;i<xhost_count;i++)n+=xhosts[i].used;
 #ifdef BOARD_OHCI
-    for(unsigned i=0;i<ohci_count;i++)n+=ohci[i].ports;
+    for(unsigned i=0;i<ohci_count;i++)n+=ohci[i].used;
 #endif
     return n;
 }
@@ -64,11 +64,13 @@ static UsbInfo hw_usb(unsigned i){
 #ifdef BOARD_OHCI
     for(unsigned j=0;j<ohci_count;j++){
         const OhHost *h=ohci+j;
-        if(i>=h->ports){i-=h->ports;continue;}
-        const OhHid *s=h->hid[i];
+        if(i>=h->used){i-=h->used;continue;}
+        const OhDevice *s=h->dev[i];
         if(!s||!s->roles)break;
+        if(s->ports)return (UsbInfo){.controller=h->slot,.port=s->root+1,.route=s->route,.vid=s->vid,
+            .pid=s->pid,.cls=USB_HUB,.ports=s->ports,.ready=1,.speed=1};
         unsigned boot=(!s->keys.bytes?HID_KEYS:0)|(!s->mouse.layout.count?HID_POINTER:0);
-        return (UsbInfo){.controller=h->slot,.port=i+1,.vid=s->vid,.pid=s->pid,.cls=USB_HID,
+        return (UsbInfo){.controller=h->slot,.port=s->root+1,.route=s->route,.vid=s->vid,.pid=s->pid,.cls=USB_HID,
             .protocol=s->roles,.ready=1,.speed=(s->ep0&8192)?2:1,.boot=boot&s->roles,
             .interval_us=1000*s->input[!s->input[0].interval].interval,
             .report_rate=s->mouse.rate};

@@ -1,7 +1,42 @@
 #include <assert.h>
 #include <stdio.h>
 #include "drivers/usb/host/config.h"
+#include "drivers/usb/classes/hub.h"
+static uint8_t data[12];
+static unsigned calls,features;
+static int request(void *ctx,UsbSetup q){
+    assert(ctx==data);
+    calls++;
+    if(q.request==6)return q.type==0xa0&&q.value==data[1]*256&&q.length==(data[1]==0x29?7:12);
+    if(!q.request)return q.type==(q.index?0xa3:0xa0)&&q.length==4;
+    assert(q.request==1&&q.type==(q.index?0x23:0x20)&&!q.length&&q.value<32);
+    features|=1u<<q.value;
+    return 1;
+}
+static void requests(void){
+    UsbHub h={data,request,data,0};
+    data[0]=10;data[1]=0x29;data[2]=8;
+    assert(hub_descriptor(h,2)&&!hub_descriptor(h,1));
+    data[0]=9;assert(!hub_descriptor(h,2));
+    data[2]=0;assert(!hub_descriptor(h,2));
+    data[0]=11;data[2]=16;assert(!hub_descriptor(h,3));
+    data[2]=15;assert(hub_descriptor(h,2));
+    h.ss=1;data[1]=0x2a;data[0]=12;assert(hub_descriptor(h,2));
+    data[0]=data[1]=data[2]=data[3]=255;
+    assert(!hub_bitmap(NULL,0,8)&&hub_bitmap(data,1,15)==255&&hub_bitmap(data,2,8)==511);
+    assert(hub_bitmap(data,2,15)==65535&&hub_bitmap(data,2,3)==15);
+    uint32_t st;
+    calls=0;
+    assert(hub_read(h,8,&st)&&st==UINT32_MAX&&calls==7);
+    assert(features==((1u<<16)|(1u<<19)|(1u<<20)|(1u<<29)|(1u<<25)|(1u<<26)));
+    h.ss=0;features=calls=0;
+    assert(hub_read(h,15,&st)&&calls==6&&features==0x1f0000);
+    features=calls=0;
+    assert(hub_read(h,0,NULL)&&calls==3&&features==3);
+    puts("PASS hub descriptors, short masks, bounds and hub, USB 2 and SuperSpeed change acknowledgements");
+}
 int main(void){
+    requests();
     unsigned path=0;
     for(unsigned i=1;i<=5;i++){
         unsigned child=usb_child(path,i);

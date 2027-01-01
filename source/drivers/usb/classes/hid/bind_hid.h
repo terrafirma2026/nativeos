@@ -37,10 +37,9 @@ static unsigned hid_select(HidBinding *b,const UsbConfig *cfg,void *ctx,HidSetup
     }
     return *retiring?0:claimed;
 }
-static int xhid_setup(void *ctx,UsbSetup q){return usb_host_setup(ctx,q);}
 static int xhid(XSlot *s,const UsbConfig *cfg){
     HidBinding b={0};
-    unsigned claimed=hid_select(&b,cfg,s,xhid_setup,s->data,&s->retiring);
+    unsigned claimed=hid_select(&b,cfg,s,xclass_setup,s->data,&s->retiring);
     if(!claimed)return 0;
     UsbInterface key=b.key,mouse=b.mouse;
     int shared=mouse.in&&mouse.in==key.in;
