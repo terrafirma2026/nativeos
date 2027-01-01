@@ -43,7 +43,7 @@ A ready [EHCI controller](../../drivers/usb/ehci/ehci.h) can mount a directly co
 
 ### USB-C device mode
 
-Connect an external host before boot and have firmware leave the USB-C controller idle in peripheral mode. The [DWC3 driver](../../drivers/usb/dwc3/peripheral.h) exposes the port through the [same device API](../../drivers/usb/DEVICE.md) as the Pi 4. A built-in function must supply its descriptors and request a connection. The fixed host ports remain independent. Full-speed and high-speed control, bulk and interrupt transfers have register simulation coverage only.
+Connect an external host before boot and have firmware leave the USB-C controller idle in peripheral mode. The [DWC3 driver](../../drivers/usb/dwc3/peripheral.h) exposes the port through the [same device API](../../drivers/usb/DEVICE.md) as the Pi 4. A built-in function must supply its descriptors and request a connection. The fixed host ports remain independent. USB 2 full-speed and high-speed profiles can use control, bulk, interrupt and isochronous endpoints. A host can also enable remote wake. The [register model](../../tests/usb/dwc3_test.c) runs on the build machine and as freestanding ARM64 code in QEMU. Physical streaming and wake timing remain unverified.
 
 ## Infrared remote
 

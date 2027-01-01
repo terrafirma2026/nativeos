@@ -65,7 +65,7 @@ Use `port->enqueue(address, &request)` for a stream. Each endpoint direction has
 
 Callbacks run in the foreground. Keep them short. Defer profile and connection changes until the callback returns. A reset or detach invalidates every active endpoint at once. Keep queued requests, callback contexts and data alive through their individual returns, which can span several turns. Reacquire endpoint pointers after configuration or interface changes. A controller stop timeout withdraws the port. Keep the arena reserved on that fault until hardware reset.
 
-Use `cancel(address)` to request an asynchronous stop. Wait for the event before reusing storage. Call `halt(address, 1)` or `halt(address, 0)` on an idle bulk or interrupt endpoint. Cancel outstanding packets before `connect(0)`. DWC2 rejects a disconnect while DMA or callback returns are outstanding. DWC3 reports detach after hardware confirms the stop. Remote wake requires configuration attribute bit 5, host permission and at least 5 ms of suspend. A successful `wake()` starts a timed pulse.
+Use `cancel(address)` to request an asynchronous stop. Wait for the event before reusing storage. Call `halt(address, 1)` or `halt(address, 0)` on an idle bulk or interrupt endpoint. Cancel outstanding packets before `connect(0)`. DWC2 rejects a disconnect while DMA or callback returns are outstanding. DWC3 reports detach after hardware confirms the stop. Remote wake requires configuration attribute bit 5, host permission and at least 5 ms of suspend. On DWC2, `wake()` starts a timed pulse. DWC3 requests recovery from a suspended link and waits for a controller event to report resume.
 
 ## Control transfers and limits
 
@@ -77,4 +77,12 @@ DWC2 currently supports EP0 at 64 bytes, up to 896 bytes of callback data, 16 in
 
 The [register tests](../../tests/usb/dwc2_test.c) simulate both device mode and boot-keyboard host mode. They cover interrupted control transfers, concurrent stops and timer deadlines. Physical enumeration, throughput and isochronous timing still need a Pi and an external host.
 
-[Orange Pi 5 Plus DWC3](dwc3/discover.h) requires a firmware-selected device role with VBUS present at discovery and connection. It supports USB 2 full and high speed, EP0 at 64 bytes, configuration trees and control payloads up to 2,048 bytes, bulk and single-transaction interrupt transfers. It reserves one DMA page for the event ring, transfer descriptors and control data. The [register tests](../../tests/usb/dwc3_test.c) simulate both speeds, reset, cancellation and controller faults. SuperSpeed, isochronous data, remote wake and live role switching remain unsupported on this backend.
+[Orange Pi 5 Plus DWC3](dwc3/discover.h) requires a firmware-selected device role with VBUS present at discovery and connection. It supports USB 2 full and high speed, EP0 at 64 bytes, configuration trees and control payloads up to 2,048 bytes, bulk, single-transaction interrupt transfers and host-authorized remote wake. It reserves one DMA page for events, transfer descriptors and control data.
+
+### DWC3 isochronous streams
+
+Declare bandwidth on a nonzero alternate setting. DWC3 accepts `bInterval` from 1 to 14 and up to three transactions per high-speed interval. Use `caps.iso_transactions` and `caps.iso_interval` when set. Zero selects the general transaction count and the USB 2 interval limit, respectively. For OUT, reserve the whole `ep->payload` even when short packets are expected. For IN, queue the actual length.
+
+An isochronous profile reserves one additional DMA page for all directions. Each direction can stage six requests from its queue. The controller starts on a host timing event and consumes one request per interval. Queue ahead to keep it running. If an interval is missed, the driver stops that direction before returning its buffers. Requeue after all callbacks arrive.
+
+The [register model](../../tests/usb/dwc3_test.c) runs on the host and [in ARM64 QEMU](../../tests/usb/dwc3.sh). It covers both speeds, concurrent streams, remote wake, reset and fault recovery. This tests the driver logic. It cannot establish physical throughput, frame accuracy or electrical behavior. SuperSpeed and live role switching remain unsupported.

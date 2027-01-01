@@ -11,7 +11,7 @@ The [RK3588 handoff](dwc3/rk3588.h) checks power, clocks and PHY state. [DWC3 di
 | Role | Controller | Where data goes |
 | --- | --- | --- |
 | Host | xHCI, including root and external hubs. [OHCI](ohci/ohci.h) for keyboards and mice on RK3588, directly or through full-speed hubs. [EHCI](ehci/ehci.h) for direct high-speed storage on RK3588 | IN receives from a peripheral. OUT sends to it. |
-| Device | Pi 4 DWC2 and Orange Pi 5 Plus DWC3 on USB-C | IN sends to the attached computer. OUT receives from it. |
+| Device | Pi 4 DWC2 and Orange Pi 5 Plus DWC3 on USB-C, including [isochronous streams](DEVICE.md#dwc3-isochronous-streams) | IN sends to the attached computer. OUT receives from it. |
 
 Use [device controller discovery](DEVICE.md#discover-a-controller) to find ready peripheral ports on any target. An endpoint address belongs to one device on one bus. A hub routes traffic to the addressed child. It has its own control endpoint and interrupt IN status endpoint. EP0 stays with the owner of each bus. Host discovery does not connect the device port or select a device profile. Moving data between roles requires an explicit application and separate DMA ownership.
 

@@ -8,7 +8,7 @@ enum {
     D3_EVENT=0xc400,D3_SIZE=0xc408,D3_COUNT=0xc40c,
     D3_CFG=0xc700,D3_CTL=0xc704,D3_EVENTS=0xc708,D3_STATUS=0xc70c,D3_ENABLE=0xc720,
     D3_EP=0xc800,D3_RUN=1u<<31,D3_RESET=1u<<30,D3_HALTED=1u<<22,
-    D3_CONFIG=1,D3_RESOURCE=2,D3_STALL=4,D3_CLEAR=5,D3_START=6,D3_END=8,D3_NEW=9,
+    D3_CONFIG=1,D3_RESOURCE=2,D3_STALL=4,D3_CLEAR=5,D3_START=6,D3_UPDATE=7,D3_END=8,D3_NEW=9,
     D3_IOC=256,D3_ACTIVE=1024,D3_FORCE=2048,D3_RING=1024,
     D3_IDLE=0,D3_RESETTING,D3_BOOT,D3_LIVE,D3_STOPPING,D3_FAULT,
     D3_SETUP=2,D3_STATUS2,D3_STATUS3,D3_DATA,D3_WAIT,D3_REJECT
@@ -20,10 +20,22 @@ typedef struct {
     _Alignas(64) uint8_t control[2048];
 } D3Page;
 _Static_assert(sizeof(D3Page)<=4096,"DWC3 DMA page");
+// One optional DMA page covers every direction. Six queued service
+// intervals and one hardware link per direction, plus software cursors.
+enum { D3_DEPTH=6 };
+typedef struct {
+    volatile D3Trb trb[D3_DEPTH+1];
+    UsbTransfer *tail;
+    uint16_t frame;
+    uint8_t head,used,token;
+} D3Stream;
+_Static_assert(sizeof(D3Stream)*32<=4096,"DWC3 periodic rings");
 static UsbFunction d3f;
 static struct D3Controller {
     D3Page *page;
-    uint64_t due;
+    D3Stream *stream;
+    unsigned drain,errors;
+    uint64_t due,sleep;
     volatile unsigned irq;
     unsigned phase,head,boot,cmd,phys,stage,dir,length,status;
     unsigned active,ready,stop,changing,opening,resources,stall,halt,enabled;
@@ -41,26 +53,44 @@ static const UsbDeviceEndpoint *d3_endpoint(unsigned a){
     if(d3.phase!=D3_LIVE||!usb_valid_ep(a)||!(d3.active&(1u<<i)))return 0;
     return &d3f.ep[i];
 }
+static int d3_overlap(const void *p,unsigned bytes,const void *page){
+    uintptr_t a=(uintptr_t)p,b=(uintptr_t)page;
+    return a<b?bytes>b-a:a-b<4096;
+}
 static int d3_buffer(const void *p,unsigned bytes){
-    uintptr_t a=(uintptr_t)p,b=(uintptr_t)d3.page;
-    return p&&!(a&63)&&arm_dma_window(p,bytes)&&(a>=b+4096||(a<b&&bytes<=b-a));
+    return p&&!((uintptr_t)p&63)&&arm_dma_window(p,bytes)&&
+        !d3_overlap(p,bytes,d3.page)&&(!d3.stream||!d3_overlap(p,bytes,d3.stream));
 }
 static int d3_configure(const UsbDeviceProfile *p){
     uint16_t need[32]={0};
-    if(d3.phase!=D3_IDLE||d3f.returns.first||!usb_requirements(&d3f.port.caps,p,need))return 0;
+    if(d3.phase!=D3_IDLE||d3f.returns.first)return 0;
+    unsigned types=usb_requirements(&d3f.port.caps,p,need);
+    if(!types)return 0;
     for(unsigned i=0;i<p->count;i++)
         if(p->full[i].size>sizeof d3.page->control||p->high[i].size>sizeof d3.page->control)return 0;
     unsigned bytes=usb_arena_bytes(need);
     if(bytes&&(bytes>p->bytes||!d3_buffer(p->arena,p->bytes)))return 0;
+    if(types&(1u<<USB_PIPE_ISO)){
+        if(!d3.stream){
+            D3Stream *rings=arm_dma_pages(d3_port.slot,1);
+            if(!rings)return 0;
+            if(d3_overlap(p->arena,p->bytes,rings)){arm_dma_free(rings);return 0;}
+            d3.stream=rings;
+        }
+    }else if(d3.stream){
+        arm_dma_free(d3.stream);d3.stream=NULL;
+    }
     usb_bind_profile(&d3f,p,need);
     return 1;
 }
 static int d3_offer(unsigned a,UsbTransfer *r,unsigned bytes){
     unsigned i=usb_slot(a),bit=1u<<i;
-    if(!d3_endpoint(a)||d3f.port.suspended||((d3.stop|d3.changing|d3.stall)&bit)||
-       !usb_device_accept(&d3f,i,r,bytes))return 0;
+    const UsbDeviceEndpoint *ep=d3_endpoint(a);
+    if(!ep||d3f.port.suspended||((d3.stop|d3.changing|d3.stall)&bit))return 0;
+    if(i>=16&&ep->type==USB_PIPE_ISO&&bytes!=ep->payload)return 0;
+    if(!usb_device_accept(&d3f,i,r,bytes))return 0;
     if(!r)d3.direct[i]=bytes;
-    if(!d3f.ep[i].busy){
+    if(!d3f.ep[i].busy||d3f.ep[i].type==USB_PIPE_ISO){
         d3f.ep[i].busy=1;
         d3.ready|=bit;d3.kick=1;
     }
@@ -80,7 +110,7 @@ static int d3_cancel(unsigned a){
 static int d3_halt(unsigned a,int on){
     const UsbDeviceEndpoint *ep=d3_endpoint(a);
     unsigned bit=1u<<usb_slot(a);
-    if(!ep||ep->busy||((d3.changing|d3.stall)&bit))return 0;
+    if(!ep||ep->busy||ep->type==USB_PIPE_ISO||((d3.changing|d3.stall)&bit))return 0;
     d3.stall|=bit;
     if(on)d3.halt|=bit;
     else d3.halt&=~bit;
@@ -139,8 +169,18 @@ static void d3_detach(void){
     d3f.port.address=d3f.port.configured=d3f.port.suspended=d3f.port.wakeup=d3f.port.high=0;
     d3f.config=NULL;
     d3f.action=d3f.test=0;
-    d3=(struct D3Controller){.phase=d3.phase==D3_FAULT?D3_FAULT:D3_IDLE,.page=d3.page};
+    d3=(struct D3Controller){.phase=d3.phase==D3_FAULT?D3_FAULT:D3_IDLE,.page=d3.page,.stream=d3.stream};
     usb_notify(&d3f,USB_DEV_DETACH,0,0);
+}
+static int d3_wake(void){
+    if(d3.phase!=D3_LIVE||!usb_can_resume(&d3f.port,arm_ticks()-d3.sleep,hz)||!d3_session())return 0;
+    unsigned status=d3_read(D3_STATUS),ctl=d3_read(D3_CTL),events=d3_read(D3_EVENTS);
+    // Only a suspended USB2 link may request recovery. The controller
+    // times the signal. Link-change IRQ stays enabled until U0 or reset.
+    if((status&(1u<<29))||((status>>18)&15)!=3||(ctl&(15u<<5))||(events&8))return 0;
+    d3_write(D3_EVENTS,events|8);
+    d3_write(D3_CTL,ctl|(8u<<5));
+    return 1;
 }
 static void d3_attach(void){
     if(!d3_port.base||d3.page)return;
@@ -149,13 +189,15 @@ static void d3_attach(void){
     d3.phase=D3_IDLE;
     d3f.port=(UsbDevicePort){
         .caps={.in=(1u<<d3_port.in)-2,.out=(1u<<d3_port.out)-2,.tx_fifos=d3_port.in-1,
-               .high_speed=1,.transactions=1,.max_control=sizeof d3.page->control,
-               .types=(1<<USB_PIPE_BULK)|(1<<USB_PIPE_INTERRUPT),.max_bytes=0xffffff,.max_packets=0x1fffff},
+               .high_speed=1,.remote_wake=1,.transactions=1,.max_control=sizeof d3.page->control,
+               .iso_transactions=3,.iso_interval=14,.max_bytes=0xffffff,.max_packets=0x1fffff,
+               .types=(1<<USB_PIPE_BULK)|(1<<USB_PIPE_INTERRUPT)|(1<<USB_PIPE_ISO)},
         .configure=d3_configure,.connect=d3_connect,.endpoint=d3_endpoint,
-        .submit=d3_submit,.enqueue=d3_enqueue,.cancel=d3_cancel,.halt=d3_halt,.frame=d3_frame};
+        .submit=d3_submit,.enqueue=d3_enqueue,.cancel=d3_cancel,.halt=d3_halt,.frame=d3_frame,.wake=d3_wake};
     if(usb_device_register(&d3f.port))arm_device[d3_port.slot].driver="DWC3 device";
     else{arm_dma_free(d3.page);d3.page=NULL;}
 }
 #include "commands.h"
+#include "iso.h"
 #include "control.h"
 #include "events.h"

@@ -23,6 +23,7 @@ typedef struct {
     uint8_t tx_fifos,high_speed,remote_wake,transactions;
     unsigned max_bytes,max_packets;
     uint8_t types; // bit per supported USB_PIPE_* data type
+    uint8_t iso_transactions,iso_interval; // zero inherits transactions and USB 2 limit
 } UsbDeviceCaps;
 typedef struct {
     uint8_t *data;

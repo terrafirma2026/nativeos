@@ -134,7 +134,7 @@ static int dwc_connect(int on){
 }
 static int dwc_wake(void){
     uint64_t now=arm_ticks();
-    if(!udc.port.connected||!udc.port.suspended||!udc.port.wakeup||dwc.pulse||now-dwc.sleep<hz/200)return 0;
+    if(dwc.pulse||!usb_can_resume(&udc.port,now-dwc.sleep,hz))return 0;
     dwc_update(DWC_CTL,0,1);
     dwc.pulse=now+hz/500;dwc_alarm();return 1;
 }

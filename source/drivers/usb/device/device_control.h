@@ -24,6 +24,10 @@ static inline unsigned usb_address(unsigned i){return (i&15)|(i<16?128:0);}
 static inline void usb_notify(UsbFunction *f,enum UsbDeviceEvent e,unsigned k,unsigned v){
     if(f->profile.event)f->profile.event(f->profile.context,e,k,v);
 }
+// USB 2.0 remote resume requires host permission and five ms of idle.
+static inline int usb_can_resume(const UsbDevicePort *p,uint64_t elapsed,uint64_t hz){
+    return p->connected&&p->suspended&&p->wakeup&&elapsed>=(hz+199)/200;
+}
 // The host chooses OUT length. Reserve complete receive packets and one
 // service interval for periodic transfers. Direct submits use the arena.
 static inline int usb_device_accept(UsbFunction *f,unsigned i,UsbTransfer *r,unsigned bytes){
@@ -44,6 +48,7 @@ static int usb_tree(const UsbDeviceCaps *c,UsbDescriptor tree,int high,uint16_t 
     unsigned available=(unsigned)c->out<<16|c->in;
     unsigned interfaces=p[4],iface=0,alt=0,left=0,seen=0,defaults=0,alts[16]={0};
     uint8_t owner[32]={0}; // interface number + 1, zero if unclaimed
+    unsigned types=1u<<USB_PIPE_CONTROL;
     for(p+=9;p<end;p+=p[0]){
         if(end-p<2||p[0]<2||p[0]>end-p)return 0;
         if(p[1]==4){
@@ -54,30 +59,43 @@ static int usb_tree(const UsbDeviceCaps *c,UsbDescriptor tree,int high,uint16_t 
             if(!alt)defaults|=1u<<iface;
         }else if(p[1]==5){
             if(p[0]<7||!left)return 0;
-            int n=usb_payload(p,high,alt,c->transactions);
-            if(n<0||(unsigned)n>c->max_bytes||!(c->types&(1u<<(p[3]&3))))return 0;
+            unsigned type=p[3]&3,limit=c->transactions;
+            if(type==USB_PIPE_ISO){
+                if(c->iso_interval&&p[6]>c->iso_interval)return 0;
+                if(c->iso_transactions)limit=c->iso_transactions;
+            }
+            int n=usb_payload(p,high,alt,limit);
+            if(n<0||(unsigned)n>c->max_bytes||!(c->types&(1u<<type)))return 0;
+            if(n)types|=1u<<type;
             unsigned i=usb_slot(p[2]),bit=1u<<i;
             if(!(available&bit)||(seen&bit)||(owner[i]&&owner[i]!=iface+1))return 0;
             seen|=bit;owner[i]=iface+1;left--;
             if(need[i]<n)need[i]=n;
         }else if(p[1]==1||p[1]==2||p[1]==7)return 0;
     }
-    return !left&&defaults==(1u<<interfaces)-1;
+    return !left&&defaults==(1u<<interfaces)-1?types:0;
 }
-static int usb_requirements(const UsbDeviceCaps *c,const UsbDeviceProfile *p,uint16_t *need){
+// Return the union of active transfer types across speeds and alternates.
+// EP0 keeps a valid control-only profile distinct from an invalid profile.
+static unsigned usb_requirements(const UsbDeviceCaps *c,const UsbDeviceProfile *p,uint16_t *need){
     if(!p||!p->device||!p->full||!p->count||p->count>255||
        (c->high_speed&&!p->high)||p->device[0]!=18||p->device[1]!=1||
        p->device[7]!=64||!usb_word(p->device+8)||p->device[17]!=p->count)return 0;
     UsbInterfaces values={0};
+    unsigned types=0;
     for(unsigned k=0;k<p->count;k++){
-        if(!usb_tree(c,p->full[k],0,need))return 0;
+        unsigned full=usb_tree(c,p->full[k],0,need);
+        if(!full)return 0;
+        types|=full;
         const uint8_t *a=p->full[k].data;
         if(usb_has(&values,a[5]))return 0;
         usb_mark(&values,a[5]);
-        if(c->high_speed&&(!usb_tree(c,p->high[k],1,need)||
-           a[5]!=p->high[k].data[5]||a[4]!=p->high[k].data[4]))return 0;
+        if(!c->high_speed)continue;
+        unsigned high=usb_tree(c,p->high[k],1,need);
+        if(!high||a[5]!=p->high[k].data[5]||a[4]!=p->high[k].data[4])return 0;
+        types|=high;
     }
-    return 1;
+    return types;
 }
 // Controllers share the same aligned arena layout. Keep raw payloads
 // until FIFO capacity checks have used them.

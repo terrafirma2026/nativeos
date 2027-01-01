@@ -1,15 +1,40 @@
 // Bootstrap commands precede Run/Stop and have no event producer. Read
 // once, then allow one delayed completion. Live commands use command IOC.
-static void d3_command_done(void){
+static void d3_release(unsigned i){
+    unsigned bit=1u<<i;
+    int error=d3.errors&bit;
+    if(d3f.ep[i].type==USB_PIPE_ISO){
+        // END on an empty stream retires the resource, not any request
+        // queued by the last completion callback while END was pending.
+        memset(&d3.stream[i],0,sizeof *d3.stream);
+        d3.drain&=~bit;
+        d3.errors&=~bit;
+        if(!(d3.stop&bit))return;
+    }
+    d3_retire(i,error?USB_DEV_ERROR:USB_DEV_CANCELLED,0);
+}
+static void d3_command_done(unsigned status){
     unsigned n=d3.phys,cmd=d3.cmd,v=d3_read(D3_EP+n*16+12);
-    if((v&(D3_ACTIVE|0xf000))||(v&15)!=cmd){d3_stop(1);return;}
+    if((v&D3_ACTIVE)||(v&15)!=cmd){d3_stop(1);return;}
     d3.cmd=0;d3.due=0;
+    unsigned result=(v>>12)&15;
+    if(status||result){
+        // Bus expiry is local to one periodic start. Fence an assigned
+        // transfer resource before returning its queue to the function.
+        unsigned i=d3_slot(n),bit=1u<<i;
+        if(n>=2&&cmd==D3_START&&d3f.ep[i].type==USB_PIPE_ISO&&
+           (!status||status==2)&&(!result||result==2)){
+            d3.index[n]=(v>>16)&127;
+            d3.stop|=bit;d3.errors|=bit;
+        }else d3_stop(1);
+        return;
+    }
     if(cmd==D3_START){
         d3.index[n]=(v>>16)&127;
         if(!d3.index[n])d3_stop(1);
     }else if(cmd==D3_END){
         d3.index[n]=0;
-        if(n>=2)d3_retire(d3_slot(n),USB_DEV_CANCELLED,0);
+        if(n>=2)d3_release(d3_slot(n));
     }else if(n>=2&&(cmd==D3_CLEAR||cmd==D3_STALL)){
         unsigned i=d3_slot(n),on=cmd==D3_STALL;
         d3f.ep[i].halted=on;
@@ -25,17 +50,21 @@ static void d3_command(unsigned n,unsigned cmd,unsigned a,unsigned b){
     d3_write(r+12,cmd|D3_ACTIVE|(d3.phase==D3_LIVE?D3_IOC:0));
     if(d3.phase==D3_LIVE)d3.due=arm_ticks()+hz/100;
     else if(d3_read(r+12)&D3_ACTIVE)d3.due=arm_ticks()+hz/1000;
-    else d3_command_done();
+    else d3_command_done(0);
 }
 static void d3_config_ep(unsigned n){
     unsigned size=64,type=0,interval=0;
     if(n>=2){
         UsbDeviceEndpoint *ep=&d3f.ep[d3_slot(n)];
         type=ep->type;size=ep->size;
-        if(type==USB_PIPE_INTERRUPT)interval=ep->interval>14?13:ep->interval-1;
+        if(type==USB_PIPE_INTERRUPT||type==USB_PIPE_ISO)interval=ep->interval>14?13:ep->interval-1;
+        if(type==USB_PIPE_ISO)memset(&d3.stream[d3_slot(n)],0,sizeof *d3.stream);
     }
+    unsigned events=256; // XferComplete
+    if(n<2||type==USB_PIPE_ISO)events|=1024; // XferNotReady
+    if(type==USB_PIPE_ISO)events|=512; // XferInProgress for each service interval
     d3_command(n,D3_CONFIG,(type<<1)|(size<<3)|((n&1?n/2:0)<<17),
-               (n<<25)|(interval<<16)|256|(n<2?1024:0));
+               (n<<25)|(interval<<16)|events);
 }
 static volatile D3Trb *d3_trb(unsigned n){
     // EP0 IN has a second adjacent TRB. OUT and non-control never chain.

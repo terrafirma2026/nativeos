@@ -7,10 +7,11 @@ static inline int d3_irq(unsigned id){
     d3.irq=1;
     return 1;
 }
-static void d3_bus(unsigned event){
+static void d3_bus(unsigned event,unsigned link){
     switch(event){
     case 0:d3_stop(0);break;
     case 1:
+        d3_write(D3_EVENTS,d3_read(D3_EVENTS)&~8u);
         d3_write(D3_CFG,d3_read(D3_CFG)&~0x3f8u);
         d3.stop|=d3.active;
         d3.changing=d3.active;d3.reset=1;
@@ -24,23 +25,34 @@ static void d3_bus(unsigned event){
         d3f.port.high=!speed;usb_notify(&d3f,USB_DEV_SPEED,0,!speed);
         break;
     }
-    case 4:case 6:
-        d3f.port.suspended=event==6;
-        usb_notify(&d3f,event==6?USB_DEV_SUSPEND:USB_DEV_RESUME,0,0);
+    case 6:
+        if(link!=3||d3f.port.suspended)break;
+        d3.sleep=arm_ticks();d3f.port.suspended=1;
+        usb_notify(&d3f,USB_DEV_SUSPEND,0,0);
+        break;
+    case 3:case 4:
+        if(!d3f.port.suspended||(event==3&&link))break;
+        d3_write(D3_EVENTS,d3_read(D3_EVENTS)&~8u);
+        d3f.port.suspended=0;
+        usb_notify(&d3f,USB_DEV_RESUME,0,0);
         break;
     case 9:case 11:d3_stop(1);break;
     }
 }
 static void d3_event(unsigned e){
     if(e&1){
-        if((e&255)==1)d3_bus(e>>8&15);
+        if((e&255)==1)d3_bus(e>>8&15,e>>16&15);
         else d3_stop(1);
         return;
     }
     unsigned n=e>>1&31,kind=e>>6&15,status=e>>12&15;
     if(kind==7){
-        if(!d3.cmd||n!=d3.phys||(e>>24&15)!=d3.cmd||status)d3_stop(1);
-        else d3_command_done();
+        if(!d3.cmd||n!=d3.phys||(e>>24&15)!=d3.cmd)d3_stop(1);
+        else d3_command_done(status);
+        return;
+    }
+    if(n>=2&&d3f.ep[d3_slot(n)].type==USB_PIPE_ISO){
+        d3_iso_event(n,kind,status,e>>16);
         return;
     }
     if(kind==3&&n<2){
@@ -88,10 +100,10 @@ static void d3_end(unsigned n){
 }
 static int d3_next(void){
     if(d3.phase==D3_BOOT){d3_boot();return 1;}
-    if(d3.stop){
-        unsigned i=__builtin_ctz(d3.stop),n=d3_phys(i);
+    if(d3.stop||d3.drain){
+        unsigned i=__builtin_ctz(d3.stop|d3.drain),n=d3_phys(i);
         if(d3.index[n])d3_end(n);
-        else d3_retire(i,USB_DEV_CANCELLED,0);
+        else d3_release(i);
     }else if(d3.reset){
         if(d3.stage!=D3_SETUP&&(d3.index[0]||d3.index[1])){
             d3_end(!!d3.index[1]);return 1;
@@ -123,7 +135,8 @@ static int d3_next(void){
         unsigned i=__builtin_ctz(d3.ready);
         UsbTransfer *r=d3f.queue[i].head;
         d3.ready&=~(1u<<i);
-        d3_transfer(d3_phys(i),1,r?r->data:d3f.ep[i].data,r?r->bytes:d3.direct[i]);
+        if(d3f.ep[i].type==USB_PIPE_ISO)d3_iso_arm(i,d3_phys(i));
+        else d3_transfer(d3_phys(i),1,r?r->data:d3f.ep[i].data,r?r->bytes:d3.direct[i]);
     }else return 0;
     return 1;
 }
@@ -134,7 +147,7 @@ static void d3_service(void){
     if(d3.due&&arm_ticks()>=d3.due){
         if(d3.phase==D3_STOPPING)d3_detach();
         else if(d3.phase==D3_RESETTING)d3_prepare();
-        else if(d3.phase==D3_BOOT)d3_command_done();
+        else if(d3.phase==D3_BOOT)d3_command_done(0);
         else if(!d3.irq)d3_stop(1);
     }
     unsigned budget=12;
