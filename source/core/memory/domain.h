@@ -8,7 +8,7 @@ typedef struct { uint64_t base; uint32_t count,domain; } DmaGrant;
 typedef struct {
     DmaDomain devices[MAX_DEVICES];
     DmaGrant grants[EXTENTS+2]; // allocator slots plus boot storage and Ethernet
-    unsigned count,levels,amd,busy,flush,max_leaf;
+    unsigned levels,amd,busy,flush,max_leaf;
 } DmaMap;
 static DmaMap *domains;
 
@@ -125,13 +125,16 @@ static int domain_close(DmaDomain *d){
     d->root=NULL;
     return 1;
 }
-static int domain_present(uint16_t rid);
+// The immutable PCI slot is also the DMA domain slot. Device removal
+// never frees the slot for a replacement during the current boot.
+static unsigned domain_index(uint16_t rid);
+static int domain_present(const DmaDomain *d);
 // On observed removal, revoke the whole context. There is no proof of
 // device drain, so keep its grant records and buffer allocations pinned.
 // A closed root with outstanding users stays quarantined until reboot.
 static int domain_current(DmaDomain *d){
     if(!d->root)return 0;
-    if(domain_present(d->rid))return 1;
+    if(domain_present(d))return 1;
     dma_guard.lost++;
     if(domain_close(d)){
         for(unsigned i=0;i<EXTENTS+2;i++){
@@ -161,20 +164,19 @@ static int domain_install(uint16_t rid,uint64_t start,uint64_t end){
         else if(start!=(uintptr_t)nv.dma||end-start!=sizeof(*nv.dma))return 0;
     }
     DmaGrant *g=domains->grants+slot;
-    unsigned n=(end-start)>>12,k=0;
+    unsigned n=(end-start)>>12;
     if(g->count){
         DmaDomain *owner=domains->devices+g->domain;
         return owner->rid==rid&&domain_current(owner)&&g->base==start&&g->count==n;
     }
     if(span_type(mapping_types,start,end-start)!=MT_WB)return 0;
-    while(k<domains->count&&domains->devices[k].rid!=rid)k++;
-    if(k==MAX_DEVICES)return 0;
+    unsigned k=domain_index(rid);
+    if(k>=MAX_DEVICES)return 0;
     DmaDomain *d=domains->devices+k;
     if(d->users&&!domain_current(d))return 0;
     if(!d->root){
         d->rid=rid;
         if(!domain_attach(d))return 0;
-        if(k==domains->count)domains->count++;
     }
     // Prepare every intermediate page before publishing the first leaf.
     DmaRun plan[SAVED_RUNS];

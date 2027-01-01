@@ -90,10 +90,16 @@ struct XHost {
 static UsbDispatch host_returns;
 static XHost *xhosts;
 static unsigned xhost_count;
-static XHost *xhost_for(const Device *d){
-    if(!d||d->class_rev>>8!=0x0c0330)return NULL;
-    for(unsigned i=0;i<xhost_count;i++)if(xhosts[i].dev==d)return xhosts+i;
-    return NULL;
+// One-based host index within the controller's PCI interface type.
+// Removing USB children never changes the controller binding.
+#ifdef NATIVE_ARM64
+static UINT8 usb_owner[ARM_DEVICES];
+#else
+static UINT8 usb_owner[MAX_DEVICES];
+#endif
+static XHost *xhost_at(unsigned controller){
+    unsigned n=usb_owner[controller];
+    return n&&n<=xhost_count&&xhosts[n-1].controller==controller?xhosts+n-1:NULL;
 }
 static void retire_branch(XHost *,unsigned,unsigned);
 static unsigned usb_more,usb_closing,usb_pins,usb_starting;

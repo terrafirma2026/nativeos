@@ -625,6 +625,7 @@ static void startup(void){
     assert(xhost_count==2&&usb_starting==2&&!usb_idle()&&io_work==&xhosts->task.work);
     for(unsigned i=0;i<2;i++){
         XHost *c=xhosts+i;
+        assert(xhost_for(devices+2*i)==c&&!xhost_for(devices+1));
         assert(c->state==X_DISCOVERED&&c->dev==devices+2*i&&c->task.run&&!c->events);
     }
     io_advance(&(Engine){0,100});

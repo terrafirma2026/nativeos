@@ -21,18 +21,6 @@ static int power_request(unsigned request){
 void lab_reboot(void){power_request(1);}
 void lab_poweroff(void){power_request(2);}
 
-// After shutdown notification the controller must never accept more I/O.
-// A missing controller or an unconfirmed shutdown is a terminal error.
-static int power_storage(void){
-#ifdef NATIVE_PORTABLE
-    if(ahci.selected)return ahci_shutdown();
-#endif
-    if(nv.stage!=20)return 1;
-    UINT32 cc=reg_get(0x14);
-    if(cc==~0u||!(cc&1)||(cc&(3u<<14)))return 0;
-    reg_set(0x14,cc|(1u<<14));
-    return io_register((void *)(UINTN)(nv.mmio+0x1c),4,14,8,5*hz,ticks_ms(1));
-}
 static void power_timeout(NativeTimer *timer,uint64_t late){
     (void)timer;(void)late;
     if(power_active==POWER_WAITING)power_active=POWER_EXPIRED;

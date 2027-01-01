@@ -40,13 +40,18 @@ static int domain_sync(DmaDomain *d,int context){
     return remap_wait((volatile uint32_t *)remap.iotlb+1,1u<<31,0)&&
            ((*remap.iotlb>>57)&3)==1;
 }
-static int domain_present(uint16_t rid){
-    return pci_endpoint(pci_device(0x80000000u|((unsigned)rid<<8)));
+static unsigned domain_index(uint16_t rid){
+    Device *d=pci_device(0x80000000u|((unsigned)rid<<8));
+    return d?(unsigned)(d-devices):MAX_DEVICES;
+}
+static int domain_present(const DmaDomain *d){
+    Device *endpoint=devices+(d-domains->devices);
+    return (uint16_t)(endpoint->key>>8)==d->rid&&pci_endpoint(endpoint);
 }
 static int domain_attach(DmaDomain *d){
     if(!remap_covers(d->rid))return 0;
     uint32_t key=0x80000000u|((unsigned)d->rid<<8);
-    if(!domain_present(d->rid))return 0;
+    if(!domain_present(d))return 0;
     unsigned id=d->id?d->id:1;
     if(!d->id)while(id<=remap.limit&&remap.reserved[id])id++;
     if(id>remap.limit)return 0;

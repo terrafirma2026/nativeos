@@ -39,15 +39,3 @@ static void drivers_online(void){
     drivers_attach();
     if(!task_start_pages(&desktop_job,&desktop_job,driver_mount,32))driver_mount();
 }
-
-// New requests are fenced and client drivers have released their owners.
-// Audio must release USB streams before the controllers stop.
-static const char *drivers_stop(void){
-    drivers_quiesce();
-    lab_enabled=esp_enabled=0;
-    ws_disable();
-    note("Closing storage");
-    if(!power_storage()||!storage_irq_stop())return "Storage shutdown unconfirmed. Reset cancelled.";
-    if(!ether_irq_stop())return "Ethernet IRQ shutdown unconfirmed. Reset cancelled.";
-    return NULL;
-}

@@ -20,7 +20,8 @@ static uint8_t (*ring)[4096];
 static struct {uint8_t (*dma)[4096];} nv;
 #include "core/memory/domain.h"
 static unsigned fail,invalidations,missing;
-static int domain_present(uint16_t rid){return rid!=missing;}
+static unsigned domain_index(uint16_t rid){return rid?rid-1u:MAX_DEVICES;}
+static int domain_present(const DmaDomain *d){return d->rid!=missing;}
 static int domain_sync(DmaDomain *d,int context){
     (void)d;(void)context;invalidations++;return !fail;
 }
@@ -49,6 +50,12 @@ static void check(unsigned amd){
     setup(amd,4,1024);
     uint64_t before=available,a=pages_get(515,1),b=pages_get(1,1),c=pages_get(3,1);
     assert(a&&b&&c);
+    assert(!domain_admit(0,a,a+4096)&&!domain_admit(MAX_DEVICES+1,a,a+4096));
+    assert(domain_admit(MAX_DEVICES,b,b+4096));
+    assert(map.devices[MAX_DEVICES-1].rid==MAX_DEVICES&&!map.devices[0].root);
+    assert(pages_put(b));
+    b=pages_get(1,1);
+    assert(b==a+515*4096);
     assert(!domain_admit(1,a,a+1)&&!domain_admit(1,a,b+4096));
     assert(domain_admit(1,a,b)&&domain_admit(1,b,b+4096));
     assert(!domain_admit(2,a,b)&&domain_admit(2,c+4096,c+8192));

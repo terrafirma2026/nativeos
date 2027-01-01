@@ -11,10 +11,9 @@ static void drivers_attach(void){
     ether_bind();
     drivers_attach_usb();
 }
-static void drivers_quiesce(void){
-    radio_stop();
-    audio_quiesce();
-    usb_quiesce();
+static XHost *xhost_for(const Device *d){
+    if(!d||d->class_rev>>8!=0x0c0330)return NULL;
+    return xhost_at(d-devices);
 }
 // Shared by the local PCI loader and Device Manager. Inspect live owners
 // without touching the bus or re-running a probe during a paint.

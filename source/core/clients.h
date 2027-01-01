@@ -24,6 +24,7 @@ static void power_action(void){
         return;
     }
     desktop_quiesce();
+    note("Closing storage");
     const char *error=drivers_stop();
     if(error){power_failed(error);return;}
     power_active=POWER_POSTED;
@@ -39,7 +40,7 @@ static void power_service(void){
     usb_service();
     if(power_active)return;
     if(desktop_job.run||remote_job.run||remote_call.ready||
-       !radio_idle(NULL)||audio_busy()||!usb_idle()){
+       !drivers_idle()){
         if(!tick_before(ticks(),power_deadline))
             power_cancel("Device busy. Power action cancelled.");
         return;

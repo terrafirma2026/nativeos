@@ -7,9 +7,9 @@ static void hda_pci_line(Report *r,unsigned i){
 }
 static void hda_inventory_report(Report *r){
     unsigned found=0;
-    for(unsigned i=0;i<device_count;i++){
-        if((devices[i].class_rev>>16)!=0x0403)continue;
-        bdf(r,devices+i);SAY(" ");hda_pci_line(r,i);ENDL();
+    for(Device *d=pci_first(PCI_MEDIA);d;d=pci_next(d)){
+        if((d->class_rev>>16)!=0x0403)continue;
+        bdf(r,d);SAY(" ");hda_pci_line(r,d-devices);ENDL();
         found++;
     }
     if(!found){SAY("HD Audio | ");SAY(hardware.pci_incomplete?"Unknown":"Absent");ENDL();}

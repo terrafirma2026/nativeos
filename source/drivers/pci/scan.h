@@ -6,9 +6,26 @@ static Device devices[MAX_DEVICES];
 #include "../../platform/inventory.h"
 static unsigned device_count,firmware_count;
 #include "config.h"
+// One slot per segment-zero function, shared by EFI and direct discovery.
+// At most 128 entries. A zero byte always terminates a collision chain.
+_Static_assert(MAX_DEVICES<=128,"PCI function index capacity");
+static UINT8 pci_functions[256];
+static inline UINT8 *pci_slot(UINT32 key){
+    UINT8 i=((key>>8)*0x9e3779b9u)>>24;
+    while(pci_functions[i]&&devices[pci_functions[i]-1].key!=key)i++;
+    return pci_functions+i;
+}
 static Device *pci_device(UINT32 key){
-    for(unsigned i=0;i<device_count;i++)if(devices[i].key==key)return &devices[i];
-    return NULL;
+    unsigned slot=*pci_slot(key);
+    return slot?devices+slot-1:NULL;
+}
+static Device *pci_record(UINT32 key){
+    UINT8 *slot=pci_slot(key);
+    if(*slot)return devices+*slot-1;
+    if(device_count==MAX_DEVICES){hardware.pci_incomplete=1;return NULL;}
+    Device *d=devices+device_count;
+    d->key=key;*slot=++device_count;
+    return d;
 }
 #include "index.h"
 #include "bridge.h"
@@ -32,11 +49,8 @@ static void pci_discover(void){
             if(!(id&65535)||(id&65535)==65535)continue;
             UINT32 hdr=(pci_read(key,12)>>16)&255;
             if(!f&&(hdr&128))count=8;
-            Device *d=pci_device(key);
-            if(!d){
-                if(device_count==MAX_DEVICES){hardware.pci_incomplete=1;continue;}
-                d=&devices[device_count++];d->key=key;
-            }
+            Device *d=pci_record(key);
+            if(!d)continue;
             if(d->id!=id)d->assigned=0;
             d->id=id;d->class_rev=pci_read(key,8);
             if((hdr&127)==1)buses[pci_secondary(owners,b,pci_read(key,24),d-devices)]=1;

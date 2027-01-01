@@ -7,25 +7,30 @@ static void xhci_info(const XHost *h,PciInfo *device){
 }
 #ifdef NATIVE_ARM64
 static void usb_controller_info(unsigned i,PciInfo *device){
+    if(!usb_owner[i])return;
+    switch(device->cls){
 #ifdef BOARD_EHCI
-    for(unsigned j=0;j<ehci_count;j++)if(ehci_bus[j].slot==i){
-        device->ports=eh_hosts[j].ports;
-        device->status=eh_hosts[j].active&&eh_hosts[j].online?DEVICE_RUNNING:DEVICE_STOPPED;
-        return;
+    case 0x0c0320:{
+        const EhHost *h=eh_hosts+usb_owner[i]-1;
+        device->ports=h->ports;
+        device->status=h->active&&h->online?DEVICE_RUNNING:DEVICE_STOPPED;
+        break;
     }
 #endif
-    for(unsigned j=0;j<xhost_count;j++)if(xhosts[j].controller==i){
-        device->driver="xHCI";
-        xhci_info(xhosts+j,device);
-        return;
-    }
 #ifdef BOARD_OHCI
-    for(unsigned j=0;j<ohci_count;j++)if(i==ohci_bus[j].slot){
-        device->ports=ohci[j].ports;
-        device->status=ohci[j].running?DEVICE_RUNNING:DEVICE_STOPPED;
-        return;
+    case 0x0c0310:{
+        const OhHost *h=ohci+usb_owner[i]-1;
+        device->ports=h->ports;
+        device->status=h->running?DEVICE_RUNNING:DEVICE_STOPPED;
+        break;
     }
 #endif
+    case 0x0c0330:{
+        const XHost *h=xhost_at(i);
+        if(h){device->driver="xHCI";xhci_info(h,device);}
+        break;
+    }
+    }
 }
 #endif
 // Keep host-local indices. Removing a device on one controller never

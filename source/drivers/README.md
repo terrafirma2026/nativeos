@@ -1,6 +1,8 @@
 # NativeOS drivers
 
-Start with [the registry](registry.h) to match a PCI device, [binding](bind.h) to see which driver owns it, and [the engine](engine.h) for startup and shutdown. [Installed drivers](modules/README.md) use the same ownership checks.
+On PCs, [PCI discovery](pci/scan.h) assigns one slot per bus, device and function. Firmware and direct discovery reuse that slot. The [registry](registry.h) matches candidates. [Installed drivers](modules/README.md) and Device Manager share the [ownership checks](bind.h).
+
+The slot identifies the [DMA domain](../core/memory/domain.h) and [USB host](usb/host/bind.h) for the boot. USB children can detach without renumbering controllers. DMA admission still checks the live endpoint. Both PC desktops [drain drivers and stop storage](stop.h) before reset.
 
 | Hardware | Source | Tests |
 | --- | --- | --- |

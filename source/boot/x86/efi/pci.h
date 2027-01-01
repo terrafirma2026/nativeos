@@ -1,9 +1,9 @@
 // Cache firmware BAR lengths before handing over the device inventory.
 static void pci_firmware(EFI_PCI_IO_PROTOCOL *io,UINTN seg,UINTN bus,UINTN slot,UINTN func,UINT32 *cfg){
     if(seg||bus>255||slot>31||func>7)return;
-    if(device_count>=MAX_DEVICES){hardware.pci_incomplete=1;return;}
-    Device *d=&devices[device_count++];
-    d->key=0x80000000u|(bus<<16)|(slot<<11)|(func<<8);d->id=cfg[0];
+    Device *d=pci_record(0x80000000u|(bus<<16)|(slot<<11)|(func<<8));
+    if(!d||d->id)return;
+    d->id=cfg[0];
     if(((cfg[3]>>16)&127)||!io->GetBarAttributes)return;
     d->assigned=1;
     for(unsigned i=0;i<6;i++)d->bar[i]=cfg[4+i];

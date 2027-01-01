@@ -2,7 +2,7 @@
 
 [NativeOS.iso](boot/x86/multiboot/README.md) uses Limine on BIOS and UEFI. Its [Multiboot2 entry](boot/x86/multiboot/entry.S) starts the [i686 desktop](boot/x86/multiboot/live32.c) or the [x86-64 desktop](boot/x86/multiboot/live64.h). Both use the same [installed volume binding](boot/x86/multiboot/storage.h). The [PC media builder](media/debug/build.sh) packages both x86 Linux hosts. The [ARM host builder](boot/arm64/host.sh) packages the ARM64 tools with the same mode launcher and installer console.
 
-Both PC targets compile the same [storage, USB, audio and network drivers](boot/x86/multiboot/README.md#shared-drivers). The [build script](drivers/build.sh) keeps their object files separate. The [driver engine](drivers/engine.h) probes devices, connects drivers and reports ownership to [Device Manager](ui/adapters/hardware.h).
+Both PC targets compile the same [storage, USB, audio and network drivers](boot/x86/multiboot/README.md#shared-drivers). The [build script](drivers/build.sh) keeps their object files separate. The [driver engine](drivers/README.md) probes devices, connects drivers and reports ownership to [Device Manager](ui/adapters/hardware.h).
 
 [Pi 4](boards/raspberry-pi-4/README.md) boots ARM64 from the same FAT partition as the PC UEFI loaders. It shares the desktop, timer queue, I/O tasks, xHCI and USB device binding with the PC builds. The [foreground adapter](ui/adapters/foreground.h) serves both ARM boards and i686. The [display profile store](ui/adapters/display_store.h) saves scale on installed systems. The Orange Pi and x86-64 drivers also support layouts across independent outputs. ARM64 uses its own board discovery and interrupt controller.
 

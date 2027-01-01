@@ -72,6 +72,8 @@ static void start_clock(void){
     if(hz<1000000)mb_fail("PIT calibration failed");
 }
 #include "drivers/bind.h"
+#include "drivers/stop.h"
+static IoTask phy_job;
 #include "ui/adapters/hardware.h"
 #include "ui/adapters/framebuffer.h"
 #include "ui/adapters/settings.h"
@@ -84,16 +86,26 @@ static int ui_diagnostic(unsigned code,unsigned char *out,unsigned cap){
 }
 static const char *ui_power(int off){
     if(off&&!pm_control[0])return "ACPI shutdown unavailable.";
+    if(phy_job.run||!drivers_idle())return "Device busy.";
     if(!settings_drain())return settings_warning;
+    if(!ws_all_idle()||!nv_power_idle())return "Storage busy.";
     if(!usb_flush_all())return "USB storage is busy.";
     if(!module_shutdown())return "Driver service busy.";
-    if(!ether_irq_stop())return "Ethernet shutdown unconfirmed.";
     power_pending=1;
-    drivers_quiesce();
-    if(off){acpi_power_off();return "Shutdown failed.";}
-    if(restart_port)acpi_restart();
-    if(ps_write(0x64,0xfe))for(;;)__asm__ volatile("cli; hlt");
-    return "Reset unavailable.";
+    const char *error=drivers_stop();
+    if(!error){
+        if(off)acpi_power_off();
+        else{
+            if(restart_port)acpi_restart();
+            ps_write(0x64,0xfe);
+        }
+        error="Power request failed. Power cycle.";
+    }
+    // The queues are offline. Never resume the desktop on a failed reset.
+    power_dialog.error=error;
+    desk.dirty=1;
+    desktop_draw();
+    mb_fail(error);
 }
 static void board_metrics(void){
     PcTime t;
@@ -109,7 +121,6 @@ static void online_service(void){
 static void online_end(void){quiet_until=lease_due=0;}
 #include "network/dhcp.h"
 static WiredService net;
-static IoTask phy_job;
 static void start_link(void){
     wired_start(&net);
     while(net.starting){

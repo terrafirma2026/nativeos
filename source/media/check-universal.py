@@ -198,6 +198,15 @@ def boot(name, disk=None, stage="live", stick=None):
                          "ret", "home", "ret", "end", "x", "ctrl-s")
                 time.sleep(1)
                 frame(stage)
+                if medium in ("nvme", "sata"):
+                    # Drain the real queues via Start. A guest reset or a
+                    # triple fault also exits QEMU with -no-reboot.
+                    keys("ctrl-esc", "end", "ret", "right", "ret")
+                    vm.wait(timeout=15)
+                    events = [json.loads(line) for line in vm.stdout]
+                    if not any(e.get("event") == "SHUTDOWN" and
+                               e["data"].get("reason") == "guest-shutdown" for e in events):
+                        raise RuntimeError(f"Guest did not power off cleanly {events}")
                 return
             if medium == "virtio":
                 expect("VirtIO GPU frame")

@@ -42,12 +42,19 @@ static int driver_bind_usb(XSlot *s,const UsbConfig *cfg,unsigned value){
     return ready;
 }
 
+static void xhost_bind(unsigned i,Device *d,unsigned controller){
+    XHost *hc=xhosts+i;
+    hc->dev=d;hc->controller=controller;hc->state=X_DISCOVERED;
+    usb_owner[controller]=i+1;
+}
 static __attribute__((cold)) void usb_online(Device *base,Device *head,unsigned first){
     if(xhosts||usb_closing)return;
 #ifdef BOARD_EHCI
+    for(unsigned j=0;j<ehci_count;j++)usb_owner[ehci_bus[j].slot]=j+1;
     eh_start();
 #endif
 #ifdef BOARD_OHCI
+    for(unsigned j=0;j<ohci_count;j++)usb_owner[ohci_bus[j].slot]=j+1;
     ohci_start();
 #endif
     unsigned n=0;
@@ -57,8 +64,7 @@ static __attribute__((cold)) void usb_online(Device *base,Device *head,unsigned 
     if(!xhosts)return;
     for(Device *d=head;d;d=pci_next(d)){
         if((d->class_rev>>8)!=0x0c0330)continue;
-        XHost *hc=xhosts+xhost_count++;
-        hc->dev=d;hc->controller=first+(unsigned)(d-base);hc->state=X_DISCOVERED;
+        xhost_bind(xhost_count++,d,first+(unsigned)(d-base));
     }
     usb_starting=n;
     // io_submit prepends tasks. Queue in reverse PCI order for cold boot.
