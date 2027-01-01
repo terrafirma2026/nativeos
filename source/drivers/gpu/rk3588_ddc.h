@@ -1,5 +1,8 @@
-// RK3588 DesignWare HDMI QP. Borrow the transmitter clocks for EDID
-// without changing the pin mux, PHY, video timing or shared clock tree.
+// DesignWare HDMI QP. EDID uses a dedicated SCL/SDA pair on each TX.
+// Leave the CEC line, audio selector and video format untouched.
+static const RkPins ddc_pins[2]={
+    {4,5,2,{{15,5},{16,1}}},{3,5,2,{{22,5},{21,1}}}
+};
 #include "edid.h"
 #include "rk3588_link.h"
 static void vop_offer(unsigned i,const GpuTimings *modes);
@@ -9,7 +12,7 @@ enum { DDC_ADDR=0xf4,DDC_SEG=0xf8,DDC_DATA=0x10c,
 typedef struct {
     uintptr_t base;
     uint64_t due;
-    unsigned irq,used,length,video;
+    unsigned irq,used,length,video,pins;
     uint16_t gate60,gate61;
     volatile unsigned active;
     uint8_t bytes[1024];
@@ -30,6 +33,7 @@ static void ddc_discover(const void *dt,int n,unsigned i,uintptr_t base){
        fdt32_to_cpu(clk[5])!=530+3*i||fdt_stringlist_search(dt,n,"clock-names","ref")!=2)return;
     if(!rk_clock_source(clk[0]))return;
     hdptx_discover(dt,n,i);
+    ddc[i].pins=rk_pins_declared(dt,n,ddc_pins+i);
     ddc[i].base=base;
     ddc[i].irq=irq;
 }
@@ -54,34 +58,44 @@ static void ddc_release(HdmiDdc *d){
     rk_regate(60,d->gate60);
     d->gate60=d->gate61=0;
 }
-static int hdmi_bus(unsigned i,unsigned g60,unsigned g61){
-    if(!rk_powered(RK_VO1)||!rk_clocks(74,5)||!rk_clocks(59,0x1215)||
-       (read32(rk.cru+0xaec)&0x1a00)||(read32(rk.cru+0xaf0)&g60)||
-       (read32(rk.cru+0xaf4)&g61))return 0;
-    // TX0 GPIO4_B7/C0 and TX1 GPIO3_C6/C5 must be muxed to HDMI.
-    if(i?(read32(0xfd5f8074)&0xff0)!=0x550:
-       (read32(0xfd5f808c)&0xf000)!=0x5000||(read32(0xfd5f8090)&15)!=5)return 0;
-    if((read32(0xfd5a800c+i*12)&0xe00)!=0xe00||
-       !(read32(0xfd5a8024)&(1u<<(10+2*i))))return 0;
-    return 1;
+static int hdmi_clocks(unsigned g60,unsigned g61){
+    return rk_powered(RK_VO1)&&rk_clocks(74,5)&&rk_clocks(59,0x1215)&&
+        !(read32(rk.cru+0xaec)&0x1a00)&&!(read32(rk.cru+0xaf0)&g60)&&
+        !(read32(rk.cru+0xaf4)&g61);
+}
+static int ddc_ready(unsigned i){
+    return rk_pins_ready(ddc_pins+i)&&(read32(0xfd5a800c+i*12)&0xe00)==0xe00&&
+           (read32(0xfd5a8024)&(1u<<(10+2*i)));
 }
 static int ddc_open(HdmiDdc *d,unsigned i){
     uintptr_t b=d->base;
     unsigned g60=i?0:0x800,g61=i?0x84:1;
-    if(!hdmi_bus(i,g60,g61))return 0;
+    if(!hdmi_clocks(g60,g61))return 0;
+    int setup=!ddc_ready(i);
+    // Never redirect an active transmitter or steal a partial GRF handoff.
+    if(setup&&(!d->pins||d->video||(read32(0xfd5a800c+i*12)&0xe00)||
+       (read32(0xfd5a8024)&(1u<<(10+2*i)))||!hdptx_available(i)))return 0;
     d->gate60|=rk_ungate(60,g60);
     d->gate61|=rk_ungate(61,g61);
     if(!rk_clocks(60,g60)||!rk_clocks(61,g61)||read32(b+0x3014)||read32(b+DDC_ENABLE)||
        (read32(b+DDC_ADDR)&0x1e)||(read32(b+0x140)&16))goto fail;
     unsigned timer=read32(b+0x80),rate=timer?timer:ddc_ref_hz();
     if(rate<24000000||rate>600000000||!gic_route(d->irq,1))goto fail;
+    RkPinChange change={0};
+    unsigned grant=1u<<(10+2*i);
+    if(setup&&(!rk_pins_apply(&change,ddc_pins+i)||
+       !rk_field(&change,0xfd5a800c+i*12,0xe00,0xe00)||
+       !rk_field(&change,0xfd5a8024,grant,grant)))goto undo;
     if(!timer){
         write32(b+0x80,rate);
-        if(read32(b+0x80)!=rate){gic_route(d->irq,0);goto fail;}
+        if(read32(b+0x80)!=rate)goto undo;
         write32(b+0xec,1);
         write32(b+0xe4,0x085c085c);
     }
     return 1;
+undo:
+    rk_pins_undo(&change);
+    gic_route(d->irq,0);
 fail:
     ddc_release(d);
     return 0;

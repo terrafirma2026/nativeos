@@ -57,7 +57,7 @@ static int vop_timing(unsigned i,const GpuTiming *m,unsigned rate){
     // accept only the original raster. No FRL, deep colour or YUV here.
     uintptr_t tx=ddc[i].base,t=vop.base+0xc00+256*i;
     unsigned g60=i?0:0x800,g61=i?0x84:1;
-    if(!tx||!hdmi_bus(i,g60,g61)||!rk_clocks(60,g60)||!rk_clocks(61,g61)||
+    if(!tx||!hdmi_clocks(g60,g61)||!ddc_ready(i)||!rk_clocks(60,g60)||!rk_clocks(61,g61)||
        (read32(tx+0x968)&1)||(read32(0xfd5a800c+12*i)&0xff)||
        (read32(0xfd5a8000)&(3u<<(5+2*i))))return 0;
     if(!(read32(tx+0xaa8)&0x2000))return 1;

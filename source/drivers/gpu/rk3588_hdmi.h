@@ -1,8 +1,11 @@
-// RK3588 connector sensing. Do not touch the transmitter, PHY or capture DMA
-// merely because a cable is present. Firmware owns pin mux and clock setup.
+// Cable sensing runs independently of the video and capture engines.
+#include "drivers/board/rk3588_pins.h"
+static const RkPins hpd_pins[2]={
+    {1,5,1,{{5,0}}},{1,5,1,{{6,0}}}
+};
 typedef struct {
     uintptr_t regs;
-    unsigned index,irq;
+    unsigned index,irq,hpd;
     volatile unsigned masked;
 } HdmiPort;
 ArmConnector arm_ports[BOARD_OUTPUTS];
@@ -20,6 +23,8 @@ static char *hdmi_number(char *out,unsigned value){
 #include "rk3588_vop.h"
 
 static void hdmi_discover(const void *dt){
+    int ioc=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-ioc");
+    int mux=rk_window(dt,ioc,0,0xfd5f0000,0x8038)!=0;
     int n=-1;
     while((n=fdt_node_offset_by_compatible(dt,n,"rockchip,rk3588-dw-hdmi-qp"))>=0){
         if(!enabled_node(dt,n)||arm_count==ARM_DEVICES)continue;
@@ -28,10 +33,11 @@ static void hdmi_discover(const void *dt){
         unsigned i=base==0xfdea0000,irq=named_spi(dt,n,"hpd");
         int grf=fdt_node_offset_by_phandle(dt,prop(dt,n,"rockchip,grf"));
         uint64_t len=0;
-        if(irq==392+i&&enabled_node(dt,grf)&&
+        if(mux&&irq==392+i&&enabled_node(dt,grf)&&
            !fdt_node_check_compatible(dt,grf,"rockchip,rk3588-sys-grf")&&
            reg_range(dt,grf,0,&len)==0xfd58c000&&len>=0x388){
-            hdmi[i]=(HdmiPort){0xfd58c000,arm_count,irq,0};
+            hdmi[i]=(HdmiPort){.regs=0xfd58c000,.index=arm_count,.irq=irq,
+                .hpd=rk_pins_declared(dt,n,hpd_pins+i)};
             ddc_discover(dt,n,i,base);
         }
         device(i?"HDMI OUT 1":"HDMI OUT 0",base,0x038000,irq,NULL);
@@ -46,9 +52,9 @@ static void hdmi_discover(const void *dt){
     if(!sense||len!=12||fdt32_to_cpu(sense[1])!=22||fdt32_to_cpu(sense[2])!=1)return;
     int bank=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(sense[0]));
     uint64_t size=0;
-    if(enabled_node(dt,bank)&&!fdt_node_check_compatible(dt,bank,"rockchip,gpio-bank")&&
-       reg_range(dt,bank,0,&size)==0xfec20000&&size>=0x7c&&spi(dt,bank)==310)
-        hdmi[2]=(HdmiPort){0xfec20000,index,310,0};
+    if(mux&&enabled_node(dt,bank)&&!fdt_node_check_compatible(dt,bank,"rockchip,gpio-bank")&&
+       reg_range(dt,bank,0,&size)==0xfec20000&&size>=0x7c&&spi(dt,bank)==310&&rk_gpio_node(dt,1))
+        hdmi[2]=(HdmiPort){.regs=0xfec20000,.index=index,.irq=310};
 }
 static void hdmi_mask(unsigned i,unsigned mask){
     uintptr_t base=hdmi[i].regs;
@@ -86,26 +92,44 @@ static void hdmi_start(void){
         HdmiPort *p=hdmi+i;
         uintptr_t base=p->regs;
         if(!base)continue;
+        unsigned gate=0;
         if(i==2){
+            if(!rk_gpio_live(1)||rk_mux(1,22))continue;
+            gate=rk_ungate(16,0x4000);
+            if(!rk_clocks(16,0x4000))goto release;
             unsigned v=read32(base+0x78);
-            if(v!=0x01000c2b&&v!=0x0101157c&&v!=0x010219c8)continue;
+            if(v!=0x01000c2b&&v!=0x0101157c&&v!=0x010219c8)goto release;
             // Leave a shared GPIO bank alone if any line has another owner.
-            if((read32(base+0x0c)&64)||read32(base+0x10)||read32(base+0x14))continue;
+            if((read32(base+0x0c)&64)||read32(base+0x10)||read32(base+0x14))goto release;
         }
-        hdmi_mask(i,1);
-        if(!gic_route(p->irq,1))continue;
+        RkPinChange change={0};
+        unsigned mask=i==2?64:2u<<(12+2*i);
+        if(!rk_field(&change,base+(i==2?0x1c:0x308),mask,mask)||
+           !gic_route(p->irq,1)){
+            rk_pins_undo(&change);
+            goto release;
+        }
         if(i==2){
+            rk_bits(base+0x64,64,64);
             rk_bits(base+0x24,64,64);
             rk_bits(base+0x34,64,64);
             rk_bits(base+0x14,64,64);
         }else{
             unsigned sense=1u<<(12+i);
-            rk_bits(base+0x31c,sense,sense);
+            if((!rk_pins_ready(hpd_pins+i)&&(!p->hpd||!rk_pins_apply(&change,hpd_pins+i)))||
+               !rk_field(&change,base+0x31c,sense,sense)){
+                rk_pins_undo(&change);
+                gic_route(p->irq,0);
+                continue;
+            }
         }
         arm_device[p->index].irq=p->irq;
         arm_device[p->index].driver=i==2?"5V sense":"HPD";
         hdmi_mask(i,0);
         hdmi_level(i);
+        continue;
+release:
+        rk_regate(16,gate);
     }
 }
 static int hdmi_irq(unsigned id){

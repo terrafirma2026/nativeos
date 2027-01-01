@@ -343,6 +343,8 @@ static void check_routes(const GpuTimings *modes){
 // Run the whole path with both transmitters stopped and no prior buffers.
 static void check_unrouted(void){
     blank_controller();
+    memset(ddc_mux,0,sizeof ddc_mux);
+    tx_vo[3]=tx_vo[6]=tx_vo[9]=0;
     memset(txphy,0,sizeof txphy);memset(phygrf,0,sizeof phygrf);
     cru[0x8d0/4]=0x2308;cru[0x8d4/4]=1;
     cru[0x920/4]=0x60;cru[0x8f0/4]=0x800;cru[0x8f4/4]=0x85;
@@ -355,6 +357,7 @@ static void check_unrouted(void){
         for(unsigned j=0;j<128;j++)ddc_byte(i,j,edid[j]);
     }
     hdmi_service();
+    assert(ddc_ready(0)&&ddc_ready(1));
     for(unsigned i=0;i<2;i++){
         for(unsigned n=0;vop.work&&n<130;n++)hdmi_service();
         assert(!vop.work&&vop.due&&vop.start[i].phy.phase==PHY_APB);
@@ -378,7 +381,7 @@ static void check_unrouted(void){
     vop.owned=0;
     memset(cru,0,sizeof cru);
     memset(vop.start,0,sizeof vop.start);
-    puts("PASS dual EDID to independent DMA planes from stopped PHYs, gates and unrouted mixer");
+    puts("PASS dual EDID to independent DMA planes from idle pins, clocks, PHYs and mixer");
 }
 // Firmware left two independent TMDS clocks running but no active pixels.
 static void check_wake(void){

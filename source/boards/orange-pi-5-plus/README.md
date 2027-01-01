@@ -49,7 +49,9 @@ Register simulation covers both PCIe roots, DHCP, ring wrap, malformed frames, f
 
 ## HDMI and graphics
 
-Both HDMI outputs report cable presence through RK3588 hot-plug interrupts. With the display domain powered, resets released and DDC pins routed, [each output](../../drivers/gpu/rk3588_ddc.h) can read up to eight EDID blocks at boot and on reconnect. NativeOS temporarily enables missing transmitter clocks and can initialize the DDC timer from the existing clock tree. Reading a monitor does not start video output. Device Manager shows the monitor name when available. The size marked **EDID** is the first progressive timing the [shared parser](../../drivers/gpu/edid.h) recognizes. An active desktop keeps its current mode. A busy bus, an invalid response or a timeout leaves cable sensing available. [Tests](ddc_test.h) use simulated transmitters.
+Both HDMI outputs report cable presence through RK3588 hot-plug interrupts. The [pin driver](../../drivers/board/rk3588_pins.h) checks the board’s device tree before routing free hot-plug and monitor data pins. It preserves other pin functions, active GPIO outputs and interrupt users. If setup fails, it restores the fields it changed.
+
+With the display domain powered and resets released, [each output](../../drivers/gpu/rk3588_ddc.h) can read up to eight EDID blocks at boot and on reconnect. NativeOS temporarily enables missing transmitter clocks and can initialize the DDC timer from the existing clock tree. Reading a monitor does not start video output. Device Manager shows the monitor name when available. The size marked **EDID** is the first progressive timing the [shared parser](../../drivers/gpu/edid.h) recognizes. An active desktop keeps its current mode. A busy bus, an invalid response or a timeout leaves cable sensing available. [Tests](ddc_test.h) use simulated transmitters.
 
 Input sensing needs an enabled receiver with its active-low GPIO1_C6 pin configured as an input and the GPIO interrupt bank free. The U-Boot 2025.10 tree leaves the receiver disabled. NativeOS leaves that hardware alone. Settings shows connector state after a one-shot debounce. A 5 V indication only reports source power.
 
@@ -59,7 +61,7 @@ The [framebuffer driver](../../drivers/gpu/simplefb.h) accepts up to two indepen
 
 The [scanout driver](../../drivers/gpu/rk3588_scanout.h) can reuse a standby route. When all four video ports are in standby, the [routing driver](../../drivers/gpu/rk3588_route.h) can instead assign independent eSmart layers to HDMI 0 and HDMI 1. It checks the device tree connections in both directions, enables local clocks and selects each transmitter’s pixel clock. Two blank frame interrupts confirm the shared port and layer assignments before pixel DMA starts. A later connection uses its reserved layer without moving the first display.
 
-Firmware must supply powered VOP and VO1 domains, working parent clocks, released resets, HDMI pin routing and direct DMA addressing. NativeOS leaves a busy mixer alone. It uses progressive RGB8 timings with positive sync advertised by the monitor.
+Firmware must supply powered VOP and VO1 domains, working parent clocks, released resets and direct DMA addressing. NativeOS leaves a busy mixer alone. It uses progressive RGB8 timings with positive sync advertised by the monitor.
 
 - With a running link, the driver matches the existing pixel clock up to 340 MHz. Active AVI packets require the original timing.
 - With the HDMI PHY off, the [HDPTX driver](../../drivers/gpu/rk3588_link.h) can start a 74.25, 148.5 or 297 MHz link. It uses video-only TMDS, leaves DisplayPort and busy transmitters alone and waits for lock using one-shot deadlines.
@@ -72,7 +74,7 @@ The [register simulation](../../tests/gpu/rga2_test.c) compares both framebuffer
 
 ## HDMI input
 
-The [receiver](../../drivers/gpu/rk3588_rx.h) and [snapshot driver](../../drivers/gpu/rk3588_capture.h) are tested with simulated registers only. The ISO installer tree describes the input, but Live and installed NativeOS use the firmware tree. U-Boot 2025.10 disables the receiver there. These commands require firmware with an enabled receiver, VO1 power, released resets, working clocks, HDMI pins and directly routed interrupts. NativeOS does not reconfigure a busy receiver.
+The [receiver](../../drivers/gpu/rk3588_rx.h) and [snapshot driver](../../drivers/gpu/rk3588_capture.h) are tested with simulated registers only. The ISO installer tree describes the input, but Live and installed NativeOS use the firmware tree. U-Boot 2025.10 disables the receiver there. These commands require firmware with an enabled receiver, VO1 power, released resets, working clocks and directly routed interrupts. Only a local capture request can claim the receiver’s data and hot-plug pins. NativeOS leaves busy pins and the CEC line alone.
 
 Use the local Console with an unprotected progressive RGB8 source. Input is off until requested.
 
@@ -90,7 +92,7 @@ A grab requires about 25.3 MiB of contiguous DMA space to accommodate a source c
 
 Settings and Task Manager show the hottest valid package or CPU cluster reading. The [TSADC driver](../../drivers/board/rk3588_thermal.h) uses all seven channels for cooling, including the GPU and NPU. It reads firmware-owned automatic sensors without changing their shutdown policy. On a cold start it requires a supported device-tree shutdown route before starting conversions.
 
-The [fan driver](../../drivers/board/rk3588_pwm.h) checks the PWM3 pin, power and clocks before claiming an idle channel. It uses the board's two cooling trips, requests full duty at 85 °C or on invalid data, and leaves an active firmware PWM alone. Rising temperatures can trigger an interrupt. The normal desktop sample handles cooldown. Simulated tests cover register programming and thresholds. Fan speed, sensor accuracy and physical thermal shutdown still need a board test.
+The [fan driver](../../drivers/board/rk3588_pwm.h) uses the same pin driver as HDMI and checks power and clocks before claiming an idle PWM3 channel. It uses the board's two cooling trips, requests full duty at 85 °C or on invalid data, and leaves an active firmware PWM alone. Rising temperatures can trigger an interrupt. The normal desktop sample handles cooldown. Simulated tests cover register programming and thresholds. Fan speed, sensor accuracy and physical thermal shutdown still need a board test.
 
 ## Validation
 

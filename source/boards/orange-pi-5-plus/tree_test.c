@@ -15,7 +15,7 @@ static uint32_t txphy[2][0x800],phygrf[2][33];
 static uint32_t input[0x6000/4],mux_d[2],vo_grf;
 static uint8_t edid[128];
 static unsigned input_reads,input_writes,edid_bytes,phy_writes;
-static uint32_t ts[256],pwm[4],pmuclk[1024],mux3,pull3,gpio3[5];
+static uint32_t ts[256],pwm[4],pmuclk[1024],mux3,pull3,gpio3[6],gpio4[6],pads[0x10000/4],drop_pad;
 static unsigned sensor_reads,sensor_writes,pwm_writes,no_alarm;
 static uint32_t dbi[16],pcie[256],smmu[32],atu[0x224/4],config[1024];
 static unsigned changed,domain,emmc_writes;
@@ -77,7 +77,9 @@ static uint32_t *mock_reg(uintptr_t addr){
     if(addr-0xfd7f0000<sizeof pmuclk)return pmuclk+(addr-0xfd7f0000)/4;
     if(addr==0xfd5f8068)return &mux3;
     if(addr==0xfd5fa134)return &pull3;
-    if(addr-0xfec40000<sizeof gpio3)return gpio3+(addr-0xfec40000)/4;
+    if(addr-0xfec40000<sizeof gpio3){assert(!(cru[0x844/4]&4));return gpio3+(addr-0xfec40000)/4;}
+    if(addr-0xfec50000<sizeof gpio4){assert(!(cru[0x844/4]&16));return gpio4+(addr-0xfec50000)/4;}
+    if(addr-0xfd5f0000<sizeof pads)return pads+(addr-0xfd5f0000)/4;
     uintptr_t db=0xa40000000ULL+domain*0x400000;
     uintptr_t rp=0xfe150000+domain*0x10000,cf=0xf0000000+domain*0x1000000;
     if(addr-db<sizeof dbi)return dbi+(addr-db)/4;
@@ -97,6 +99,7 @@ static uint32_t *mock_reg(uintptr_t addr){
 }
 static void write32(uintptr_t addr,uint32_t value){
     uint32_t *r=mock_reg(addr),mask=value>>16;
+    if(addr==drop_pad)return;
     if(addr==0xfd5a4008&&drop_pin)return;
     if(addr==0xfd7c04c0){
         if(mask&0x180)assert(cru[0x8d0/4]&0x2000);
@@ -236,10 +239,21 @@ static void check_hdmi(void *dt){
     gpio[0x78/4]=0x0101157c;
     gpio[0x70/4]=1<<22;
     gpio[0x10/4]=1;
+    cru[0x840/4]=0x4000;
+    gpio[2]=1u<<5;
+    pads[0x8024/4]=0xa00f;pads[0x9110/4]=0xffff;
+    grf[0x308/4]=0x8000;
+    route_fail=1;hdmi_start();route_fail=0;
+    assert(grf[0x308/4]==0x8000&&pads[0x8024/4]==0xa00f);
     hdmi_start();
+    assert(!(grf[0x308/4]&0x2000));
+    assert(cru[0x840/4]==0x4000&&!arm_device[hdmi[0].index].driver);
+    assert(pads[0x8024/4]==0xa50f&&pads[0x9110/4]==0xcfff);
+    assert(!(grf[0x31c/4]&4096)&&(grf[0x31c/4]&8192));
     assert(!arm_device[hdmi[2].index].driver&&!gpio[0x14/4]);
-    gpio[0x10/4]=0;
+    gpio[0x10/4]=gpio[2]=0;
     hdmi_start();
+    assert(!cru[0x840/4]&&pads[0x8024/4]==0xa55f&&pads[0x9110/4]==0xc3ff);
     assert(arm_device[hdmi[2].index].irq==310&&gpio[0x14/4]==64&&gpio[0x34/4]==64);
     assert(strstr(arm_device[hdmi[0].index].name,"present"));
     assert(strstr(arm_device[hdmi[1].index].name,"absent"));
@@ -255,6 +269,17 @@ static void check_hdmi(void *dt){
     assert(strstr(arm_device[hdmi[1].index].name,"present"));
     assert(strstr(arm_device[hdmi[2].index].name,"(5V)"));
     check_rx(dt);
+    // Invalid pin metadata must not grant permission to change a GPIO.
+    int tx=fdt_path_offset(dt,"/hdmi@fde80000");
+    const fdt32_t *ph=rk_cells(dt,tx,"pinctrl-0",4);
+    assert(ph&&rk_pins_declared(dt,tx,ddc_pins));
+    int scl=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(ph[2]));
+    const fdt32_t *entry=rk_cells(dt,scl,"rockchip,pins",4);
+    int cfg=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(entry[3]));
+    assert(prop(dt,cfg,"drive-strength")==5);
+    assert(!fdt_setprop_inplace_u32(dt,cfg,"drive-strength",7));
+    assert(!rk_pins_declared(dt,tx,ddc_pins)&&rk_pins_declared(dt,tx,hpd_pins));
+    assert(!fdt_setprop_inplace_u32(dt,cfg,"drive-strength",5));
     check_ddc();
     assert(!fdt_setprop_u32(dt,rx,"interrupts",0)&&!named_spi(dt,rx,"dma"));
     puts("PASS named IRQs, both HDMI output levels, input 5V and GPIO bank ownership");
@@ -519,6 +544,7 @@ int main(int argc,char **argv){
         check_rtc(dt);
         hdmi_discover(dt);hdmi_start();rx_attach(dt);
         assert(rx.base==0xfdee0000&&rx.phase==RX_OFF);
+        check_input_pins();
         check_ddc();
         vop_discover(dt);
         check_wake();

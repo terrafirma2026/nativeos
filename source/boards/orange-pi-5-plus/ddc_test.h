@@ -44,6 +44,73 @@ static void check_ddc_clocks(void){
     assert(ddc_ref_hz()==24000000);
     puts("PASS dual HDMI DDC timer startup, reference clocks, shared gates and independent release");
 }
+static void check_tx_pins(void){
+    assert(ddc[0].pins&&ddc[1].pins&&hdmi[0].hpd&&hdmi[1].hpd);
+    memset(phygrf,0,sizeof phygrf);
+    tx_vo[3]=tx_vo[6]=0x2000;tx_vo[9]=8;
+    ddc_mux[0]=0xa00b;ddc_mux[1]=0xabc;ddc_mux[2]=0xaaa0;
+    cru[0x844/4]=0x14;
+    unsigned regs[]={0xc144,0xc148,0xc244,0xc248,0xc08c,0xc090};
+    unsigned saved[]={0xffff,0xffff,4,2,0x1234,0xabcd};
+    for(unsigned j=0;j<6;j++)pads[regs[j]/4]=saved[j];
+    // A pin on either half of bank 4 may already be driven or interrupting.
+    unsigned *busy[]={gpio4+2,gpio4+3,gpio4+4,gpio4+5,cru+0xa44/4,
+                     cru+0x804/4,tx[0]+0x3024/4,phygrf[0],ddc_mux+1};
+    unsigned bit[]={32768,1,32768,1,16,2,1,1,0x1000};
+    for(unsigned j=0;j<sizeof busy/sizeof *busy;j++){
+        *busy[j]^=bit[j];
+        hdmi_level(0);
+        *busy[j]^=bit[j];
+        assert(!ddc_next&&tx_vo[9]==8&&ddc_mux[1]==0xabc&&cru[0x844/4]==0x14);
+    }
+    // Reject a lost write anywhere in the group, including the last grant.
+    unsigned faults[]={0xfd5fc144,0xfd5fc148,0xfd5fc244,0xfd5fc248,
+        0xfd5fc08c,0xfd5fc090,0xfd5f808c,0xfd5f8090,0xfd5a800c,0xfd5a8024};
+    for(unsigned j=0;j<sizeof faults/sizeof *faults;j++){
+        drop_pad=faults[j];hdmi_level(0);drop_pad=0;
+        assert(!ddc_next&&tx_vo[3]==0x2000&&tx_vo[9]==8&&cru[0x844/4]==0x14);
+        assert(ddc_mux[1]==0xabc&&ddc_mux[2]==0xaaa0);
+        for(unsigned k=0;k<6;k++)assert(pads[regs[k]/4]==saved[k]);
+    }
+    tx[0][32]=0;drop_pad=0xfde80080;hdmi_level(0);drop_pad=0;
+    assert(!ddc_next&&tx_vo[3]==0x2000&&tx_vo[9]==8&&ddc_mux[1]==0xabc&&ddc_mux[2]==0xaaa0);
+    pads[0xa138/4]=0xffff;pads[0xa074/4]=0xc00c;pads[0xa238/4]=3;
+    hdmi_level(0);hdmi_level(1);
+    assert(ddc[0].active&&ddc[1].active&&cru[0x844/4]==0x14);
+    assert(tx_vo[3]==0x2e00&&tx_vo[6]==0x2e00&&tx_vo[9]==0x1408);
+    assert(ddc_mux[0]==0xa55b&&ddc_mux[1]==0x5abc&&ddc_mux[2]==0xaaa5);
+    assert(pads[0xc144/4]==0x3fff&&pads[0xc148/4]==0xfffc);
+    assert(pads[0xc244/4]==132&&pads[0xc248/4]==3);
+    assert(pads[0xc08c/4]==0x5234&&pads[0xc090/4]==0xabc1);
+    assert(pads[0xa138/4]==0xc3ff&&pads[0xa074/4]==0xc51c&&pads[0xa238/4]==99);
+    for(unsigned j=0;j<128;j++)for(unsigned i=0;i<2;i++)ddc_byte(i,j,edid[j]);
+    ddc_dispatch();
+    assert(!ddc_next&&arm_ports[0].sink&&arm_ports[1].sink);
+    cru[0x844/4]=0;
+    puts("PASS HDMI pin groups, GPIO ownership, clock restoration, pin and timer write faults and dual EDID");
+}
+static void check_input_pins(void){
+    assert(rx.pins&&!rx.attached);
+    memset(input,0,sizeof input);
+    mux_d[0]=0x9c;mux_d[1]=0xab00;
+    pads[0xa13c/4]=0xffff;
+    pmu[0x290/4]=1<<18;
+    assert(!strcmp(board_hdmi(0),"HDMI IN off")&&mux_d[0]==0x9c);
+    input[0x4414/4]=2;
+    assert(strstr(board_hdmi(1),"busy")&&mux_d[0]==0x9c);
+    input[0x4414/4]=0;
+    gpio3[5]=1u<<10;
+    assert(strstr(board_hdmi(1),"pins")&&!rx.attached&&mux_d[0]==0x9c);
+    gpio3[5]=0;drop_pad=0xfd5f807c;
+    assert(strstr(board_hdmi(1),"pins")&&!rx.attached&&mux_d[0]==0x9c);
+    assert(pads[0xa13c/4]==0xffff);
+    drop_pad=0;
+    board_hdmi(1);
+    assert(rx.attached&&mux_d[0]==0x559c&&mux_d[1]==0xab05&&pads[0xa13c/4]==0xfc0f);
+    board_hdmi(-1);
+    pmu[0x290/4]=0;
+    puts("PASS HDMI input routes only on local request and preserves busy GPIO and CEC");
+}
 static void check_ddc(void){
     assert(ddc[0].base==0xfde80000&&ddc[1].base==0xfdea0000);
     memset(tx,0,sizeof tx);
@@ -52,6 +119,7 @@ static void check_ddc(void){
     tx_vo[3]=tx_vo[6]=0xe00;tx_vo[9]=0x1400;
     ddc_mux[0]=0x550;ddc_mux[1]=0x5000;ddc_mux[2]=5;
     check_ddc_clocks();
+    check_tx_pins();
     tx_access=0;
     for(unsigned i=0;i<2;i++){
         cru[0x8ec/4]=1;hdmi_level(i);cru[0x8ec/4]=0;

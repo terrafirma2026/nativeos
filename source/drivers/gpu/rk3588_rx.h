@@ -6,7 +6,7 @@ enum { RX_OFF, RX_WAIT, RX_LOW, RX_BASE, RX_RESET, RX_SELECT, RX_SRAM, RX_PROGRA
        RX_POWER, RX_ENABLE, RX_LINK, RX_MEASURE, RX_VIDEO, RX_FAILED };
 static struct {
     uintptr_t base;
-    unsigned phase,step,attached,low,direct;
+    unsigned phase,step,attached,low,direct,pins;
     volatile unsigned event;
     uint64_t due;
     GpuTiming timing;
@@ -19,6 +19,7 @@ static void rx_write(unsigned offset,unsigned value){write32(rx.base+offset,valu
 static void rx_set(unsigned offset,unsigned mask,unsigned value){
     rx_write(offset,(rx_read(offset)&~mask)|value);
 }
+static const RkPins rx_pins={3,5,3,{{26,0},{27,0},{28,0}}};
 static void rx_attach(const void *dt){
     if(!hdmi[2].regs||!arm_device[hdmi[2].index].driver)return;
     int n=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-hdmirx-ctrler");
@@ -29,19 +30,21 @@ static void rx_attach(const void *dt){
     int io=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-ioc");
     if(!rk_window(dt,grf,0,0xfd58c000,0x388)||!rk_window(dt,vo,0,0xfd5a8000,12)||
        !rk_window(dt,io,0,0xfd5f0000,0x8080)||rk.cru_size<0x30814)return;
+    rx.pins=rk_pins_declared(dt,n,&rx_pins);
     rx.low=fdt_getprop(dt,n,"hpd-is-active-low",NULL)!=NULL;
     rx.direct=!fdt_getprop(dt,n,"iommus",NULL)&&!fdt_getprop(dt,n,"dma-ranges",NULL);
     rx.base=b;
 }
-static int rx_ready(void){
-    // Firmware must have powered VO1, released the bus resets and selected
-    // the 24 MHz PHY reference and HDMI1 pin group (GPIO3_D2..D4).
+static int rx_clocked(void){
+    // Check power, bus resets and the shared 24 MHz PHY reference.
     return rx.base&&rk_powered(RK_VO1)&&rk_clocks(74,4)&&
         rk_clocks(59,0x1237)&&rk_clocks(61,0xe00)&&rk_clocks(65,0x100)&&
         !(read32(rk.cru+0xaec)&128)&&!(read32(rk.cru+0xaf4)&0xe00)&&
         !(read32(rk.cru+0xb04)&0x100)&&!(read32(rk.cru+0x30810)&0x800)&&
-        !(read32(rk.cru+0x3033c)&0x7f)&&
-        (read32(0xfd5f8078)&0xff00)==0x5500&&(read32(0xfd5f807c)&15)==5;
+        !(read32(rk.cru+0x3033c)&0x7f);
+}
+static int rx_ready(void){
+    return rx_clocked()&&rk_pins_ready(&rx_pins);
 }
 #include "rk3588_capture.h"
 static void rx_status(const char *s){
@@ -98,7 +101,7 @@ static void rx_plug(unsigned up){
 const char *board_hdmi(int action){
     if(!rx.base)return "HDMI IN unavailable in board description";
     if(!action)return rx.status?rx.status:"HDMI IN off";
-    if(!rx_ready())return "HDMI IN needs firmware power, clocks and pins";
+    if(!rx_clocked())return "HDMI IN needs firmware power and clocks";
     if(action<0){
         if(rx.attached){
             rx_idle(RX_OFF,"HDMI IN off");
@@ -114,6 +117,10 @@ const char *board_hdmi(int action){
     static const uint16_t masks[]={0x5014,0x5024,0x5034,0x5044,0x5054,0x5084,0x5094,0x50a4,0x50c4,0x5104};
     for(unsigned i=0;i<sizeof masks/sizeof *masks;i++)if(rx_read(masks[i]))return "HDMI IN IRQ busy";
     if(!rx.attached&&!gic_route(RX_IRQ,1))return "HDMI IN interrupt unavailable";
+    if(!rk_pins_ready(&rx_pins)&&(!rx.pins||!rk_pins_set(&rx_pins))){
+        if(!rx.attached)gic_route(RX_IRQ,0);
+        return "HDMI IN pins unavailable";
+    }
     rx.attached=1;
     arm_device[hdmi[2].index].driver="HDMI RX";
     rx.phase=RX_WAIT;

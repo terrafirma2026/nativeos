@@ -1,5 +1,6 @@
 // Orange Pi 5 Plus fan on PWM3 M1 (GPIO3_B2). The PMU clock also drives
 // the adjacent LED. Leave the divider, parent and other channels alone.
+#include "rk3588_pins.h"
 static struct {
     uintptr_t base;
     uint32_t period,duty;
@@ -25,28 +26,19 @@ static void fan_duty(unsigned level){
 }
 
 static int fan_attach(const void *dt,int n,int pwm,uintptr_t base,unsigned ns){
-    int pins=fdt_node_offset_by_phandle(dt,prop(dt,pwm,"pinctrl-0"));
-    const fdt32_t *pin=rk_cells(dt,pins,"rockchip,pins",4);
+    static const RkPins pads={3,11,1,{{10,0}}};
     int power=fdt_node_offset_by_phandle(dt,prop(dt,n,"fan-supply"));
-    int node=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-ioc");
-    uintptr_t ioc=rk_window(dt,node,0,0xfd5f0000,0xa138);
-    if(!ioc||rk.cru_size<0x30a08||!pin||fdt32_to_cpu(pin[0])!=3||fdt32_to_cpu(pin[1])!=10||
-       fdt32_to_cpu(pin[2])!=11||!enabled_node(dt,power)||
+    if(rk.cru_size<0x30a08||!enabled_node(dt,power)||
        fdt_node_check_compatible(dt,power,"regulator-fixed")||
-       !fdt_getprop(dt,power,"regulator-always-on",NULL)||ns!=50000)return 0;
-    unsigned mux=(read32(ioc+0x8068)>>8)&15;
-    if(mux!=11){
-        int bank=fdt_path_offset(dt,"gpio3");
-        if(mux||!rk_window(dt,bank,0,0xfec40000,0x14)||!rk_clocks(1,2)||!rk_clocks(17,4)||
-           ((read32(0xfec40008)|read32(0xfec40010))&(1u<<10)))return 0;
-    }
+       !fdt_getprop(dt,power,"regulator-always-on",NULL)||ns!=50000||
+       !rk_pins_declared(dt,pwm,&pads))return 0;
     uintptr_t pmu=rk.cru+0x30000;
     unsigned source=read32(pmu+0x308)>>9&3,gates=read32(pmu+0x800);
     if(source==3||(read32(pmu+0xa04)&0x3000)||(gates&0x80)||(read32(pmu+0x814)&1))return 0;
     if(source<2&&(gates&(0x10|(2u>>source))))return 0;
     unsigned saved=read32(pmu+0x804)&0x3000;
     if(saved)rk_bits(pmu+0x804,0x3000,0);
-    if((read32(pmu+0x804)&0x3000)||read32(base+12)){
+    if((read32(pmu+0x804)&0x3000)||read32(base+12)||!rk_pins_set(&pads)){
         if(saved)rk_bits(pmu+0x804,0x3000,saved);
         return 0;
     }
@@ -54,9 +46,5 @@ static int fan_attach(const void *dt,int n,int pwm,uintptr_t base,unsigned ns){
     fan.base=base;
     fan.period=ns/1000*mhz[source];
     fan_duty(255);
-    if(!mux){
-        rk_bits(ioc+0xa134,0x30,0);
-        rk_bits(ioc+0x8068,0xf00,0xb00);
-    }
     return 1;
 }
