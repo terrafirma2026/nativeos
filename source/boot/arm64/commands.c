@@ -1,6 +1,6 @@
 // Board-specific reports. Transfers use the same parked file task as SFTP.
 #include "arguments.h"
-#include "../../boot/arm64/platform.h"
+#include "platform.h"
 #include "services/reports/format.h"
 #include "network/host.h"
 
@@ -41,19 +41,24 @@ int console_step(Command *c,const uint8_t *line,unsigned len,uint8_t *out){
         }
         break;
     case STATUS:
-        SAY("Raspberry Pi 4 | ARM64 | uptime ");DEC(arm_ms()/1000);SAY(" s");
+        SAY(BOARD_MODEL " | ARM64 | uptime ");DEC(arm_ms()/1000);SAY(" s");
         unsigned temp=arm_temperature();
         if(temp){SAY(" | ");DEC(temp);SAY(" C");}
         break;
     case NET:{
-        unsigned ip=pi_address();
-        SAY("GENET | ");
+        unsigned ip=arm_address();
+        SAY(arm_link_name());SAY(" | ");
         for(int i=24;i>=0;i-=8){DEC((ip>>i)&255);if(i)SAY(".");}
         SAY(" | IPv4 RX ");DEC(net_host.rx);SAY(" TX ");DEC(net_host.tx);
         break;
     }
+#ifdef ARM_GICV3
+    case GRAPHICS:SAY("Framebuffer");break;
+    case IRQ:SAY("GICv3 | interrupts ");DEC(foreground_irqs);break;
+#else
     case GRAPHICS:SAY("Framebuffer DMA batches ");DEC(pi_display_batches());break;
     case IRQ:SAY("GICv2 | interrupts ");DEC(foreground_irqs);break;
+#endif
     case QUIT:SAY("Goodbye");break;
     default:SAY("Unknown command. Type help.");c->status=127;break;
     }

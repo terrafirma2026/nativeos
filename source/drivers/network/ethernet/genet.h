@@ -75,8 +75,8 @@ static int send(size_t n){
     gen_set(TX+RING+12,++net.producer);
     return 1;
 }
-static inline UINT32 lease_id(UINT64 now){return rng_transaction((UINT32)now);}
-#include "network/lease.h"
+const char *arm_link_name(void){return "GENET";}
+#include "arm.h"
 static void phy_read(unsigned reg){
     net.reg=reg;
     gen_set(0xe14,0x28000000|(hw.phy<<21)|(reg<<16));
@@ -117,16 +117,12 @@ static void genet_step(void){
     __asm__ volatile("msr daifclr,#2; isb":::"memory");
     uint64_t now=arm_ticks();
     if(event&(UP|DOWN)){
-        pi_link_lost();forget_lease();net.due=0;net.reg=0;net.mbps=0;
+        arm_link_down();net.reg=0;
         gen_set(0x808,0);
         if(event&UP){net.latched=0;phy_read(1);}
         else arm_log("Ethernet link down\n");
     }else if((event&MDIO)&&net.reg&&negotiated())net.due=now;
-    if(net.due&&now>=net.due){
-        if(wired.phase==NET_ONLINE){pi_link_lost();forget_lease();}
-        dhcp_step(now,NULL,0);
-        net.due=wired.deadline;
-    }
+    arm_lease_timer(now);
     uint16_t ready=gen_get(RX+RING+8);
     for(unsigned k=0;k<COUNT&&net.consumer!=ready;k++){
         uint8_t *p=rx_mem[net.consumer%COUNT];
@@ -135,25 +131,14 @@ static void genet_step(void){
         unsigned n=(status>>16)&4095;
         if((status&0x601f)==0x6000&&n>=STATUS+PAD+14&&n<=STATUS+PAD+1514){
             n-=STATUS+PAD;p+=STATUS+PAD;
-            if(wired.phase==NET_ONLINE){
-                size_t bytes=pi_ip_input(p,n)?0:respond(p,n);
-                uint8_t *tx=bytes?tx_buffer():NULL;
-                if(tx){cp(tx,p,bytes);send(bytes);}
-                // ARP/echo rewrites the header in place. Discard it before
-                // returning the slot so eviction cannot overwrite a new frame.
-                if(bytes)__asm__ volatile("dc ivac,%0"::"r"(p):"memory");
-            }else if(wired.phase!=NET_LINK){
-                dhcp_step(now,p,n);
-                net.due=wired.deadline;
-                if(wired.phase==NET_ONLINE){
-                    net.due=now+hz*(wired.lease/2);
-                    arm_log("Ethernet DHCP bound\n");
-                }
-            }
+            size_t bytes=arm_frame(p,n,now);
+            uint8_t *tx=bytes?tx_buffer():NULL;
+            if(tx){cp(tx,p,bytes);send(bytes);}
+            // Discard the rewritten header before returning the RX slot.
+            if(bytes)__asm__ volatile("dc ivac,%0"::"r"(p):"memory");
         }
         __asm__ volatile("dsb sy":::"memory");
         gen_set(RX+RING+12,++net.consumer);
     }
-    int up=wired.phase==NET_ONLINE;
-    arm_network(wired.phase,up?wired.addr:0,net.mbps);
+    arm_link_status();
 }

@@ -6,7 +6,7 @@
 #include "board.h"
 static RkBoard hw;
 static unsigned arm_count,ip,role;
-static struct {unsigned irq;const char *name,*driver;} arm_device[ARM_DEVICES];
+static struct {unsigned irq,id;const char *name,*driver;} arm_device[ARM_DEVICES];
 static uint32_t grf[1024],gpio[64],display_regs[0x8000/4],pmu[256],cru[1024];
 static unsigned video_writes,video_reads;
 static uint32_t input[0x6000/4],mux_d[2],vo_grf;
@@ -15,7 +15,7 @@ static unsigned input_reads,input_writes,edid_bytes,phy_writes;
 static uint32_t ts[256],pwm[4],pmuclk[1024],mux3,pull3,gpio3[5];
 static unsigned sensor_reads,sensor_writes,pwm_writes,no_alarm;
 static uint32_t dbi[16],pcie[256],smmu[32],atu[0x224/4],config[1024];
-static unsigned changed;
+static unsigned changed,domain;
 static uint64_t now,hz=1000;
 static uint64_t arm_ticks(void){return now;}
 static void arm_display_changed(void){changed++;}
@@ -36,13 +36,15 @@ static uint32_t *mock_reg(uintptr_t addr){
     if(addr==0xfd5f8068)return &mux3;
     if(addr==0xfd5fa134)return &pull3;
     if(addr-0xfec40000<sizeof gpio3)return gpio3+(addr-0xfec40000)/4;
-    if(addr-0xa40000000ULL<sizeof dbi)return dbi+(addr-0xa40000000ULL)/4;
-    if(addr-0xa40300000ULL<sizeof atu)return atu+(addr-0xa40300000ULL)/4;
-    if(addr-0xfe150000<sizeof pcie)return pcie+(addr-0xfe150000)/4;
+    uintptr_t db=0xa40000000ULL+domain*0x400000;
+    uintptr_t rp=0xfe150000+domain*0x10000,cf=0xf0000000+domain*0x1000000;
+    if(addr-db<sizeof dbi)return dbi+(addr-db)/4;
+    if(addr-(db+0x300000)<sizeof atu)return atu+(addr-(db+0x300000))/4;
+    if(addr-rp<sizeof pcie)return pcie+(addr-rp)/4;
     if(addr-0xfc900000<sizeof smmu)return smmu+(addr-0xfc900000)/4;
-    if(addr-0xf0000000<sizeof config){
-        assert(atu[128]==4&&atu[129]==0x80000000&&atu[130]==0xf0000000&&atu[133]==1u<<24);
-        return config+(addr-0xf0000000)/4;
+    if(addr-cf<sizeof config){
+        assert(atu[128]==4&&atu[129]==0x80000000&&atu[130]==cf&&atu[133]==((dbi[6]>>8)<<24));
+        return config+(addr-cf)/4;
     }
     if(addr-0xfd8d8000<sizeof pmu)return pmu+(addr-0xfd8d8000)/4;
     if(addr-0xfd7c0000<sizeof cru)return cru+(addr-0xfd7c0000)/4;
@@ -80,7 +82,7 @@ static void write32(uintptr_t addr,uint32_t value){
         pwm_writes++;
         return;
     }
-    if(addr-0xa40300200ULL<0x24){*r=value;return;}
+    if(addr-0xa40300200ULL-domain*0x400000<0x24){*r=value;return;}
     if(addr-0xfdd90000<sizeof display_regs){
         assert(addr<0xfdd92000&&video_writes<4);
         *r=value;
@@ -193,7 +195,12 @@ static void check_hdmi(void *dt){
 #include "capture_test.h"
 #include "drivers/storage/nvme/platform.h"
 #include "drivers/pci/rk3588.h"
-static void check_m2(const void *dt){
+static int bind_nic(uintptr_t base,unsigned irq,unsigned slot){
+    assert(base==atu[2]&&irq==(domain==3?277:282));
+    assert(arm_device[slot].id==0x812510ec&&arm_device[slot].irq==irq);
+    return !route_fail;
+}
+static void check_pcie(const void *dt){
     ArmNvme dev;
     pmu[0x290/4]=1u<<20;
     pcie[0x300/4]=0x30011;
@@ -219,6 +226,42 @@ static void check_m2(const void *dt){
     pcie[7]=15;
     pci_nvme_unmask();
     assert(pcie[7]==14);
+    const RkMatch nic={0x020000,0x812510ec,2,0x5000};
+    for(unsigned i=1;i<=2;i++){
+        RkEndpoint ep;
+        const RkRoot *r=rk_roots+i;
+        domain=i+2;
+        unsigned cf=0xf0000000+domain*0x1000000;
+        atu[2]=atu[5]=cf+0x200000;atu[4]=cf+0xffffff;
+        config[0]=nic.id;config[2]=nic.cls<<8;config[6]=atu[2]|4;
+        dbi[6]=0xff0100+domain*0x1010;
+        assert(rk_pcie(dt,r,&nic,&ep)&&ep.base==atu[2]&&ep.irq==r->irq);
+        dbi[6]=0xff0100;
+        assert(rk_pcie(dt,r,&nic,&ep)&&ep.apb==0xfe150000+domain*65536);
+        // Gate the peer. A declined binding stays inventoried with INTA masked.
+        unsigned saved=arm_count;
+        cru[0x880/4+6]=1u<<rk_roots[3-i].bit;
+        pcie[7]=15;route_fail=1;
+        rk_ethernet(dt,bind_nic);
+        assert(arm_count==saved+1&&pcie[7]==15);
+        arm_count=saved;route_fail=0;
+        rk_ethernet(dt,bind_nic);
+        assert(arm_count==saved+1&&pcie[7]==14);
+        arm_count=saved;
+        cru[0x880/4+6]=0;
+        struct {uint32_t *p,mask;} bad[]={
+            {config,1},{config+7,1},{config+6,1},{config+2,256},{dbi+6,1},
+            {cru+0x880/4+6,1u<<r->bit},{smmu+8,1},{config+1,1024},
+            {atu+4,0xffffff^0x203fff}
+        };
+        for(unsigned j=0;j<sizeof bad/sizeof *bad;j++){
+            *bad[j].p^=bad[j].mask;
+            assert(!rk_pcie(dt,r,&nic,&ep)&&!memcmp(atu+128,io,sizeof io));
+            *bad[j].p^=bad[j].mask;
+        }
+    }
+    domain=0;
+    puts("PASS both RK3588 Ethernet roots, local and domain buses, DMA and BAR bounds");
     puts("PASS RK3588 M.2 handoff, CFG0 restore, direct DMA checks and legacy IRQ routing");
 }
 
@@ -246,7 +289,7 @@ int main(int argc,char **argv){
     check_hosts(dt);
     check_hdmi(dt);
     check_vop(dt);
-    check_m2(dt);
+    check_pcie(dt);
     check_thermal(dt);
     assert(!simplefb(dt).pixels);
     int chosen=fdt_path_offset(dt,"/chosen");

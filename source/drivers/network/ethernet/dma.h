@@ -19,7 +19,7 @@ static Area *ring;
 static EngineChannel eth_rx,eth_tx;
 static UINT32 bar;
 static unsigned rd,wr,frames,dropped,overflows,sent;
-static unsigned rx_held,dma_coherent,swaps,flush_lines,tx_busy;
+static unsigned rx_held,swaps,tx_busy;
 #define R8(n) (*(volatile UINT8 *)((UINTN)bar+(n)))
 #define R16(n) (*(volatile UINT16 *)((UINTN)bar+(n)))
 #define R32(n) (*(volatile UINT32 *)((UINTN)bar+(n)))
@@ -27,6 +27,10 @@ static unsigned rx_held,dma_coherent,swaps,flush_lines,tx_busy;
 #define END 0x40000000u
 #define SINGLE 0x30000000u
 #include "virtqueue.h"
+#ifdef ETH_DMA_UNCACHED
+static inline void sync_payload(UINT8 *p,unsigned bytes){(void)p;(void)bytes;}
+#else
+static unsigned dma_coherent,flush_lines;
 static int cache_supported(void){
     unsigned a=1,b,c,d;
     __asm__ volatile("cpuid":"+a"(a),"=b"(b),"=c"(c),"=d"(d));
@@ -41,6 +45,15 @@ static void sync_payload(UINT8 *p,unsigned bytes){
         __asm__ volatile("clflush (%0)"::"r"(p+j):"memory");
     fence();
     flush_lines+=(bytes+CACHE_LINE-1)/CACHE_LINE;
+}
+#endif
+static inline void tx_kick(void){
+#ifdef RTL8125_TX
+    dma_release();
+    R16(0x90)=1;
+#else
+    dma_publish8(&R8(0x38),0x40);
+#endif
 }
 static void recycle(unsigned i){
     if(virt.common){vq_post(&virt.rx,i,ring->in[i],RX_BYTES,1);return;}
@@ -80,7 +93,7 @@ static void tx_reclaim(void){
     unsigned pending=channel_pending(&eth_tx),left=pending;
     while(left&&!(ring->t[(wr+NT-left)%NT].flags&OWN))left--;
     if(left<pending&&channel_retire_n(&eth_tx,channel_ticket(&eth_tx),pending-left)&&left)
-        R8(0x38)=0x40;
+        tx_kick();
 }
 static UINT8 *tx_buffer(void){
     if(virt.common){if(virt.failed)return NULL;vnet_reclaim();}
@@ -107,7 +120,7 @@ static int send(UINTN n){
         sync_payload(p,n);
         d->aux=0;d->buf=(UINTN)p;
         dma_publish32(&d->flags,OWN|SINGLE|(wr==NT-1?END:0)|n);
-        dma_publish8(&R8(0x38),0x40);
+        tx_kick();
     }
     wr=(wr+1)%NT;sent++;return 1;
 }

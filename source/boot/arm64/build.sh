@@ -13,7 +13,7 @@ bash version.sh "$out"
 flags=("$@" --target=aarch64-linux-gnu -mcpu="$cpu" -mgeneral-regs-only -mno-outline-atomics -mstrict-align
     -ffreestanding -fno-pic -fno-stack-protector -fshort-wchar -O2 -ffunction-sections -fdata-sections
     -isystem "$headers" -I. -I"$out" -I"$fdt" -DNATIVE_PORTABLE -iquote "$board" -DNATIVE_ARM64 -DNATIVE_FAT_ONLY)
-bash network/build.sh "$out" --arm64 "$board" "${flags[@]}"
+bash network/build.sh "$out" --arm64 "${flags[@]}"
 # Only leaf pixel operations may use SIMD. All IRQ and stack-switch code stays integer-only.
 clang --target=aarch64-linux-gnu -mcpu="$cpu" -ffreestanding -fno-stack-protector -O3 \
     -c display/neon.c -o "$out/neon.o"

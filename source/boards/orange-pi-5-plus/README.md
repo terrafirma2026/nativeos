@@ -17,6 +17,14 @@ Install runs a temporary Linux host with Rockchip drivers. The installed drive c
 
 For NVMe, use firmware that can load boot.scr from namespace 1 on the onboard x4 slot. The installer accepts disks up to 2 TiB. The [RK3588 PCIe driver](../../drivers/pci/rk3588.h) checks the active link, controller configuration, direct DMA and INTA routing. The [shared NVMe driver](../../drivers/storage/nvme/controller.h) uses the same queue setup, timed waits, completion checks and write ordering as the PC builds. An unrecognized workspace opens a RAM session without formatting the disk.
 
+## Ethernet
+
+Both onboard 2.5 GbE ports use the [shared PCIe checks](../../drivers/pci/rk3588.h). The [RTL8125B driver](../../drivers/network/ethernet/rtl8125.h) needs firmware to bring up the PCIe link and PHY, enable memory decoding and bus mastering, and leave the MAC stopped with a mapped BAR2 and an available INTA route. Cold PHY startup is still missing.
+
+One port carries traffic at a time. The second listens for link changes. If the active cable is removed, NativeOS closes the old sessions and requests a fresh address on the remaining link. Each port gets its own [DMA rings](../../drivers/network/ethernet/dma.h) on first use. DHCP, ARP and ping share the Raspberry Pi 4 network path. TCP and UDP also need fresh entropy from the Arm firmware TRNG. The ISO ships with SSH off.
+
+Register simulation covers both PCIe roots, DHCP, ring wrap, malformed frames, failover and a stalled reset. QEMU does not emulate these onboard NICs. Physical link negotiation, interrupt delivery and throughput remain unverified.
+
 ## HDMI and graphics
 
 Both HDMI outputs report cable presence through RK3588 hot-plug interrupts. Input sensing needs an enabled receiver with its active-low GPIO1_C6 pin configured as an input and the GPIO interrupt bank free. The U-Boot 2025.10 tree leaves the receiver disabled. NativeOS leaves that hardware alone. Settings shows connector state after a one-shot debounce. A 5 V indication only reports source power.

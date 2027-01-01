@@ -24,5 +24,6 @@ static void board_io_start(void){
         screen=(Display){ram,1024,768,1024,0};
         arm_log("Offscreen desktop\n");
     }
+    board_net_start(dma_pages);
     if(host_count)usb_online(hosts,hosts,host_first);
 }

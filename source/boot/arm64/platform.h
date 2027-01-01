@@ -36,6 +36,8 @@ void arm_log(const char *);
 uint64_t arm_io_deadline(uint64_t now);
 uint64_t arm_ms(void);
 void arm_events(void);
+unsigned arm_address(void);
+const char *arm_link_name(void);
 int arm_transport(int working,int completed);
 void arm_ssh_status(unsigned state);
 uint64_t arm_wait(void);

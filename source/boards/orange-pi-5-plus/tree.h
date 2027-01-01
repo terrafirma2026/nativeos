@@ -4,7 +4,8 @@
 typedef struct {
     uintptr_t uart,gic,redist;
     uint64_t redist_size,ram;
-    unsigned uart_irq,psci,cpus;
+    unsigned uart_irq,psci,cpus,rng,console;
+    uint8_t keys[64];
     Display fb;
 } RkBoard;
 static unsigned board_mpidr(unsigned id){
@@ -24,6 +25,7 @@ static int console_node(const void *dt){
 }
 static int rk_discover(const void *dt,RkBoard *b){
     if(!dt||fdt_check_header(dt))return 0;
+    b->console=tree_console(dt,fdt_path_offset(dt,"/chosen"),b->keys);
     int uart=console_node(dt);
 #ifdef ARM_VIRT_TEST
     if(fdt_node_check_compatible(dt,0,"linux,dummy-virt")||

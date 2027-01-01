@@ -14,7 +14,4 @@ static int rng_read(uint32_t *out){
     *out=read32(hw.rng+0x20);
     return 1;
 }
-static uint32_t rng_transaction(uint32_t fallback){
-    uint32_t word;
-    return rng_read(&word)?word^fallback:fallback;
-}
+#include "entropy.h"

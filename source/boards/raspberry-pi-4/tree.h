@@ -74,10 +74,7 @@ static int pi_discover(const void *dt,PiDevices *d){
        fdt_node_check_compatible(dt,0,"brcm,bcm2711"))return 0;
     // A Live boot must never claim a persistent card left in the SD slot.
     int chosen=fdt_path_offset(dt,"/chosen"),length;
-    const void *keys=chosen<0?NULL:fdt_getprop(dt,chosen,"native,console-keys",&length);
-    const uint8_t empty[32]={0};
-    d->console=keys&&length==64&&memcmp(keys,empty,32)&&memcmp((const uint8_t *)keys+32,empty,32);
-    if(d->console)memcpy(d->keys,keys,64);
+    d->console=tree_console(dt,chosen,d->keys);
     d->workspace=tree_workspace(dt,d->usb_id);
     header_devices(dt,d);
     // Only full DMA channels with dedicated SPIs and a direct low-RAM alias.

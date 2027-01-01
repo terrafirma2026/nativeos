@@ -3,9 +3,7 @@ static inline int board_irq_ready(void){return hw.gic&&hw.cpu;}
 static inline int board_pending(void){return usb_pending()||net.event;}
 static inline uint64_t board_deadline(uint64_t deadline){
     if(usb.due&&usb.due<deadline)deadline=usb.due;
-    if(net.due&&net.due<deadline)deadline=net.due;
-    if(wired.phase==NET_ONLINE&&!disconnected&&transport_due<deadline)deadline=transport_due;
-    return deadline;
+    return arm_net_deadline(deadline);
 }
 static inline void board_dispatch(void){genet_step();usb_step();}
 #include "drivers/usb/xhci/arm_irq.h"

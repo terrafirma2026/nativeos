@@ -10,6 +10,8 @@ trap 'rm -rf -- "$out"' EXIT
 gcc -E -nostdinc -I"$src/include" -I"$ub/include" -undef -D__DTS__ -x assembler-with-cpp \
     "$src/src/arm64/rockchip/rk3588-orangepi-5-plus.dts" | dtc -q -I dts -O dtb -o "$out/rk.dtb"
 cc -I. -O2 -Wall -Werror -no-pie "$here/tree_test.c" -lfdt -o "$out/tree_test"
+cc -I. -O2 -Wall -Werror -no-pie tests/network/rtl8125_test.c -o "$out/rtl8125_test"
+"$out/rtl8125_test"
 trees=("$out/rk.dtb")
 if (($#)); then
     python3 -B - "$1" "$out/iso.dtb" <<'PY'

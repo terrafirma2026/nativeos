@@ -128,3 +128,12 @@ static inline unsigned tree_workspace(const void *dt,char disk_id[16]){
     }
     return workspace;
 }
+
+static inline int tree_console(const void *dt,int chosen,uint8_t out[64]){
+    int length;
+    const void *keys=chosen<0?NULL:fdt_getprop(dt,chosen,"native,console-keys",&length);
+    const uint8_t empty[32]={0};
+    int valid=keys&&length==64&&memcmp(keys,empty,32)&&memcmp((const uint8_t *)keys+32,empty,32);
+    if(valid)memcpy(out,keys,64);
+    return valid;
+}

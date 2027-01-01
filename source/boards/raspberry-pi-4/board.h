@@ -13,7 +13,6 @@ const char *board_media(void);
 extern unsigned pi_controller;
 typedef struct {unsigned vendor,product,role,speed,interval;} PiHid;
 extern PiHid pi_hid;
-unsigned pi_address(void);
 volatile uint32_t *pi_display_channel(void);
 void pi_display_irq(void);
 unsigned pi_display_batches(void);

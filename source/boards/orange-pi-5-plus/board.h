@@ -7,6 +7,8 @@
 #define BOARD_PROCESSOR "RK3588 Cortex-A55 / A76"
 #define ARM_DEVICES 32
 #define USB_WORKSPACE
+#define BOARD_NETWORK
+void board_net_start(void *(*allocate)(uint32_t,unsigned));
 #define BOARD_NVME_WORKSPACE
 #define BOARD_HDMI_INPUT
 const char *board_hdmi(int action);

@@ -42,10 +42,7 @@ static void inventory(const void *dt){
 }
 #include "header.h"
 #include "drivers/usb/device/dwc2.h"
-static int pi_ip_input(const uint8_t *,unsigned);
-static void pi_link_lost(void);
 #include "drivers/network/ethernet/genet.h"
-#include "network.h"
 #include "interrupts.h"
 uintptr_t pi_sd_port(void){
     return hw.workspace==1&&hw.sd&&gic_route(hw.sd_irq,1)?hw.sd:0;
