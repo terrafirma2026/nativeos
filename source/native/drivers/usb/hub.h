@@ -1,6 +1,6 @@
 // Hub-only state lives in the slot's existing page, between the control
 // response and the change bitmap. No extra allocation on HID or disk slots.
-typedef struct {UINT64 due;unsigned phase,tries;} HubPort;
+typedef struct {UINT64 due;unsigned phase;} HubPort;
 typedef struct {
     UINT64 due;
     unsigned power,delay,cursor;
@@ -44,8 +44,9 @@ static int hub_status(XSlot *h,unsigned port,UINT32 *status){
     // USB 2 changes 0..4 use features 16..20. USB 3 assigns distinct
     // selectors to warm reset, link state and configuration error.
     static const UINT8 ss_features[8]={16,0,0,19,20,29,25,26};
-    for(unsigned k=0;k<8;k++)if(st&(1u<<(16+k))){
-        unsigned f=h->speed>=4?ss_features[k]:k<5?16+k:0;
+    for(unsigned changes=(st>>16)&(h->speed>=4?0xffu:31u);changes;changes&=changes-1){
+        unsigned k=__builtin_ctz(changes);
+        unsigned f=h->speed>=4?ss_features[k]:16+k;
         if(f&&!usb_host_control(h,(UsbSetup){0x23,1,f,port,0}))return 0;
     }
     return 1;
@@ -73,12 +74,11 @@ static void hub_port(XSlot *h,unsigned j,UINT32 st){
         p->phase=HUB_DEBOUNCE;p->due=now+ticks_ms(100);
         return;
     }
-    if(now<p->due&&p->phase!=HUB_RESET)return;
+    if(p->phase!=HUB_RESET&&tick_before(now,p->due))return;
     if(p->phase==HUB_RESET){
         if((st&18)!=2){
-            if(now<p->due)return;
-            if(++p->tries>=20){xrelease_address(hc);*p=(HubPort){0};return;}
-            p->due=now+ticks_ms(10);return;
+            if(tick_before(now,p->due))return;
+            xrelease_address(hc);*p=(HubPort){0};return;
         }
         p->phase=HUB_RECOVER;p->due=now+ticks_ms(10);
         return;
@@ -94,7 +94,9 @@ static void hub_port(XSlot *h,unsigned j,UINT32 st){
         *p=(HubPort){0};
         if(usb_host_setup(h,(UsbSetup){0x23,3,4,j,0})&&!h->retiring){
             hc->address_hub=h;hc->address_port=j;
-            p->phase=HUB_RESET;p->due=ticks()+ticks_ms(10);
+            // The status pipe wakes us on reset change. Keep a single
+            // watchdog for a missed notification or an unresponsive port.
+            p->phase=HUB_RESET;p->due=ticks()+ticks_ms(200);
         }
         return;
     }
@@ -115,7 +117,7 @@ static UINT64 hub_due(XSlot *h){
     UINT64 next=0;
     for(unsigned j=1;j<=h->ports;j++){
         UINT64 due=hub_deadline(h,b->port+j);
-        if(due&&(!next||due<next))next=due;
+        if(due&&(!next||tick_before(due,next)))next=due;
     }
     return next;
 }
@@ -127,7 +129,7 @@ static unsigned hub_pick(XSlot *h,UINT64 now){
     for(unsigned n=0;n<=h->ports;n++){
         j=j<h->ports?j+1:0;
         UINT64 due=hub_deadline(h,b->port+j);
-        if(!(h->changes&(1u<<j))&&(!due||due>now))continue;
+        if(!(h->changes&(1u<<j))&&(!due||tick_before(now,due)))continue;
         h->changes&=~(1u<<j);
         b->cursor=j;
         return j;
@@ -145,7 +147,7 @@ static void xhub_service(XSlot *h){
     }
     UINT64 now=ticks();
     if(b->due){
-        if(now<b->due)return;
+        if(tick_before(now,b->due))return;
         b->due=0;h->changes|=(2u<<h->ports)-2;
     }
     unsigned j=hub_pick(h,now);

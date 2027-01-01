@@ -46,7 +46,7 @@ static int xctrl(XSlot *s,unsigned req,unsigned val,unsigned index,unsigned byte
 }
 static void zero(uint8_t *p,unsigned n){memset(p,0,n);}
 static int xring(void *h,XRing *r){(void)h;(void)r;return 1;}
-static void xcontext(XSlot *s,int a,int b){assert(!s->retiring&&!a&&!b);}
+static void xcontext(XSlot *s,int drop){assert(!s->retiring&&!drop);}
 static void xendpoint(XSlot *s,XRing *r,unsigned ep,unsigned type,unsigned bytes,unsigned interval){
     assert(!r->ep&&type==X_INTERRUPT_IN&&bytes&&interval==0);r->ep=ep;(void)s;
 }

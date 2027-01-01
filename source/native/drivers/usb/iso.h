@@ -15,42 +15,32 @@ static void iso_layout(IsoPipe *q,unsigned packet){
     q->depth=ISO_PAGE/q->stride;
 }
 static inline UINT8 *iso_buffer(IsoPipe *q,unsigned i){return q->dma+i*q->stride;}
-static int iso_open(XSlot *s,IsoPipe *q,unsigned ep,unsigned packet,unsigned interval,unsigned other){
+static int iso_open(XSlot *s,IsoPipe *q,unsigned ep,unsigned packet,unsigned interval){
     if(s->retiring||q->fault||q->configured||ep<2||ep>31||packet>1024||!packet||interval>15)return 0;
-    XRing *ring=ep&1?&s->rx:&s->tx;
     int mixed=s->cls==USB_STORAGE||s->protocol;
-    if(mixed){
-        if(usb_host_dci(s,ep))return 0;
-        if(!s->extra)s->extra=xpage(NULL,1);
-        if(!s->extra)return 0;
-        ring=s->extra+ep;
-        other=usb_host_keep(s);
-    }
+    XRing *ring=mixed?usb_host_extra(s,ep):ep&1?&s->rx:&s->tx;
+    if(!ring)return 0;
     if(!q->dma)q->dma=xpage(s->host,1);
     if(!q->dma||!xring(s->host,ring))return 0;
-    if(mixed)s->extra_mask|=1u<<ep;
     *q=(IsoPipe){.ring=ring,.dma=q->dma,.ep=ep};
     iso_layout(q,packet);
-    xcontext(s,other,0);
+    xcontext(s,0);
     xendpoint(s,ring,ep,ep&1?X_ISO_IN:X_ISO_OUT,packet,interval);
-    if(!xcommit_endpoints(s)){
-        // A timed out command may have taken effect. Pin its storage.
-        q->fault=1;return 0;
-    }
-    q->configured=1;
-    return !s->retiring;
+    q->configured=mixed?usb_host_commit(s,1u<<ep):xcommit_endpoints(s);
+    q->fault=!q->configured;
+    return q->configured;
 }
-static int iso_close(XSlot *s,IsoPipe *q,unsigned other){
+static int iso_close(XSlot *s,IsoPipe *q){
     if(!q->configured)return !q->fault;
     if(s->retiring)return 0;
     xcancel(q->ring);
     if(!xstop_endpoint(s,q->ring)||s->retiring)goto failed;
-    int mixed=s->extra_mask&(1u<<q->ep);
-    xcontext(s,mixed?usb_host_keep(s):other,q->ep);
+    unsigned drop=1u<<q->ep;
+    xcontext(s,drop);
     if(!xcommit_endpoints(s))goto failed;
     channel_quiesce(&q->ring->channel);
     q->configured=0;
-    if(mixed)usb_host_release(s,q->ring);
+    if(s->extra_mask&drop)usb_host_release(s,q->ring);
     else q->ring->ep=q->ring->kind=0;
     zero(q->dma,ISO_PAGE);
     return 1;

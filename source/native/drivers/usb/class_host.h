@@ -39,44 +39,41 @@ static void usb_class_release(XSlot *s){
 // Open every default interface or just the selected alternate.
 static int usb_class_open(XSlot *s,UsbBinding *b,const UINT8 *only){
     const UINT8 *end=b->config+usb_word(b->config+2),*iface=NULL;
-    int found=0;
+    unsigned add=0,found=0;
     for(const UINT8 *p=only?only:b->config+9;p<end;p+=p[0]){
         if(p[1]==4){
             if(only&&p!=only)break;
             iface=(only||!p[3])&&usb_has(&b->available,p[2])?p:NULL;
             found|=iface!=NULL;
         }else if(iface&&p[1]==5&&usb_word(p+4)){
-            if(!usb_host_open_locked(s,p,end-p,iface[3]))return 0;
-            unsigned ep=usb_dci(p[2]);
+            unsigned ep=usb_host_stage(s,&add,p,end-p,iface[3]);
+            if(!ep){usb_host_discard(s,add);return 0;}
             XRing *r=s->extra+ep;
             r->managed=1;
             b->endpoint[ep]=(UsbClassEndpoint){r->payload,r->kind,iface[2]};
-            b->mask|=1u<<ep;
         }
     }
-    return found;
+    if(!found||!usb_host_commit(s,add))return 0;
+    b->mask|=add;
+    return 1;
 }
 static int usb_class_close(XSlot *s,UsbBinding *b,unsigned iface){
-    for(unsigned mask=b->mask;mask;mask&=mask-1){
-        unsigned ep=__builtin_ctz(mask);
-        if(iface!=256&&b->endpoint[ep].iface!=iface)continue;
-        if(!usb_host_close_locked(s,usb_address_from_dci(ep)))return 0;
-        b->mask&=~(1u<<ep);b->endpoint[ep]=(UsbClassEndpoint){0};
+    unsigned drop=b->mask;
+    if(iface!=256)for(unsigned m=drop;m;m&=m-1){
+        unsigned ep=__builtin_ctz(m);
+        if(b->endpoint[ep].iface!=iface)drop&=~(1u<<ep);
     }
+    if(!usb_host_drop(s,drop))return 0;
+    b->mask&=~drop;
     return 1;
 }
 static int usb_class_alternate(XSlot *s,UsbBinding *b,unsigned iface,unsigned alt){
     if(b->alt[iface]==alt)return 1;
     const UINT8 *p=usb_alt(b->config,iface,alt);
     if(!p)return 0;
-    // Change only idle interfaces. Other interfaces can keep streaming.
-    for(unsigned mask=b->mask;mask;mask&=mask-1){
-        unsigned ep=__builtin_ctz(mask);
-        if(b->endpoint[ep].iface!=iface)continue;
-        XRing *r=s->extra+ep;
-        if(r->queue.head||r->queue.first||channel_busy(&r->channel))return 0;
-    }
-    if(!usb_class_close(s,b,iface)||!usb_class_open(s,b,p)||
+    // Preflight the whole interface before touching any of its rings.
+    if(!usb_class_close(s,b,iface))return 0;
+    if(!usb_class_open(s,b,p)||
        !usb_host_setup(s,(UsbSetup){1,11,alt,iface,0})){
         // Do not publish a partial configuration or reuse uncertain rings.
         retire_branch(s->host,s->port,s->route);

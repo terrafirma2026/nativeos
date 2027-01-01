@@ -29,7 +29,7 @@ static void standard(void){
     uint8_t d[]={0x05,1,0x09,2,0xa1,1,0x05,9,0x19,1,0x29,3,0x75,1,0x95,3,0x81,2,
         0x75,5,0x95,1,0x81,1,0x05,1,0x09,0x30,0x09,0x31,0x09,0x38,0x75,8,0x95,3,0x81,6,0xc0};
     HidLayout l;
-    assert(hid_parse(&l,d,sizeof d,4)&&l.bytes==4);
+    assert(hid_parse(&l,d,sizeof d,4)&&l.report[0].bytes==4);
     HidMotion m={0};
     assert(hid_decode(&l,(uint8_t[]){5,128,127,255},4,&m));
     assert(m.buttons==5&&m.x==-128&&m.y==127&&m.wheel==-1);
@@ -48,7 +48,8 @@ static void gaming(void){
         0x85,7,0x75,8,0x95,5,0x81,1,0xb1,2,0xa4,5,1,9,0x31,9,0x30,9,0x38,
         0x75,16,0x95,3,0x81,6,0xb4,0xc0};
     HidLayout l;
-    assert(hid_parse(&l,d,sizeof d,64)&&l.bytes==12&&l.count==2);
+    assert(hid_parse(&l,d,sizeof d,64)&&l.count==2);
+    assert(l.report[0].bytes==3&&l.report[1].bytes==12);
     HidMotion m={0};
     uint8_t p[]={7,0,0,0,0,0,0,128,0xff,0x7f,0xfe,0xff};
     assert(hid_decode(&l,(uint8_t[]){1,24,128},3,&m)&&m.buttons==0x8018);
@@ -63,6 +64,30 @@ static void gaming(void){
     assert(hid_decode(&l,(uint8_t[]){0,0xf8,0x7f},3,&m)&&m.x==-2048&&m.y==2047);
     assert(!hid_parse(&l,(uint8_t[]){0xb4},1,8));
     assert(!hid_parse(&l,(uint8_t[]){0x75,32,0x97,255,255,255,255,0x81,2},9,8));
+}
+static void sparse_ids(void){
+    const uint8_t ids[HID_IDS]={255,1,128,17,53,202,2,9};
+    uint8_t d[11+8*(HID_IDS+1)]={5,1,9,2,161,1,117,8,149,2};
+    unsigned n=10;
+    HidLayout l;HidMotion m={0};
+    for(unsigned i=0;i<HID_IDS;i++){
+        uint8_t fields[]={133,ids[i],9,48,9,49,129,6};
+        memcpy(d+n,fields,sizeof fields);
+        n+=sizeof fields;
+    }
+    d[n]=192;
+    assert(hid_parse(&l,d,n+1,3)==HID_POINTER&&l.count==HID_IDS);
+    for(unsigned id=0;id<256;id++){
+        uint8_t report[]={id,1,255};
+        int known=memchr(ids,id,sizeof ids)!=NULL;
+        assert(hid_decode(&l,report,sizeof report,&m)==known);
+        if(known)assert(m.x==1&&m.y==-1);
+    }
+    d[10]=129;d[11]=1; // mixed unnumbered padding and numbered inputs
+    assert(!hid_parse(&l,d,n+1,5));
+    d[10]=133;d[11]=ids[0];
+    memcpy(d+n,(uint8_t[]){133,3,9,48,9,49,129,6,192},9);
+    assert(!hid_parse(&l,d,sizeof d,3)); // ninth supported report
 }
 static void composite(void){
     uint8_t d[]={9,2,72,0,3,1,0,128,50,
@@ -134,7 +159,8 @@ static void malformed(void){
         for(unsigned v=0;v<256;v++){
             report[k]=v;
             if(hid_parse(&l,report,sizeof report,64)){
-                assert(l.count<=HID_IDS&&l.bytes<=64);
+                assert(l.count<=HID_IDS);
+                for(unsigned i=0;i<l.count;i++)assert(l.report[i].bytes<=64);
                 uint8_t packet[64]={l.report[0].id};
                 for(unsigned n=0;n<=64;n++)hid_decode(&l,packet,n,&m);
             }
@@ -145,6 +171,6 @@ static void malformed(void){
 int main(void){
     alternates();malformed();
     composite();
-    interfaces();standard();gaming();
+    interfaces();standard();gaming();sparse_ids();
     puts("PASS USB interfaces, intervals, report IDs, packed axes, 16 buttons, wheel and invalid descriptors");
 }

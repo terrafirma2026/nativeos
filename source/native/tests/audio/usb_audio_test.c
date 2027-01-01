@@ -28,6 +28,11 @@ static void formats(void){
     AudioFormat f=c.audio[0];
     assert(f.iface==5&&f.alt==3&&f.ep==6&&f.channels==2&&f.set_rate);
     assert(!audio_config(&c,p,sizeof p,2,0));
+    p[61]=0;p[62]=1;
+    assert(audio_config(&c,p,sizeof p,1,0)&&c.audio[0].packet==256);
+    p[61]=1;assert(!audio_config(&c,p,sizeof p,1,0));
+    p[61]=0;p[69]=129;assert(!audio_config(&c,p,sizeof p,1,0)); // MaxPacketsOnly
+    p[61]=192;p[62]=0;p[69]=1;
     uint8_t duplex[sizeof p+sizeof p-18];
     memcpy(duplex,p,sizeof p);memcpy(duplex+sizeof p,p+18,sizeof p-18);
     uint8_t *mic=duplex+sizeof p;
@@ -91,7 +96,33 @@ static void capture(void){
     ua_disconnect(&s);
     assert(!sound.listening&&!sound.peak&&sound.channels[1].muted&&!sound_usb(1));
 }
+static void playback(unsigned channels){
+    struct UsbAudio state={0};
+    XHost host={.db=(UINT8*)db};
+    XSlot s={.host=&host,.slot=1,.audio=&state,.ready=1,.tx={.p=iso_ring,.cycle=1,.ep=6,.kind=USB_PIPE_ISO}};
+    UsbPcm *a=state.stream;
+    a->fmt=(AudioFormat){.alt=1,.channels=channels,.packet=96*channels,.ep=6};
+    a->pipe=(IsoPipe){.dma=dma,.ring=&s.tx,.configured=1,.ep=6};
+    iso_layout(&a->pipe,a->fmt.packet);
+    a->active=1;
+    unsigned depth=a->pipe.depth,packets=(PCM_FRAMES+47)/48;
+    for(unsigned i=0;i<depth;i++)assert(ua_fill(a,i));
+    assert(iso_arm(&s,&a->pipe));
+    for(unsigned i=0;i<packets;i++){
+        unsigned k=i%depth,remaining=packets-i-1;
+        int16_t expected[96];
+        pcm_ping(expected,48*i,48,channels,sound.channels[0].level);
+        assert(!memcmp(expected,iso_buffer(&a->pipe,k),96*channels));
+        UINT64 ptr=posted_trb(&a->pipe,k);
+        db[1]=0;
+        ua_event(&s,ptr,6,1,0);
+        assert(!a->error&&a->packets==i+1&&a->finished==!remaining);
+        assert(channel_pending(ua_channel(a))==(remaining<depth?remaining:depth));
+        assert(db[1]==(remaining<depth?0u:6u)); // No doorbell while draining.
+    }
+    assert(!channel_busy(ua_channel(a)));
+}
 int main(void){
-    formats();capture();
-    puts("PASS USB audio formats, truncation, capture DMA wrap, short packets, peak, error and disconnect");
+    formats();capture();playback(1);playback(2);
+    puts("PASS USB audio formats, capture DMA wrap, short packets, peak, disconnect and playback drain");
 }

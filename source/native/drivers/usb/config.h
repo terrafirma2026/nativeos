@@ -11,8 +11,7 @@ enum { USB_HID_CANDIDATES=15 };
 static int usb_interval(unsigned speed,unsigned b,unsigned *exp){
     if(!b||b>255||!speed||speed>5)return 0;
     if(speed<3){
-        *exp=3;
-        while(b>1){b>>=1;(*exp)++;}
+        *exp=3+31-__builtin_clz(b); // frames to microframes, round down
     }else{
         if(b>16)return 0;
         *exp=b-1;

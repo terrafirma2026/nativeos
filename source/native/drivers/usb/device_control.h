@@ -1,6 +1,7 @@
 // Portable USB 2.0 request engine. The controller owns packet DMA and status stages.
 #pragma once
 #include "device.h"
+#include "interfaces.h"
 #include <string.h>
 
 enum { USB_APPLY_CONFIG=1, USB_APPLY_ALT, USB_APPLY_HALT };
@@ -10,8 +11,9 @@ typedef struct {
     UsbQueue queue[32];
     UsbDispatch returns;
     UsbDeviceEndpoint ep[32]; // IN bits 0..15, OUT bits 16..31
-    uint8_t owner[32],alt[16];
-    const uint8_t *config;
+    unsigned endpoints[16]; // active directions per interface, in controller bit order
+    uint8_t alt[16];
+    const uint8_t *config,*target; // keep a validated selection across asynchronous stops
     UsbSetup setup;
     const uint8_t *reply;
     uint8_t action,other,test;
@@ -29,8 +31,8 @@ static inline int usb_device_accept(UsbFunction *f,unsigned i,UsbTransfer *r,uns
     const UsbDeviceCaps *caps=&f->port.caps;
     UsbQueue *q=&f->queue[i];
     if(ep->halted||!ep->size||bytes>caps->max_bytes||bytes>caps->max_packets*ep->size||
-       (i>=16&&(!bytes||bytes%ep->size))||(ep->type!=USB_PIPE_BULK&&bytes>ep->payload))return 0;
-    if(!r)return !ep->busy&&!q->first&&bytes<=ep->payload;
+       (i>=16&&(!bytes||bytes%ep->size))||(bytes>ep->payload&&(!r||ep->type!=USB_PIPE_BULK)))return 0;
+    if(!r)return !ep->busy&&!q->first;
     return (!ep->busy||q->head)&&usb_queue_push(q,r);
 }
 // Reserve the largest packet for each endpoint across speeds and alternate settings.
@@ -39,65 +41,78 @@ static int usb_tree(const UsbDeviceCaps *c,UsbDescriptor tree,int high,uint16_t 
     const uint8_t *p=tree.data;
     if(!usb_config_header(p,tree.size)||p[4]>16||((p[7]&32)&&!c->remote_wake))return 0;
     const uint8_t *end=p+tree.size;
-    unsigned interfaces=p[4],iface=16,alt=0,left=0,seen=0,used=0,defaults=0,alts[16]={0};
-    uint8_t owner[32];
+    unsigned available=(unsigned)c->out<<16|c->in;
+    unsigned interfaces=p[4],iface=0,alt=0,left=0,seen=0,defaults=0,alts[16]={0};
+    uint8_t owner[32]={0}; // interface number + 1, zero if unclaimed
     for(p+=9;p<end;p+=p[0]){
         if(end-p<2||p[0]<2||p[0]>end-p)return 0;
         if(p[1]==4){
             if(p[0]<9||left||p[2]>=interfaces||p[3]>=32)return 0;
             iface=p[2];alt=p[3];left=p[4];seen=0;
-            if(alts[iface]&(1u<<p[3]))return 0;
-            alts[iface]|=1u<<p[3];
-            if(!p[3])defaults|=1u<<iface;
+            if(alts[iface]&(1u<<alt))return 0;
+            alts[iface]|=1u<<alt;
+            if(!alt)defaults|=1u<<iface;
         }else if(p[1]==5){
             if(p[0]<7||!left)return 0;
             int n=usb_payload(p,high,alt,c->transactions);
             if(n<0||(unsigned)n>c->max_bytes)return 0;
             unsigned i=usb_slot(p[2]),bit=1u<<i;
-            if(!(((unsigned)c->out<<16|c->in)&bit)||(seen&bit)||
-               ((used&bit)&&owner[i]!=iface))return 0;
-            seen|=bit;used|=bit;owner[i]=iface;left--;
+            if(!(available&bit)||(seen&bit)||(owner[i]&&owner[i]!=iface+1))return 0;
+            seen|=bit;owner[i]=iface+1;left--;
             if(need[i]<n)need[i]=n;
         }else if(p[1]==1||p[1]==2||p[1]==7)return 0;
     }
     return !left&&defaults==(1u<<interfaces)-1;
 }
-static inline unsigned usb_device_stride(unsigned n){return (n+63)&~63u;}
-static int usb_plan(const UsbDeviceCaps *c,const UsbDeviceProfile *p,uint16_t *need){
+static int usb_requirements(const UsbDeviceCaps *c,const UsbDeviceProfile *p,uint16_t *need){
     if(!p||!p->device||!p->full||!p->count||p->count>255||
        (c->high_speed&&!p->high)||p->device[0]!=18||p->device[1]!=1||
        p->device[7]!=64||!usb_word(p->device+8)||p->device[17]!=p->count)return 0;
-    uint8_t values[256]={0};
+    UsbInterfaces values={0};
     for(unsigned k=0;k<p->count;k++){
         if(!usb_tree(c,p->full[k],0,need))return 0;
         const uint8_t *a=p->full[k].data;
-        if(values[a[5]]++)return 0;
+        if(usb_has(&values,a[5]))return 0;
+        usb_mark(&values,a[5]);
         if(c->high_speed&&(!usb_tree(c,p->high[k],1,need)||
            a[5]!=p->high[k].data[5]||a[4]!=p->high[k].data[4]))return 0;
     }
-    unsigned bytes=0,tx=0;
-    for(unsigned i=0;i<32;i++)if(need[i]){
-        bytes+=usb_device_stride(need[i]);
-        tx+=i<16;
-    }
-    return tx<=c->tx_fifos&&(!bytes||(p->arena&&!((uintptr_t)p->arena&63)&&bytes<=p->bytes));
+    return 1;
 }
 static const uint8_t *usb_device_config(const UsbFunction *f,unsigned value){
     const UsbDescriptor *list=f->port.high?f->profile.high:f->profile.full;
     for(unsigned i=0;i<f->profile.count;i++)if(list[i].data[5]==value)return list[i].data;
     return 0;
 }
-static void usb_select(UsbFunction *f,unsigned iface,unsigned alt){
-    const uint8_t *cfg=f->config,*p=usb_alt(cfg,iface,alt);
-    f->alt[iface]=alt;
-    for(p+=p[0];p<cfg+usb_word(cfg+2)&&p[1]!=4;p+=p[0])if(p[1]==5){
-        unsigned i=usb_slot(p[2]);
-        f->owner[i]=iface;
+// A new configuration opens all defaults in one pass. SET_INTERFACE starts
+// at the requested alternate and leaves every other interface untouched.
+static unsigned usb_select(UsbFunction *f){
+    int all=f->action==USB_APPLY_CONFIG;
+    if(all){
+        f->port.configured=f->setup.value;f->port.wakeup=0;
+        f->config=f->target;
+        if(!f->config)return 0;
+    }
+    unsigned opened=0,*mask=0;
+    const uint8_t *end=f->config+usb_word(f->config+2);
+    for(const uint8_t *p=f->target;p<end;p+=p[0]){
+        if(p[1]==4){
+            if(!all&&p!=f->target)break;
+            if(all&&p[3]){mask=0;continue;}
+            mask=&f->endpoints[p[2]];
+            *mask=0;f->alt[p[2]]=p[3];
+            continue;
+        }
+        if(p[1]!=5||!mask)continue;
+        unsigned i=usb_slot(p[2]),w=usb_word(p+4);
+        if(!w)continue; // inactive ISO endpoint
+        *mask|=1u<<i;opened|=1u<<i;
         UsbDeviceEndpoint *ep=&f->ep[i];
-        ep->type=p[3]&3;ep->interval=p[6];ep->size=usb_word(p+4)&2047;
-        ep->transactions=1+(usb_word(p+4)>>11);
+        ep->type=p[3]&3;ep->interval=p[6];ep->size=w&2047;
+        ep->transactions=1+(w>>11);
         ep->payload=ep->size*ep->transactions;
     }
+    return opened;
 }
 static int usb_request(UsbFunction *f,uint8_t *data){
     UsbSetup *s=&f->setup;
@@ -137,7 +152,9 @@ static int usb_request(UsbFunction *f,uint8_t *data){
         if(v>127||x||n||d->configured)return -1;
         d->address=v;return 0;
     case 0x0900:
-        if(!d->address||x||n||(v&&!usb_device_config(f,v)))return -1;
+        if(!d->address||x||n)return -1;
+        f->target=v?usb_device_config(f,v):0;
+        if(v&&!f->target)return -1;
         f->action=USB_APPLY_CONFIG;return 0;
     case 0x0880:
         if(!d->address||v||x||n!=1)return -1;
@@ -160,7 +177,9 @@ static int usb_request(UsbFunction *f,uint8_t *data){
         if(!iface||v||n!=1)return -1;
         data[0]=f->alt[x];return 1;
     case 0x0b01:
-        if(!iface||n||!usb_alt(f->config,x,v))return -1;
+        if(!iface||n)return -1;
+        f->target=usb_alt(f->config,x,v);
+        if(!f->target)return -1;
         f->action=USB_APPLY_ALT;return 0;
     default:
         if(!(s->type&0x60))return -1;

@@ -9,16 +9,20 @@ static UINT8 data[4096];
 
 static void contexts(XSlot *s,unsigned stride){
     s->host->stride=stride;
-    UINT32 *slot=xcontext(s,0,0);
+    __builtin_memset(input,0xa5,sizeof input);
+    s->rx.ep=s->tx.ep=0;
+    UINT32 *slot=xcontext(s,0);
+    assert(!input[2]&&!slot[3]&&input[3*stride/4]==0xa5a5a5a5&&input[960]==0xa5a5a5a5);
     xendpoint(s,&s->ep0,1,X_CONTROL,64,0);
     assert(input[0]==0&&input[1]==3&&slot[0]>>27==1);
     assert((slot[0]&0xfffff)==s->route&&slot[1]==s->port<<16&&slot[2]==s->tt);
     UINT32 *ctx=input+2*stride/4;
+    assert(!ctx[5]&&!ctx[stride/4-1]&&input[960]==0xa5a5a5a5);
     assert(ctx[1]==((64u<<16)|(4u<<3)|6)&&ctx[4]==8);
     assert(ctx[2]==((UINT32)(UINTN)transfers|1)&&!ctx[3]);
 
     // Unordered endpoint numbers must preserve the highest active DCI.
-    slot=xcontext(s,0,0);
+    slot=xcontext(s,0);
     xendpoint(s,&s->rx,31,X_INTERRUPT_IN,64,3);
     xendpoint(s,&s->tx,3,X_INTERRUPT_IN,8,4);
     assert(input[1]==0x80000009u&&slot[0]>>27==31);
@@ -32,7 +36,8 @@ static void contexts(XSlot *s,unsigned stride){
     xendpoint_plan(s,&s->rx,31,X_ISO_IN,plan);
     assert(ctx[1]==((1024u<<16)|(2u<<8)|(X_ISO_IN<<3)));
     assert(ctx[4]==((3072u<<16)|3072)&&s->rx.payload==3072);
-    slot=xcontext(s,0,0);
+    s->rx.ep=s->tx.ep=0;
+    slot=xcontext(s,0);
     xendpoint(s,&s->rx,5,X_BULK_IN,512,0);
     xendpoint(s,&s->tx,6,X_BULK_OUT,512,0);
     assert(input[1]==97&&slot[0]>>27==6);
@@ -41,18 +46,28 @@ static void contexts(XSlot *s,unsigned stride){
 
     // Start output beside a higher-numbered capture stream, then remove
     // each direction without adding the surviving endpoint to the command.
-    slot=xcontext(s,7,0);
+    s->rx.ep=7;s->tx.ep=0;
+    slot=xcontext(s,0);
     xendpoint(s,&s->tx,2,X_ISO_OUT,192,3);
     ctx=input+3*stride/4;
     assert(input[1]==5&&slot[0]>>27==7);
     assert(ctx[1]==((192u<<16)|8)&&ctx[4]==((192u<<16)|192));
-    slot=xcontext(s,2,0);
+    s->rx.ep=0;
+    slot=xcontext(s,0);
     xendpoint(s,&s->rx,7,X_ISO_IN,100,3);
     assert(input[1]==129&&slot[0]>>27==7);
-    slot=xcontext(s,2,7);
+    slot=xcontext(s,1u<<7);
     assert(input[0]==128&&input[1]==1&&slot[0]>>27==2);
-    slot=xcontext(s,0,2);
+    s->rx.ep=0;
+    slot=xcontext(s,1u<<2);
     assert(input[0]==4&&input[1]==1&&slot[0]>>27==1);
+    // Dropping multiple module endpoints must retain the highest survivor.
+    s->extra_mask=(1u<<31)|(1u<<12)|(1u<<5);
+    slot=xcontext(s,(1u<<31)|(1u<<5));
+    assert(slot[0]>>27==12);
+    slot=xcontext(s,s->extra_mask);
+    assert(slot[0]>>27==2);
+    s->extra_mask=0;
 }
 static void controls(XSlot *s){
     EngineChannel *c=&s->ep0.channel;
@@ -80,9 +95,9 @@ static void controls(XSlot *s){
     XSlot *slots[]={s};
     s->host->slots_used=slots;s->host->used=1;
     assert(!xpick(s->host,c->end-1)&&s->host->due==c->end&&xpick(s->host,c->end)==1);
-    xinput_event(s->host,s->led_pending,1,3,1,0);
+    xtransfer_event(s->host,s->led_pending,1,3,1,0);
     assert(s->led_pending&&channel_live(c));
-    xinput_event(s->host,s->led_pending,1,1,1,0);
+    xtransfer_event(s->host,s->led_pending,1,1,1,0);
     assert(!s->led_pending&&!channel_busy(c));
     s->host->slots_used=NULL;s->host->used=0;
 }

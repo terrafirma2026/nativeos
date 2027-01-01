@@ -3,8 +3,10 @@
 enum {
     DWC_ROLE=INPUT+1,DWC_RESET,DWC_READY,
     DWC_AHB=8,DWC_USB=12,DWC_RST=16,DWC_STATUS=20,DWC_MASK=24,
-    DWC_CFG=0x800,DWC_CTL=0x804,DWC_SPEED=0x808,DWC_DAINT=0x818,DWC_ENABLE=0x81c,
-    DWC_IN=0x900,DWC_OUT=0xb00,
+    DWC_CFG=0x800,DWC_CTL=0x804,DWC_SPEED=0x808,DWC_IN_MASK=0x810,DWC_OUT_MASK=0x814,
+    DWC_DAINT=0x818,DWC_ENABLE=0x81c,DWC_IN=0x900,DWC_OUT=0xb00,
+    DWC_EP0=0x10001,DWC_IN_BITS=0xffff,DWC_OUT_BITS=0xffff0000u,
+    DWC_DONE=1,DWC_DISABLED=2,DWC_SETUP=8,DWC_EP_EVENTS=15,DWC_IN_NAK=64,
     DWC_ACTIVE=1<<15,DWC_STALL=1<<21,DWC_CNAK=1<<26,DWC_SNAK=1<<27,
     DWC_DATA0=1<<28,DWC_DISABLE=1<<30,DWC_RUN=1u<<31,DWC_DISCONNECT=2,
     DWC_OTG=4,DWC_NAK=1<<7,DWC_SUSPEND=1<<11,DWC_BUS_RESET=1<<12,DWC_ENUM=1<<13,
@@ -16,10 +18,10 @@ enum {
 static UsbFunction udc;
 UsbDevicePort *volatile native_usb_device;
 static struct {
-    unsigned mask,stopping,disabling,errors,flush,flushing,iso;
+    unsigned mask,iso,pending,stopping,disabling,errors,flush;
     uint64_t timeout,pulse,check,sleep;
-    unsigned sent,length,received,zlp,pending;
-    uint8_t fifo[16];
+    uint16_t tx,rx; // EP0 bytes remaining, by direction
+    uint8_t zlp,flushing,fifo[16];
     uint16_t direct[32]; // only unqueued transfers need a stored length
 } dwc;
 static unsigned dwc_reg(unsigned i){return DWC_IN+32*i;}
@@ -45,44 +47,50 @@ static UsbDeviceCaps dwc_caps(void){
     }
     return c;
 }
-static int dwc_fifos(const uint16_t *need){
-    // Validate fixed FIFOs or plan dynamic ones before changing hardware.
-    unsigned dynamic=usb_read(0x48)&(1u<<19),tx=0,rx=64,words=0;
+// Size the FIFOs from payloads, then round each DMA slice to whole cache lines.
+// Validate the complete plan before programming any dynamic FIFO.
+static int dwc_plan(const UsbDeviceProfile *p,uint16_t *stride){
+    const UsbDeviceCaps *caps=&udc.port.caps;
+    if(!usb_requirements(caps,p,stride)||!dwc_dma_range(p->arena,p->bytes))return 0;
+    unsigned dynamic=usb_read(0x48)&(1u<<19),tx=0,rx=64,words=0,bytes=0;
     uint16_t depth[16];
-    for(unsigned i=1;i<32;i++)if(need[i]){
-        unsigned n=(need[i]+3)/4;
+    for(unsigned i=1;i<32;i++)if(stride[i]){
+        unsigned n=(stride[i]+3)/4;
+        stride[i]=(stride[i]+63)&~63u;
+        bytes+=stride[i];
         if(i>=16){
             if(rx<n+64)rx=n+64;
             continue;
         }
+        if(tx>=caps->tx_fifos)return 0;
         if(n<16)n=16;
         depth[++tx]=n;
         if(!dynamic&&n>usb_read(0x100+4*tx)>>16)return 0;
         words+=n;
     }
-    if(!tx&&rx==64)return 1;
+    if(!bytes)return 1;
+    if(!p->arena||((uintptr_t)p->arena&63)||bytes>p->bytes)return 0;
     if(!dynamic)return rx<=usb_read(0x24);
     unsigned base=rx+32;
-    if(base+words>udc.port.caps.fifo_words)return 0;
+    if(base+words>caps->fifo_words)return 0;
     usb_write(0x24,rx);usb_write(0x28,(32u<<16)|rx);
     for(unsigned k=1;k<=tx;k++){
         usb_write(0x100+4*k,((unsigned)depth[k]<<16)|base);
         base+=depth[k];
     }
-    usb_write(0x5c,(base<<16)|udc.port.caps.fifo_words);
+    usb_write(0x5c,(base<<16)|caps->fifo_words);
     return 1;
 }
 static int dwc_configure(const UsbDeviceProfile *profile){
-    uint16_t need[32]={0};
-    if(usb.phase!=DWC_READY||udc.port.connected||udc.returns.first||!usb_plan(&udc.port.caps,profile,need)||
-       !dwc_dma_range(profile->arena,profile->bytes)||!dwc_fifos(need))return 0;
+    uint16_t stride[32]={0};
+    if(usb.phase!=DWC_READY||udc.port.connected||udc.returns.first||!dwc_plan(profile,stride))return 0;
     udc.profile=*profile;
     unsigned offset=0,fifo=0;
     for(unsigned i=1;i<32;i++){
         udc.ep[i]=(UsbDeviceEndpoint){0};
-        if(!need[i])continue;
+        if(!stride[i])continue;
         udc.ep[i].data=profile->arena+offset;
-        offset+=usb_device_stride(need[i]);
+        offset+=stride[i];
         if(i<16)dwc.fifo[i]=++fifo;
     }
     return 1;
@@ -128,15 +136,12 @@ static int dwc_enqueue(unsigned a,UsbDeviceTransfer *r){
 static int dwc_halt(unsigned a,int on){
     const UsbDeviceEndpoint *ep=dwc_endpoint(a);
     if(!udc.port.connected||!ep||ep->busy||ep->type==USB_PIPE_ISO)return 0;
-    unsigned i=usb_slot(a),reg=dwc_reg(i);
+    unsigned i=usb_slot(a);
     udc.ep[i].halted=!!on;
-    usb_write(reg,(usb_read(reg)&~DWC_STALL)|(on?DWC_STALL:DWC_DATA0));
+    dwc_update(dwc_reg(i),DWC_STALL,on?DWC_STALL:DWC_DATA0);
     usb_notify(&udc,USB_DEV_HALT,a,!!on);return 1;
 }
 static void dwc_finish(unsigned i,enum UsbDeviceEvent event,unsigned bytes){
-    unsigned bit=1u<<i;
-    dwc.stopping&=~bit;dwc.disabling&=~bit;dwc.errors&=~bit;
-    if(!dwc.stopping)dwc.timeout=0;
     UsbQueue *q=&udc.queue[i];
     if(!q->head){
         udc.ep[i].busy=0;
@@ -147,40 +152,59 @@ static void dwc_finish(unsigned i,enum UsbDeviceEvent event,unsigned bytes){
     if(q->head)dwc_arm(i);
     else udc.ep[i].busy=0;
 }
-static int dwc_cancel(unsigned a){
-    const UsbDeviceEndpoint *ep=dwc_endpoint(a);
-    unsigned i=usb_slot(a),bit=1u<<i;
-    if(!udc.port.connected||!udc.port.configured||!ep||!ep->busy||(dwc.stopping&bit))return 0;
-    if(!dwc.stopping)dwc.timeout=pi_ticks()+hz/100;
-    dwc.stopping|=bit;
+// Stop once per active direction. IN waits for a local NAK and FIFO flush.
+// OUT shares a single global NAK across all stopping receivers.
+static int dwc_stop(unsigned i){
+    unsigned bit=1u<<i;
+    if(!udc.ep[i].busy||(dwc.stopping&bit))return 0;
+    if(!dwc.stopping){dwc.timeout=pi_ticks()+hz/100;dwc_alarm();}
     if(i<16){
-        usb_write(0x810,usb_read(0x810)|64);
-        usb_write(dwc_reg(i),usb_read(dwc_reg(i))|DWC_SNAK);
+        if(!(dwc.stopping&DWC_IN_BITS))usb_write(DWC_IN_MASK,DWC_EP_EVENTS|DWC_IN_NAK);
+        dwc_update(dwc_reg(i),0,DWC_SNAK);
     }else{
-        usb_write(DWC_CTL,usb_read(DWC_CTL)|(1u<<9));
-        if(usb_read(DWC_MASK))usb_write(DWC_MASK,usb_read(DWC_MASK)|DWC_NAK);
+        if(!(dwc.stopping&DWC_OUT_BITS))dwc_update(DWC_CTL,0,1u<<9);
+        unsigned mask=usb_read(DWC_MASK);
+        if(mask)usb_write(DWC_MASK,mask|DWC_NAK);
     }
-    dwc_alarm();return 1;
+    dwc.stopping|=bit;
+    return 1;
+}
+static int dwc_cancel(unsigned a){
+    return udc.port.connected&&usb_valid_ep(a)&&dwc_stop(usb_slot(a));
+}
+static void dwc_stopped(unsigned i){
+    unsigned bit=1u<<i;
+    enum UsbDeviceEvent event=dwc.errors&bit?USB_DEV_ERROR:USB_DEV_CANCELLED;
+    dwc.stopping&=~bit;dwc.disabling&=~bit;dwc.errors&=~bit;
+    if(!dwc.stopping)dwc.timeout=0;
+    if(i<16){
+        if(!(dwc.stopping&DWC_IN_BITS))usb_write(DWC_IN_MASK,DWC_EP_EVENTS);
+    }else if(!(dwc.stopping&DWC_OUT_BITS))
+        dwc_update(DWC_CTL,1u<<9,1u<<10);
+    dwc_finish(i,event,0);
+}
+static void dwc_disabled(unsigned i){
+    if(i<16)dwc.flush|=1u<<i;
+    else dwc_stopped(i);
 }
 static void dwc_disable(unsigned i){
     unsigned bit=1u<<i,reg=dwc_reg(i);
     if(dwc.disabling&bit)return;
     dwc.disabling|=bit;
-    if(usb_read(reg)&DWC_RUN)usb_write(reg,usb_read(reg)|DWC_DISABLE|DWC_SNAK);
-    else if(i<16)dwc.flush|=bit;
-    else dwc_finish(i,dwc.errors&bit?USB_DEV_ERROR:USB_DEV_CANCELLED,0);
+    unsigned ctl=usb_read(reg);
+    if(ctl&DWC_RUN)usb_write(reg,ctl|DWC_DISABLE|DWC_SNAK);
+    else dwc_disabled(i);
 }
 static void dwc_flush(uint64_t now){
-    if(dwc.flushing){
+    if(dwc.check){
         if(now<dwc.check)return;
-        unsigned bit=dwc.flushing;
-        dwc.flushing=0;dwc.check=0;
         if(usb_read(DWC_RST)&32){dwc.timeout=now;return;}
-        dwc_finish(__builtin_ctz(bit),dwc.errors&bit?USB_DEV_ERROR:USB_DEV_CANCELLED,0);
+        dwc.check=0;dwc.flush&=~(1u<<dwc.flushing);
+        dwc_stopped(dwc.flushing);
     }
     if(dwc.flush){
         unsigned i=__builtin_ctz(dwc.flush);
-        dwc.flushing=1u<<i;dwc.flush&=~dwc.flushing;
+        dwc.flushing=i;
         usb_write(DWC_RST,32|(dwc.fifo[i]<<6));
         dwc.check=now+hz/10000;
     }
@@ -190,14 +214,12 @@ static void dwc_transfer(unsigned i,unsigned flags){
     UsbDeviceEndpoint *ep=&udc.ep[i];
     if(!ep->busy)return;
     if(dwc.stopping&bit){
-        if((dwc.flush|dwc.flushing)&bit)return;
-        if(flags&3){
-            if(i<16)dwc.flush|=bit;
-            else dwc_finish(i,dwc.errors&bit?USB_DEV_ERROR:USB_DEV_CANCELLED,0);
-        }else if(i<16&&(flags&64))dwc_disable(i);
+        if(dwc.flush&bit)return;
+        if(flags&(DWC_DONE|DWC_DISABLED))dwc_disabled(i);
+        else if(i<16&&(flags&DWC_IN_NAK))dwc_disable(i);
         return;
     }
-    if(!(flags&15))return;
+    if(!(flags&DWC_EP_EVENTS))return;
     unsigned left=usb_read(dwc_reg(i)+16)&0x7ffff;
     UsbTransfer *r=udc.queue[i].head;
     unsigned bytes=r?r->bytes:dwc.direct[i];

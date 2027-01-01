@@ -118,19 +118,29 @@ static void usb_backlog(XHost *hc){
     hc->events[first][0]=0x4560;
     hc->events[first][2]=(1u<<24)|7;
     unsigned left=0;
-    XRing rx={0};
-    assert(channel_begin(&rx.channel,0));
+    XSlot slot={.host=hc,.slot=1,.rx={.ep=3}},*slots[]={&slot};
+    hc->slots_used=slots;hc->used=1;
+    assert(channel_begin(&slot.rx.channel,0));
     hc->events[first][3]|=(1u<<24)|(3u<<16);
-    XCompletion c=xcompletion(hc,&rx,0x4560,1,3,&left);
-    hc->waits=&c;
+    XCompletion c=xcompletion(hc,&slot.rx,0x4560,&left);
+    slot.rx.wait=&c;
     hc->due=usb_more=0;
-    assert(xdrain(hc,&c)==IO_DONE&&left==7&&hc->head==first+1&&usb_more&&hc->backlog&&!hc->due);
+    assert(xdrain(hc,&c,X_BATCH)==IO_DONE&&left==7&&hc->head==first+1&&usb_more&&hc->backlog&&!hc->due);
     c.target=0;
     hc->due=usb_more=0;
-    assert(xdrain(hc,&c)==IO_PENDING&&hc->head==first+33&&usb_more&&hc->backlog&&!hc->due);
+    assert(xdrain(hc,&c,X_BATCH)==IO_PENDING&&hc->head==first+33&&usb_more&&hc->backlog&&!hc->due);
     hc->due=usb_more=0;
-    assert(xdrain(hc,&c)==IO_PENDING&&hc->head==first+34&&!usb_more&&!hc->backlog&&!hc->due);
-    hc->waits=NULL;
+    assert(xdrain(hc,&c,X_BATCH)==IO_PENDING&&hc->head==first+34&&!usb_more&&!hc->backlog&&!hc->due);
+    // At the deadline a second batch is already in memory. No further IRQ.
+    first=hc->head;
+    for(unsigned i=first;i<=first+X_BATCH;i++)hc->events[i][3]=(32u<<10)|hc->cycle;
+    hc->events[first+X_BATCH][0]=0x4780;
+    hc->events[first+X_BATCH][2]=(1u<<24)|9;
+    hc->events[first+X_BATCH][3]|=(1u<<24)|(3u<<16);
+    assert(channel_begin(&slot.rx.channel,42));
+    c=xcompletion(hc,&slot.rx,0x4780,&left);
+    assert(xirq_step(&c,&(Engine){42,1})==IO_DONE&&left==9&&!hc->backlog);
+    hc->slots_used=NULL;hc->used=0;
     puts("PASS xHCI target and batch limit preserve pending events without a second IRQ");
 }
 static void usb_timeout(XHost *hc){
@@ -141,7 +151,7 @@ static void usb_timeout(XHost *hc){
     hc->slots_used=slots;hc->used=3;
     parks=0;io_park=at_deadline;
     assert(channel_begin(&hub.ep0.channel,ticks()+100));
-    assert(!xtransfer(&hub,&hub.ep0,1,0x1230,NULL)&&parks==1);
+    assert(!xtransfer(&hub,&hub.ep0,0x1230,NULL)&&parks==1);
     assert(channel_draining(&hub.ep0.channel));
     assert(hub.retiring&&!hub.ready&&!hub.key_pending&&hc->due==1);
     assert(child.retiring&&!child.ready&&!child.probe_due);
@@ -556,14 +566,14 @@ int main(void){
     lab_transport(NULL,NULL);
     puts("PASS parked TCP deadline, independent IRQ, queued descriptor without a polling cap");
     assert(channel_begin(&hosts->command.channel,20));
-    XCompletion request=xcompletion(hosts,&hosts->command,0x1230,0,0,NULL);
-    hosts->waits=&request;
+    XCompletion request=xcompletion(hosts,&hosts->command,0x1230,NULL);
+    hosts->command.wait=&request;
     Engine e={17,200};
     assert(xirq_step(&request,&e)==IO_PENDING&&e.delay==3);
     usb_irqs++;
     rings[0][1][0]=0x1230;rings[0][1][2]=1<<24;rings[0][1][3]=(33u<<10)|1;
     assert(xirq_step(&request,&e)==IO_DONE&&hosts[0].head==2);
-    hosts->waits=NULL;
+    hosts->command.wait=NULL;
     usb_backlog(hosts);
     usb_timeout(hosts);
     nv_lifetime();

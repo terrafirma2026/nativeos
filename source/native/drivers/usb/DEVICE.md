@@ -9,6 +9,8 @@ See the [shared USB transfer engine](README.md) for host pipes, hubs and DMA own
 3. Supply a dedicated DMA arena aligned to 64 bytes. Reserve the largest service payload for each endpoint address across all configurations and speeds, rounded up to 64 bytes per address. IN and OUT have separate buffers. On the Pi, use low RAM below 1 GiB. The port copies the profile structure and retains the pointers.
 4. Call `port->configure(&profile)` while disconnected, then `port->connect(1)`. Both return one on success. The host selects the configuration. Only declared endpoints in the selected alternate settings open. Configuration zero closes them all.
 
+Selecting a configuration activates each interface's default alternate. A later `SET_INTERFACE` changes only that interface. DWC2 blocks new submissions on affected endpoints and holds the control status stage until their DMA and IN FIFO flushes finish. Other interfaces can continue to transfer. A new SETUP cancels the pending control change. Stops already requested still complete.
+
 For an example with two configurations, three interfaces and both directions of every transfer type, see [the simulated composite device](../../tests/usb/dwc2_test.c). The IDs there are test data.
 
 ## Use the endpoint buffer
@@ -58,4 +60,6 @@ The shared engine answers standard requests. The profile's `control` callback su
 
 Optional `SET_DESCRIPTOR` writes are passed to the function. Accept only descriptors you support updating. For `SYNCH_FRAME`, return the two-byte little-endian frame where the active isochronous pattern began. The port's `frame()` reads the current 11-bit frame number. A function without implicit synchronization should stall this request. High-speed `TEST_MODE` starts only after successful completion of the IN status stage.
 
-DWC2 currently supports EP0 at 64 bytes, up to 896 bytes of callback data, 16 interfaces, alternate settings 0–31 and one hardware DMA request per direction per endpoint. Configuration descriptors stream directly from the supplied trees. Non-control IN endpoints require dedicated transmit FIFOs. USB 3 requires a different backend. Class protocols belong in the function using this API. The register tests simulate device mode. Physical enumeration, throughput and isochronous timing still need a Pi and an external host.
+DWC2 currently supports EP0 at 64 bytes, up to 896 bytes of callback data, 16 interfaces, alternate settings 0–31 and one hardware DMA request per direction per endpoint. Configuration descriptors stream directly from the supplied trees. Non-control IN endpoints require dedicated transmit FIFOs. USB 3 requires a different backend. Class protocols belong in the function using this API.
+
+The [register tests](../../tests/usb/dwc2_test.c) simulate both device mode and boot-keyboard host mode. They cover interrupted control transfers, concurrent stops and timer deadlines. Physical enumeration, throughput and isochronous timing still need a Pi and an external host.

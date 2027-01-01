@@ -7,62 +7,64 @@ static XSlot *usb_disk[X_MOUNTS],*usb_mounting[X_MOUNTS];
 // resolve that name for its filesystem reads until mount succeeds.
 static XSlot *xmedia(unsigned i){
     if(i>=X_MOUNTS)return NULL;
-    if(usb_disk[i])return usb_disk[i];
-    XSlot *s=usb_mounting[i];
-    return s&&(!io_park||executing==&s->host->task)?s:NULL;
+    XSlot *s=usb_disk[i];
+    if(!s){
+        s=usb_mounting[i];
+        if(!s||(io_park&&executing!=&s->host->task))return NULL;
+    }
+    return s->retiring?NULL:s;
+}
+// xmedia already admitted this task. Only the name can change while it
+// waits for the slot lock, which itself rejects a retired device.
+static int xmedia_lock(XSlot *s,unsigned i){
+    if(!xlock(s))return 0;
+    if(usb_disk[i]==s||usb_mounting[i]==s)return 1;
+    xunlock(s);
+    return 0;
 }
 extern unsigned usb_writable(unsigned);
 extern const char *usb_readonly_reason(unsigned);
 extern int ws_usb_eject(unsigned);
 uint32_t usb_capacity(unsigned i){
     XSlot *s=xmedia(i);
-    return s&&!s->retiring?s->capacity/512:0;
+    return s?s->capacity/BOT_BLOCK:0;
 }
 int usb_can_write(unsigned i){
     XSlot *s=xmedia(i);
-    return s&&s->writable&&!s->retiring;
+    return s&&s->writable;
 }
 int usb_flush(unsigned i){
     XSlot *s=xmedia(i);
-    if(!s||!s->writable||!xlock(s))return 0;
-    int ok=xmedia(i)==s;
-    if(ok&&s->cache!=2){ // Only WCE=0 explicitly permits skipping the flush.
-        int rc=bot_request(s,0x35,0,0,NULL);
-        if(!rc)bot_sense(s);
-        ok=rc==1&&!s->retiring;
-    }
+    if(!s||!s->writable||!xmedia_lock(s,i))return 0;
+    int ok=s->cache==2||bot_checked(s,SCSI_SYNC,0,0)==1;
     xunlock(s);
     return ok;
 }
 // Fixed LUN and bounded READ/WRITE(10) transfers.
 // DMA stays in the device's own page until the tag and residue are checked.
-static int usb_transfer_locked(XSlot *s,UINT32 sector,unsigned count,UINT8 *dst,int wr){
-    while(count){
-        unsigned n=count>8?8:count;
+static int usb_transfer(unsigned drive,UINT32 sector,unsigned count,UINT8 *data,int wr){
+    XSlot *s=xmedia(drive);
+    if(!s||!s->ready||s->sector_size!=BOT_BLOCK||!count||!data||(wr&&!s->writable)||
+       (UINT64)sector+count>s->capacity/BOT_BLOCK||!xmedia_lock(s,drive))return 0;
+    do{
+        unsigned n=count>BOT_PAGE/BOT_BLOCK?BOT_PAGE/BOT_BLOCK:count;
         UINT64 start=wr?ticks():0;
-        int rc=bot_request(s,wr?0x2a:0x28,sector,n*512,dst);
+        int rc=bot_request(s,wr?SCSI_WRITE:SCSI_READ,sector,n*BOT_BLOCK,data);
         if(rc!=1){
             s->failed_phase=s->phase;
             s->failed_io=wr?2:1;s->failed_lba=sector;s->failed_result=rc?2:1;
             if(!rc)bot_sense(s);
-            return 0;
+            break;
         }
         if(wr){
             s->writes++;
-            unsigned elapsed=(ticks()-start)/(hz/1000);
-            if(elapsed>s->slowest)s->slowest=elapsed;
+            UINT64 elapsed=ticks()-start,ms=hz/1000;
+            if(elapsed>=ms*(s->slowest+1ULL))s->slowest=elapsed/ms;
         }
-        sector+=n;count-=n;dst+=n*512;
-    }
-    return !s->retiring;
-}
-static int usb_transfer(unsigned drive,UINT32 sector,unsigned count,UINT8 *dst,int wr){
-    XSlot *s=xmedia(drive);
-    if(!s||!s->ready||s->sector_size!=512||!count||(wr&&!s->writable)||
-       (UINT64)sector+count>s->capacity/512||!xlock(s))return 0;
-    int ok=xmedia(drive)==s&&usb_transfer_locked(s,sector,count,dst,wr);
+        sector+=n;count-=n;data+=n*BOT_BLOCK;
+    }while(count);
     xunlock(s);
-    return ok;
+    return !count;
 }
 int usb_blocks(unsigned i,uint32_t s,unsigned n,uint8_t *b){return usb_transfer(i,s,n,b,0);}
 int usb_store(unsigned i,uint32_t s,unsigned n,const uint8_t *b){
@@ -103,7 +105,7 @@ static unsigned xmount_index(XSlot *s){
     return index;
 }
 static void xmount(XSlot *s){
-    if(s->retiring||s->cls!=USB_STORAGE||s->sector_size!=512||!s->ready)return;
+    if(s->retiring||s->cls!=USB_STORAGE||s->sector_size!=BOT_BLOCK||!s->ready)return;
     unsigned i=xmount_index(s);
     if(i==X_MOUNTS)return;
     usb_mounting[i]=s;

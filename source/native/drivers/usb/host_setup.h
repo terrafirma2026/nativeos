@@ -9,7 +9,7 @@ static inline int usb_host_setup(XSlot *s,UsbSetup q){
 static int usb_host_pair(XSlot *s,UsbInterface first,UsbInterface second,int bulk){
     if(s->retiring||!first.in||!xring(s->host,&s->rx))return 0;
     if((bulk||second.in)&&!xring(s->host,&s->tx))return 0;
-    xcontext(s,0,0);
+    xcontext(s,0);
     xendpoint(s,&s->rx,first.in,bulk?X_BULK_IN:X_INTERRUPT_IN,first.bytes,bulk?0:first.interval);
     if(bulk)xendpoint(s,&s->tx,first.out,X_BULK_OUT,first.out_bytes,0);
     else if(second.in)xendpoint(s,&s->tx,second.in,X_INTERRUPT_IN,second.bytes,second.interval);

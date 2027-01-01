@@ -21,9 +21,10 @@ static void hosts(void){
     xhosts=hc;xhost_count=4;
     for(unsigned i=0;i<4;i++){
         if(i==1){hc[i].state=X_NO_IRQ;continue;}
-        hc[i]=(XHost){.state=X_RUNNING,.mode=1,.cycle=1,.events=events,.due=1,
+        hc[i]=(XHost){.state=X_RUNNING,.mode=1,.cycle=1,.events=events,
                       .op=(void*)regs,.root=roots[i],.ports=2};
         roots[i][1].due=roots[i][2].due=1;
+        xdeadline(hc+i,1);
     }
     static const unsigned order[]={0,2,3,0,2,3};
     for(unsigned n=0;n<6;n++){
@@ -72,8 +73,18 @@ static void hosts(void){
     usb_progress(NULL,0);
     assert(hc[2].head==34);
     hc[2].backlog=1;
-    usb_progress(NULL,0);
+    usb_progress(NULL,1);
     assert(hc[2].head==35&&!hc[2].backlog);
+    // A checkpoint drains the shared notification once. Its reserved
+    // owner must still run, without reading either borrowed ring again.
+    hc[0].events=hc[3].events=events;
+    burst[35][3]=(37<<10)|1;
+    usb_irqs++;usb_progress(hc+2,0);
+    assert(hc[2].head==35&&usb_deferred&&!usb_window(ticks(),100,0));
+    assert(usb_window(ticks(),100,1)==100);
+    hc[0].events=hc[3].events=NULL;
+    usb_service();
+    assert(hc[2].head==36&&!usb_deferred&&!hc[2].backlog);
     // No scan is legal with no notifications and a clean deadline.
     xhosts=NULL;
     for(unsigned i=0;i<128;i++){
@@ -92,9 +103,9 @@ static void slot_ids(void){
     assert(xassign(&hc,1,3)&&slots[1]==&placeholder&&slots[2]==&b);
     a.led_pending=0x1234;
     assert(channel_begin(&a.ep0.channel,ticks()+hz));
-    xinput_event(&hc,0x1234,2,1,1,0);
+    xtransfer_event(&hc,0x1234,2,1,1,0);
     assert(a.led_pending);
-    xinput_event(&hc,0x1234,255,1,1,0);
+    xtransfer_event(&hc,0x1234,255,1,1,0);
     assert(!a.led_pending&&!channel_busy(&a.ep0.channel));
     a.retiring=b.retiring=1;
     a.users=usb_pins=1;
@@ -134,7 +145,7 @@ static void complete(XHost *hc,unsigned status){
 }
 static void hub(void){
     XHost hc={.op=(void*)regs,.intr=(void*)intr,.db=(void*)db,.events=events,
-              .cycle=1,.state=X_RUNNING,.mode=1,.used=1};
+              .cycle=1,.state=X_RUNNING,.mode=1,.used=1,.slots=2};
     XSlot h={.host=&hc,.cls=USB_HUB,.ready=1,.ports=3,.slot=1,.data=data,
              .in=3,.ep0={control,0,1},.rx={.p=interrupt,.cycle=1,.ep=3,.payload=1,.kind=USB_PIPE_INTERRUPT}};
     XSlot *slot=&h;hc.slots_used=&slot;
@@ -165,7 +176,7 @@ static void hub(void){
     // Ignore padding in a bitmap, rotate a noisy port behind its peers.
     data[3072]=0xfe;
     assert(channel_pending(&h.rx.channel)==1);
-    xinput_event(&hc,h.rx.active,h.slot,h.in,1,0);
+    xtransfer_event(&hc,h.rx.active,h.slot,h.in,1,0);
     assert(!h.rx.active&&b->notice.queued&&!hub_due(&h));
     usb_dispatch(&host_returns);
     assert(!channel_busy(&h.rx.channel));
@@ -178,6 +189,26 @@ static void hub(void){
     h.changes=4;assert(hub_pick(&h,10)==2);
     xrelease_address(&hc);
     assert(hub_due(&h)==10&&hub_pick(&h,9)>h.ports&&hub_pick(&h,10)==2);
+    // A reset waits for the status endpoint, with one watchdog. A noisy
+    // port cannot renew the watchdog or consume another port's reservation.
+    HubPort *p=b->port+2;
+    complete(&hc,h.ep0.tail+1);
+    UINT64 before=ticks();
+    hub_port(&h,2,1);
+    assert(p->phase==HUB_RESET&&hc.address_hub==&h&&hc.address_port==2);
+    UINT64 end=p->due;
+    assert(end>=before+ticks_ms(200)&&hub_pick(&h,end-1)>h.ports);
+    hub_port(&h,2,17);
+    assert(p->due==end&&hub_due(&h)==end);
+    h.changes=4;
+    assert(hub_pick(&h,end-1)==2);
+    hub_port(&h,2,3|(1u<<20));
+    assert(p->phase==HUB_RECOVER&&hc.address_port==2);
+    hub_port(&h,2,0);
+    assert(!hc.address_port&&!p->due);
+    *p=(HubPort){.phase=HUB_RESET,.due=1};hc.address_hub=&h;hc.address_port=2;
+    hub_port(&h,2,17);
+    assert(!hc.address_port&&!p->phase&&!p->due);
     h.retiring=1;xring_stop(&h.rx,1);
     assert(b->notice.queued&&!usb_dispatch(&host_returns)&&!b->notice.queued);
 }
@@ -258,10 +289,10 @@ static void churn(void){
             }
             if(epochs[i]>1&&s->rx.tail==1){
                 UINT64 active=s->rx.active;
-                xinput_event(&h,(UINTN)rings[i][!(epochs[i]&1)][0][0],i+1,3,1,0);
+                xtransfer_event(&h,(UINTN)rings[i][!(epochs[i]&1)][0][0],i+1,3,1,0);
                 assert(active==s->rx.active);
             }
-            if((round+i)&1)xinput_event(&h,s->rx.active,i+1,3,1,0);
+            if((round+i)&1)xtransfer_event(&h,s->rx.active,i+1,3,1,0);
         }
         if(route){
             hub_port(hub,port,0x10000);
@@ -276,12 +307,12 @@ static void churn(void){
             if(lost){
                 left++;
                 UINT64 active=s->rx.active;
-                xinput_event(&h,active,i+1,3,1,0);
+                xtransfer_event(&h,active,i+1,3,1,0);
                 assert(s->rx.active==active);
                 xslot_stop(s,1); // controller confirms stop
             }else for(unsigned k=0;k<BATCH;k++){
                 XRing *r=k&1?&s->rx:&s->tx;
-                if(r->active)xinput_event(&h,r->active,i+1,r->ep,1,0);
+                if(r->active)xtransfer_event(&h,r->active,i+1,r->ep,1,0);
             }
         }
         assert(left);

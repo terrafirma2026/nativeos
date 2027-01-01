@@ -24,8 +24,7 @@ static int ui_keys(char *out){
     char buf[180]={0},*p=buf;
     for(unsigned k=0;k<xhost_count;k++)for(unsigned i=0;i<xhosts[k].used;i++){
         XSlot *s=xhosts[k].slots_used[i];
-        if(!s)continue;
-        if(!s->ready||s->retiring||!(s->protocol&1))continue;
+        if(!s||s->retiring||!(s->protocol&HID_KEYS))continue;
         BootKeyboard *kb=&s->keyboard;
         for(unsigned j=0;j<8&&p<buf+160;j++)if(kb->mods&(1u<<j))
             p=append_text(append_text(p,mods[j]),"   ");
@@ -54,7 +53,7 @@ static int saver_busy(void){
     if(desk.buttons||desk.drag||panel.buttons||desk.head!=desk.tail||ui_mode_trial())return 1;
     for(unsigned h=0;h<xhost_count;h++)for(unsigned i=0;i<xhosts[h].used;i++){
         const XSlot *s=xhosts[h].slots_used[i];
-        if(!s||s->retiring||!s->ready||!s->protocol)continue;
+        if(!s||s->retiring||!s->protocol)continue;
         if(s->keyboard.mods||s->keyboard.wake_held||(s->mouse&&s->mouse->buttons))return 1;
         for(unsigned j=0;j<6;j++)if(s->keyboard.held[j])return 1;
     }

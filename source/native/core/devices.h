@@ -26,15 +26,7 @@ static void engine_progress(Engine *e,void *owner,unsigned backlog){
     if(io_dispatching)return;
     io_dispatching=1;
     if(transport_ready())transport_progress(e);
-    // An IRQ is shared by all controllers. Sleeping hardware needs no ring
-    // walk on unrelated network, timer or storage interrupts.
-    static UINT64 seen;
-    UINT64 irq=usb_irqs;
-    unsigned notified=irq!=seen;
-    if(xhost_count&&(notified||backlog)){
-        seen=irq;
-        usb_progress(owner,notified);
-    }
+    usb_progress(owner,backlog);
     io_dispatching=0;
 }
 

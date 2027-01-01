@@ -30,7 +30,7 @@ static void setup(void){
     disk=(XSlot){.host=&hc,.slot=1,.port=1,.ready=1,.cls=USB_STORAGE,
                  .capacity=8192,.sector_size=512,.writable=1,.data=data,.input=input,
                  .rx={.p=rx,.cycle=1,.ep=3,.kind=USB_PIPE_BULK,.payload=64},
-                 .tx={.p=tx,.cycle=1,.ep=4,.kind=USB_PIPE_BULK,.payload=64},.in=3,.out=4};
+                 .tx={.p=tx,.cycle=1,.ep=4,.kind=USB_PIPE_BULK,.payload=64}};
     peer=(XSlot){.host=&hc,.slot=2,.port=2,.ready=1};
     pass=io_again=0;
     assert(usb_idle());
@@ -49,9 +49,9 @@ static int nested(IoRequest *r){
     if(!pass++){
         unsigned id=0;
         assert(xcmd(&hc,9,0,0,&id)&&id==7);
-        assert(hc.waits&&!hc.waits->next);
+        assert(hc.waits==1&&disk.rx.wait&&!hc.command.wait);
     }else{
-        assert(pass==2&&hc.waits->next&&io_locked(&hc.command_lock));
+        assert(pass==2&&hc.waits==2&&hc.command.wait&&disk.rx.wait&&io_locked(&hc.command_lock));
         event(0,0x120,33,1,0,1u<<24); // Same address, wrong event type.
         event(1,0x120,32,2,3,1u<<24); // Wrong slot.
         event(2,0x120,32,1,4,1u<<24); // Wrong endpoint.
@@ -60,13 +60,13 @@ static int nested(IoRequest *r){
         event(4,0x120,32,1,3,(13u<<24)|7);
         event(5,0x120,32,1,3,1u<<24); // Duplicate completion.
         event(6,(UINTN)commands[0],33,7,0,1u<<24);
-        usb_progress(NULL,1);
+        usb_irqs++;usb_progress(NULL,0);
         assert(hc.head==7&&io_again&&!channel_busy(&hc.command.channel)&&!channel_busy(&disk.rx.channel));
     }
     return resume(r);
 }
 static int bot(IoRequest *r){
-    XCompletion *w=hc.waits;
+    XCompletion *w=disk.rx.wait?disk.rx.wait:disk.tx.wait;
     assert(w&&w->device==&disk&&disk.users==1&&io_locked(&disk.serial));
     unsigned index=pass++%3;
     if(!index){
@@ -78,12 +78,12 @@ static int bot(IoRequest *r){
         memset(csw,0,13);memcpy(csw,"USBS",4);csw[4]=disk.tag;
     }
     assert(channel_pending(&w->ring->channel)==1);
-    event(0,w->target,32,1,w->ep,1u<<24);
-    usb_progress(NULL,1);
+    event(0,w->target,32,1,w->ring->ep,1u<<24);
+    usb_irqs++;usb_progress(NULL,0);
     return resume(r);
 }
 static int removed(IoRequest *r){
-    XCompletion *w=hc.waits;
+    XCompletion *w=disk.rx.wait?disk.rx.wait:disk.tx.wait;
     assert(w&&w->device==&disk&&disk.users==1);
     retire_branch(&hc,1,0);
     assert(!xpin(&disk)&&!xpick(&hc,ticks())&&!hc.due);
@@ -91,10 +91,10 @@ static int removed(IoRequest *r){
     assert(xpick(&hc,ticks())==2);
     peer.probe_due=0;hc.due=0;
     assert(channel_draining(&w->ring->channel));
-    event(0,w->target,32,1,w->ep,(1u<<24)|12);
+    event(0,w->target,32,1,w->ring->ep,(1u<<24)|12);
     unsigned head=hc.head;
     assert(resume(r)==IO_FAILED&&hc.head==head);
-    usb_progress(NULL,1);
+    usb_irqs++;usb_progress(NULL,0);
     assert(hc.head==head+1&&w->result==IO_FAILED&&!*w->residual);
     EngineChannel *c=&w->ring->channel;
     assert(!channel_pending(c)&&!channel_begin(c,0));
@@ -138,7 +138,7 @@ static void interrupt_waits(void){
     for(irq_case=0;irq_case<3;irq_case++){
         setup();io_park=interrupt_wait;
         assert(channel_begin(&disk.rx.channel,ticks()+2*hz));
-        assert(xtransfer(&disk,&disk.rx,3,0x4560,NULL)==(irq_case!=2));
+        assert(xtransfer(&disk,&disk.rx,0x4560,NULL)==(irq_case!=2));
         assert(disk.retiring==(irq_case==2));
     }
     io_park=NULL;
@@ -234,6 +234,52 @@ static int discover(XSlot *s,unsigned n){
     assert(!cfg.function.cls);
     return usb_class_discover(s,&cfg);
 }
+static void endpoint_batch(void){
+    const UINT8 first[]={7,5,0x83,3,64,0,1},second[]={7,5,4,2,0,2,0};
+    unsigned both=(1u<<7)|(1u<<8);
+    // Successful publication, a controller refusal, and a missing reply
+    // must each leave the complete set in one well-defined state.
+    for(unsigned mode=0;mode<3;mode++){
+        setup();
+        XRing table[32]={0};
+        table[7].p=rx;table[8].p=tx;
+        disk.extra=table;disk.output=output;disk.speed=3;hc.stride=32;
+        unsigned add=0;
+        assert(usb_host_stage(&disk,&add,first,sizeof first,0)==7);
+        assert(!usb_host_stage(&disk,&add,first,sizeof first,0));
+        assert(usb_host_stage(&disk,&add,second,sizeof second,0)==8);
+        assert(add==both&&!disk.extra_mask&&!usb_host_dci(&disk,7)&&!hc.command.tail);
+        if(mode==2)io_park=timeout;
+        else event(0,(UINTN)commands[0],33,1,0,(mode?8u:1u)<<24);
+        assert(usb_host_commit(&disk,add)==!mode&&hc.command.tail==1);
+        assert(u32le(input+4)==(1|both));
+        if(mode==2){
+            assert(disk.retiring&&disk.extra_mask==both&&hc.command_fault);
+            assert(table[7].p==rx&&table[8].p==tx);
+            io_park=NULL;
+            continue;
+        }
+        if(!mode){
+            assert(disk.extra_mask==both&&usb_host_dci(&disk,7)==table+7);
+            assert(channel_begin(&table[8].channel,1));
+            assert(!usb_host_drop(&disk,both)&&hc.command.tail==1&&table[7].kind);
+            channel_quiesce(&table[8].channel);
+            memset(output,0,sizeof output);
+            event(0,(UINTN)commands[1],33,1,0,1u<<24);
+            assert(usb_host_drop(&disk,both)&&hc.command.tail==2);
+            assert(u32le(input)==both&&u32le(input+4)==1&&u32le(input+32)>>27==4);
+        }
+        assert(!disk.retiring&&!disk.extra_mask&&!table[7].p&&!table[8].p);
+    }
+    setup();hc.stride=32;
+    disk.rx.ep=0;
+    xcontext(&disk,0);
+    xendpoint(&disk,&disk.rx,17,X_ISO_IN,192,3);
+    event(0,(UINTN)commands[0],33,1,0,8u<<24);
+    assert(!xcommit_endpoints(&disk)&&!disk.rx.ep&&!disk.rx.kind&&disk.tx.ep==4);
+    assert(xcontext(&disk,0)[0]>>27==4);
+    puts("PASS grouped endpoint add/drop, busy peer, refused configuration and DMA quarantine");
+}
 static void late_registration(void){
     setup();disk.speed=1;disk.vid=0x1d50;disk.pid=0x1234;
     const UINT8 descriptor[]={9,2,32,0,1,1,0,128,50,9,4,0,0,2,255,0,0,0,
@@ -245,8 +291,7 @@ static void late_registration(void){
     assert(!discover(&disk,sizeof descriptor)&&disk.cls==USB_EXTERNAL);
     UsbClass d={.id=0x12341d50,.event=class_event};
     assert(usb_class_register(&d)&&disk.class_due&&hc.due);
-    // Supply ring memory, then drive SET_CONFIGURATION and both endpoint
-    // commits through the same completion path as a newly connected device.
+    // Both endpoints share one Configure Endpoint command after SET_CONFIGURATION.
     UsbBinding binding={0};disk.external=&binding;
     static XRing extra[32];
     static XTrb ctrl[256];
@@ -256,24 +301,23 @@ static void late_registration(void){
     disk.rx=disk.tx=(XRing){0};
     event(0,(UINTN)ctrl[1],32,1,1,1u<<24);
     event(1,(UINTN)commands[0],33,1,0,1u<<24);
-    event(2,(UINTN)commands[1],33,1,0,1u<<24);
     assert(usb_class_probe(&disk)&&class_events[USB_CLASS_ATTACH]==1);
     binding.allocate=test_page;
-    assert(hc.head==3&&disk.extra_mask==24&&d.bound->endpoint[4].kind==USB_PIPE_BULK);
+    assert(hc.head==2&&hc.command.tail==1&&u32le(input+4)==25&&disk.extra_mask==24&&d.bound->endpoint[4].kind==USB_PIPE_BULK);
     assert(!usb_class_submit(d.bound,129,65537,0,NULL)&&usb_class_submit(d.bound,129,64,1,NULL));
-    xinput_event(&hc,extra[3].active,1,3,13,7);
+    xtransfer_event(&hc,extra[3].active,1,3,13,7);
     assert(!usb_dispatch(&host_returns)&&class_events[USB_CLASS_DONE]==1);
     assert(usb_class_submit(d.bound,129,64,1,NULL));
     usb_class_unregister(&d);
     assert(!d.bound&&class_events[USB_CLASS_DETACH]==1);
-    xinput_event(&hc,extra[3].active,1,3,13,7);
+    xtransfer_event(&hc,extra[3].active,1,3,13,7);
     assert(!usb_dispatch(&host_returns)&&class_events[USB_CLASS_DONE]==1);
     assert(usb_class_register(&d)&&usb_class_probe(&disk));
     assert(usb_class_submit(d.bound,129,64,1,NULL));
     usb_class_unregister(&d);
     output[3*32]=1;
-    event(0,(UINTN)commands[2],33,1,0,1u<<24);
-    event(1,(UINTN)commands[3],33,1,0,1u<<24);
+    event(0,(UINTN)commands[1],33,1,0,1u<<24);
+    event(1,(UINTN)commands[2],33,1,0,1u<<24);
     assert(usb_class_register(&d)&&!usb_class_probe(&disk)&&!d.bound);
     assert(!usb_dispatch(&host_returns)&&class_events[USB_CLASS_DONE]==1);
     assert(usb_class_probe(&disk)&&class_events[USB_CLASS_ATTACH]==3);
@@ -349,8 +393,8 @@ static void mixed(void){
     assert(usb_class_register(&d)&&disk.class_due);
     xinput_post(&disk);
     event(0,(UINTN)commands[0],33,1,0,1u<<24);
-    event(1,(UINTN)commands[1],33,1,0,1u<<24);
     assert(usb_class_probe(&disk)&&b.shared&&b.mask==160&&!disk.ep0.tail);
+    assert(hc.command.tail==1&&u32le(input+4)==161);
     b.allocate=test_page;
     assert(!usb_class_service(&b,USB_ALTERNATE,(UsbSetup){1,11,0,0,0},1,NULL));
     assert(!usb_class_service(&b,USB_CONTROL,(UsbSetup){0x21,11,1,0,0},1,NULL));
@@ -362,9 +406,9 @@ static void mixed(void){
     assert(usb_class_submit(&b,130,65536,0,NULL)&&usb_class_submit(&b,131,64,1,NULL));
     UINT64 first=disk.key_pending;
     memset(data+KEY_DATA,0,8);
-    xinput_event(&hc,table[7].active,1,7,1,0);
-    xinput_event(&hc,first,1,3,1,0);
-    xinput_event(&hc,table[5].active,1,5,1,0);
+    xtransfer_event(&hc,table[7].active,1,7,1,0);
+    xtransfer_event(&hc,first,1,3,1,0);
+    xtransfer_event(&hc,table[5].active,1,5,1,0);
     assert(!usb_dispatch(&host_returns)&&!b.pending&&lengths[0]==65536&&lengths[1]==64);
     assert(first&&disk.key_pending&&disk.key_pending!=first);
     // A different queue on this slot follows its own completion policy.
@@ -373,7 +417,7 @@ static void mixed(void){
     int done=0;
     UsbTransfer sibling={.data=data,.bytes=8,.done=sibling_done,.context=&done};
     assert(usb_host_enqueue(&disk,4,&sibling));
-    xinput_event(&hc,disk.tx.active,1,8,6,0);
+    xtransfer_event(&hc,disk.tx.active,1,8,6,0);
     assert(!disk.tx.fault&&!disk.tx.active&&sibling.result==USB_DEV_ERROR);
     assert(!usb_dispatch(&host_returns)&&done);
     usb_class_unregister(&d);
@@ -402,7 +446,6 @@ static void periodic_class(void){
     assert(usb_class_register(&d));
     event(0,(UINTN)ctrl[1],32,1,1,1u<<24);
     event(1,(UINTN)commands[0],33,1,0,1u<<24);
-    event(2,(UINTN)commands[1],33,1,0,1u<<24);
     assert(discover(&disk,sizeof cfg)&&d.bound==&b&&b.mask==40);
     b.allocate=test_page;
     extra[3].tail=X_RING_DATA-1;
@@ -410,10 +453,10 @@ static void periodic_class(void){
     assert(channel_pending(&extra[3].channel)==2&&extra[3].tail==1);
     assert(usb_class_submit(&b,130,512,3,NULL));
     assert(usb_class_service(&b,USB_ALTERNATE,(UsbSetup){1,11,1,1,0},4,NULL));
-    event(0,(UINTN)commands[2],33,1,0,1u<<24);
-    event(1,(UINTN)commands[3],33,1,0,1u<<24);
-    event(2,(UINTN)ctrl[3],32,1,1,1u<<24);
+    event(0,(UINTN)commands[1],33,1,0,1u<<24);
+    event(1,(UINTN)ctrl[3],32,1,1,1u<<24);
     assert(usb_class_probe(&disk)&&delivered[4]&&results[4]==USB_DEV_COMPLETE);
+    assert(hc.command.tail==2&&u32le(input+4)==(1|128|256));
     assert(b.alt[1]==1&&b.mask==(40|128|256)&&extra[7].payload==3072);
     assert(!usb_class_submit(&b,131,64,5,NULL));
     assert(usb_class_submit(&b,131,3072,5,NULL)&&usb_class_submit(&b,131,3072,6,NULL));
@@ -424,38 +467,53 @@ static void periodic_class(void){
     event(0,(UINTN)ctrl[5],32,1,1,(13u<<24)|7);
     event(1,(UINTN)ctrl[6],32,1,1,1u<<24);
     assert(usb_class_probe(&disk)&&delivered[8]&&lengths[8]==9);
-    xinput_event(&hc,extra[7].active,1,7,13,1024);
-    xinput_event(&hc,extra[3].active,1,3,1,0);
+    xtransfer_event(&hc,extra[7].active,1,7,13,1024);
+    xtransfer_event(&hc,extra[3].active,1,3,1,0);
     assert(extra[3].active==(UINTN)rx[0]&&extra[7].active==(UINTN)capture[1]);
-    xinput_event(&hc,extra[8].active,1,8,1,0);
-    xinput_event(&hc,extra[3].active,1,3,13,2);
-    xinput_event(&hc,extra[5].active,1,5,1,0);
-    xinput_event(&hc,extra[7].active,1,7,1,0);
+    xtransfer_event(&hc,extra[8].active,1,8,1,0);
+    xtransfer_event(&hc,extra[3].active,1,3,13,2);
+    xtransfer_event(&hc,extra[5].active,1,5,1,0);
+    xtransfer_event(&hc,extra[7].active,1,7,1,0);
     assert(!usb_dispatch(&host_returns)&&!b.pending);
     assert(lengths[1]==64&&lengths[2]==62&&lengths[3]==512);
     assert(lengths[5]==2048&&lengths[6]==3072&&lengths[7]==192);
     assert(usb_class_submit(&b,131,3072,9,NULL)&&usb_class_submit(&b,131,3072,10,NULL));
-    xinput_event(&hc,extra[7].active,1,7,23,0);
+    xtransfer_event(&hc,extra[7].active,1,7,23,0);
     assert(extra[7].fault&&!delivered[9]&&!usb_dispatch(&host_returns));
     output[7*32]=1;
-    event(0,(UINTN)commands[4],33,1,0,1u<<24);
-    event(1,(UINTN)commands[5],33,1,0,1u<<24);
+    event(0,(UINTN)commands[2],33,1,0,1u<<24);
+    event(1,(UINTN)commands[3],33,1,0,1u<<24);
     assert(usb_class_probe(&disk)&&!usb_dispatch(&host_returns)&&!b.pending);
     assert(results[9]==USB_DEV_ERROR&&results[10]==USB_DEV_CANCELLED);
     assert(usb_class_submit(&b,129,64,11,NULL)&&usb_class_submit(&b,129,64,12,NULL));
     assert(usb_class_service(&b,USB_CANCEL,(UsbSetup){.index=129},13,NULL));
     assert(!usb_class_submit(&b,129,64,14,NULL));
     output[3*32]=1;
-    event(0,(UINTN)commands[6],33,1,0,1u<<24);
-    event(1,(UINTN)commands[7],33,1,0,1u<<24);
+    event(0,(UINTN)commands[4],33,1,0,1u<<24);
+    event(1,(UINTN)commands[5],33,1,0,1u<<24);
     assert(usb_class_probe(&disk)&&results[13]==USB_DEV_COMPLETE);
     assert(!usb_dispatch(&host_returns)&&!b.pending);
     assert(results[11]==USB_DEV_CANCELLED&&results[12]==USB_DEV_CANCELLED);
     assert(usb_class_submit(&b,131,3072,14,NULL));
     assert(usb_class_service(&b,USB_ALTERNATE,(UsbSetup){1,11,0,1,0},15,NULL));
     assert(usb_class_probe(&disk)&&results[15]==USB_DEV_ERROR&&b.alt[1]==1);
-    xinput_event(&hc,extra[7].active,1,7,1,0);
+    xtransfer_event(&hc,extra[7].active,1,7,1,0);
     assert(!usb_dispatch(&host_returns)&&!b.pending&&lengths[14]==3072);
+    // A stalled bulk pipe needs CLEAR_FEATURE on the device before the
+    // controller reset and dequeue update. The same pipe then accepts I/O.
+    assert(usb_class_submit(&b,130,512,0,NULL));
+    xtransfer_event(&hc,extra[5].active,1,5,6,0);
+    assert(extra[5].fault==6&&!delivered[0]);
+    event(0,(UINTN)ctrl[8],32,1,1,1u<<24);
+    event(1,(UINTN)commands[6],33,1,0,1u<<24);
+    event(2,(UINTN)commands[7],33,1,0,1u<<24);
+    assert(usb_class_probe(&disk)&&!usb_dispatch(&host_returns)&&!extra[5].fault);
+    assert(results[0]==USB_DEV_ERROR&&ctrl[7][0]==0x102&&ctrl[7][1]==130);
+    assert((commands[6][3]>>10&63)==X_RESET_EP&&(commands[7][3]>>10&63)==X_SET_DEQUEUE);
+    delivered[0]=0;
+    assert(usb_class_submit(&b,130,512,0,NULL));
+    xtransfer_event(&hc,extra[5].active,1,5,1,0);
+    assert(!usb_dispatch(&host_returns)&&!b.pending&&results[0]==USB_DEV_COMPLETE&&lengths[0]==512);
     usb_class_unregister(&d);
     puts("PASS composite USB, concurrent bulk, interrupt wrap, EP0 short, ISO duplex and stop-before-return");
 }
@@ -469,7 +527,7 @@ static void queued_host(void){
         assert(!usb_host_enqueue(&disk,0x81,req+i));
     }
     assert(disk.rx.active==(UINTN)rx[X_RING_DATA-1]&&channel_pending(&disk.rx.channel)==1);
-    xinput_event(&hc,disk.rx.active,1,3,13,7);
+    xtransfer_event(&hc,disk.rx.active,1,3,13,7);
     assert(!returned&&disk.rx.active==(UINTN)rx[0]&&disk.rx.queue.head==req+1);
     output[3*32]=1;
     event(0,(UINTN)commands[0],33,1,0,1u<<24);
@@ -508,14 +566,14 @@ static void endpoints(void){
     event(1,(UINTN)commands[0],33,2,0,1u<<24);
     event(2,(UINTN)commands[0],33,1,0,1u<<24);
     event(3,(UINTN)commands[1],33,1,0,1u<<24);
-    assert(iso_close(&disk,&pipe,0)&&hc.head==4&&!channel_busy(c)&&!data[0]);
+    assert(iso_close(&disk,&pipe)&&hc.head==4&&!channel_busy(c)&&!data[0]);
     assert((commands[0][3]>>10&63)==X_STOP_EP&&(commands[0][3]>>16&31)==7);
     assert((commands[1][3]>>10&63)==12&&!pipe.configured);
     pipe.configured=1;disk.rx.ep=7;disk.rx.kind=USB_PIPE_ISO;
     iso_post(&pipe,2,96);data[0]=42;
     event(0,(UINTN)commands[2],33,1,0,1u<<24);
     event(1,(UINTN)commands[3],33,1,0,19u<<24);
-    assert(!iso_close(&disk,&pipe,0)&&channel_draining(c)&&data[0]==42);
+    assert(!iso_close(&disk,&pipe)&&channel_draining(c)&&data[0]==42);
     assert(!xring(disk.host,&disk.rx)&&pipe.fault);
     puts("PASS EP0 data stall at wrap, ISO stop and drop, failed drop retains DMA");
 }
@@ -611,6 +669,7 @@ static void shutdown_hosts(void){
 int main(void){
     hz=3000000000ULL;
     pool_test();
+    endpoint_batch();
     late_registration();
     superspeed();
     mixed();
@@ -621,7 +680,7 @@ int main(void){
     setup();io_park=nested;
     unsigned left=0;
     assert(channel_begin(&disk.rx.channel,ticks()+hz));
-    assert(xtransfer(&disk,&disk.rx,disk.in,0x120,&left)==13&&left==7&&pass==2&&usb_idle());
+    assert(xtransfer(&disk,&disk.rx,0x120,&left)==13&&left==7&&pass==2&&usb_idle());
     drives();io_park=bot;executing=&hc.task;
     xmount(&disk);
     executing=NULL;

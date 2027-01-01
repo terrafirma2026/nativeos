@@ -15,7 +15,7 @@ static UINT64 xcontrol_post(XSlot *s,unsigned req,unsigned val,unsigned index,UI
 static int xcontrol(XSlot *s,unsigned req,unsigned val,unsigned index,UINT8 *data,unsigned len,unsigned *left){
     UINT64 status=xcontrol_post(s,req,val,index,data,len);
     if(!status)return 0;
-    unsigned code=xtransfer(s,&s->ep0,1,status,left);
+    unsigned code=xtransfer(s,&s->ep0,status,left);
     if(!code||code==1)return code==1;
     // A halted control pipe may still contain a data or status stage.
     // Clear Halt and skip the remaining stages before admitting another.
@@ -29,20 +29,16 @@ static int xctrl(XSlot *s,unsigned req,unsigned val,unsigned index,unsigned len)
     return xcontrol(s,req,val,index,s->data,len,NULL);
 }
 enum { X_ISO_OUT=1,X_BULK_OUT=2,X_INTERRUPT_OUT=3,X_CONTROL=4,X_ISO_IN=5,X_BULK_IN=6,X_INTERRUPT_IN=7 };
-// The slot context tracks the highest enabled endpoint. EP0 (DCI 1)
-// always remains present. A duplex stream can keep its opposite direction
-// enabled without adding that endpoint again or resetting its ring.
-static UINT32 *xcontext(XSlot *s,unsigned keep,unsigned drop){
-    zero(s->input,4096);
+// The controller owns the endpoint set. Keep EP0, both inline rings
+// and all extra endpoints except those dropped by this command.
+static UINT32 *xcontext(XSlot *s,unsigned drop){
+    unsigned active=s->extra_mask|(1u<<s->rx.ep)|(1u<<s->tx.ep);
+    unsigned highest=31u-__builtin_clz((active&~drop)|2u);
+    // Leave unrelated contexts and the BOT status slice alone.
+    zero(s->input,2*s->host->stride);
     UINT32 *ctl=(void *)s->input,*slot=(void *)(s->input+s->host->stride);
-    ctl[0]=drop?1u<<drop:0;
-    unsigned others=s->extra_mask&~ctl[0];
-    if(others){
-        unsigned high=31u-__builtin_clz(others);
-        if(high>keep)keep=high;
-    }
-    ctl[1]=1;
-    slot[0]=s->route|(s->speed<<20)|((keep?keep:1u)<<27);
+    ctl[0]=drop;ctl[1]=1;
+    slot[0]=s->route|(s->speed<<20)|(highest<<27);
     slot[1]=s->port<<16;slot[2]=s->tt;
     return slot;
 }
@@ -53,6 +49,7 @@ static void xendpoint_plan(XSlot *s,XRing *r,unsigned ep,unsigned type,UsbEndpoi
     unsigned stride=s->host->stride;
     UINT32 *ctl=(void *)s->input,*slot=(void *)(s->input+stride);
     UINT32 *ctx=(void *)(s->input+stride*(ep+1));
+    zero((UINT8 *)ctx,stride);
     ctl[1]|=1u<<ep;
     if(ep>(slot[0]>>27))slot[0]=(slot[0]&0x07ffffffu)|(ep<<27);
     int iso=type==X_ISO_OUT||type==X_ISO_IN;
@@ -67,5 +64,12 @@ static void xendpoint(XSlot *s,XRing *r,unsigned ep,unsigned type,unsigned max_p
     xendpoint_plan(s,r,ep,type,(UsbEndpointPlan){bytes,burst,0,bytes*(burst+1),interval});
 }
 static int xcommit_endpoints(XSlot *s){
-    return xep_command(s,12,0,(UINTN)s->input);
+    if(xep_command(s,12,0,(UINTN)s->input))return 1;
+    // A rejected add must not raise the next command's context count.
+    if(!s->retiring&&!s->host->command_fault){
+        unsigned add=((UINT32 *)s->input)[1]&~1u;
+        if(add&(1u<<s->rx.ep))s->rx.ep=s->rx.kind=0;
+        if(add&(1u<<s->tx.ep))s->tx.ep=s->tx.kind=0;
+    }
+    return 0;
 }

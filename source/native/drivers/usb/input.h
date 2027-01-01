@@ -1,5 +1,5 @@
 // Consume a report before its DMA slice is rearmed. UI updates use values only.
-static int keyboard_input(BootKeyboard *keyboard,HidKeys *plan,unsigned *keys,const UINT8 *data,unsigned n){
+static int keyboard_input(BootKeyboard *keyboard,const HidKeys *plan,unsigned *keys,const UINT8 *data,unsigned n){
     const UINT8 *report=hid_keyboard(plan,data,n);
     if(!report)return 0;
     *keys+=keyboard_report(keyboard,report,ticks(),hz);
@@ -8,7 +8,7 @@ static int keyboard_input(BootKeyboard *keyboard,HidKeys *plan,unsigned *keys,co
     return 1;
 }
 static void desktop_mouse(int,int,int,int);
-static int mouse_decode(MouseInput *m,const UINT8 *p,unsigned got,HidMotion *motion){
+static int mouse_decode(const MouseInput *m,const UINT8 *p,unsigned got,HidMotion *motion){
     motion->buttons=m->buttons;
     if(m->layout.count)return hid_decode(&m->layout,p,got,motion);
     if(got<3)return 0;

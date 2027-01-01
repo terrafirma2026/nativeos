@@ -2,7 +2,7 @@
 // a built-in class starts using the slot DMA page.
 static int driver_bind_usb(XSlot *s,const UsbConfig *cfg,unsigned value){
     UsbInterface f=cfg->function;
-    s->cls=f.cls;s->in=f.in;s->out=f.out;
+    s->cls=f.cls;
     if(f.cls==USB_HUB)return usb_host_setup(s,(UsbSetup){0,9,value,0,0})&&xhub_bind(s,f);
     s->available=cfg->interfaces;
     unsigned n=usb_word(s->data+2);
@@ -10,8 +10,12 @@ static int driver_bind_usb(XSlot *s,const UsbConfig *cfg,unsigned value){
         if(cfg->count){
             s->bot=xpage(s->host,1);
             s->bulk_in=f.in;s->bulk_out=f.out;
-            if(!s->bot||!usb_host_open_locked(s,s->data+f.in_offset,n-f.in_offset,0)||
-               !usb_host_open_locked(s,s->data+f.out_offset,n-f.out_offset,0))return 0;
+            unsigned add=0;
+            if(!s->bot||!usb_host_stage(s,&add,s->data+f.in_offset,n-f.in_offset,0)||
+               !usb_host_stage(s,&add,s->data+f.out_offset,n-f.out_offset,0)){
+                usb_host_discard(s,add);return 0;
+            }
+            if(!usb_host_commit(s,add))return 0;
         }else if(!usb_host_pair(s,f,(UsbInterface){0},1))return 0;
         usb_claim(&s->available,f.number);
     }
