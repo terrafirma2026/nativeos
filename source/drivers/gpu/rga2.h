@@ -1,4 +1,4 @@
-// Share one tile plan across Mali fills and RGA2E copies. Submit only
+// Share one tile plan across Mali draws and RGA2E copies. Submit only
 // disjoint rectangles. Unhandled tiles stay with the CPU compositor.
 #include "tiles.h"
 #include "core/dma.h"
@@ -74,29 +74,43 @@ static int rk_render(const Display *out,const SceneList *scene,const uint32_t *b
     EngineChannel *ch=&raster2d.channel;
     TilePlan plan;
     if(executing!=&desktop_job||!outputs.count||outputs.count>BOARD_OUTPUTS||
-       channel_busy(ch)||io_busy(ch)||!tile_plan(&plan,scene,out,damage,n))return GPU_DECLINED;
-    MaliFill fills[MALI_FILLS];
-    unsigned used=0,nfill=0;
+       channel_busy(ch)||io_busy(ch)||!tile_classify(&plan,scene,out,damage,n))return GPU_DECLINED;
+    MaliDraw draws[MALI_DRAWS];
+    unsigned used=0,ndraw=0;
     for(unsigned i=0;i<outputs.count;i++){
         const GpuHead *head=outputs.heads+i;
         int slot=rk_slot(&head->fb);
         if(slot<0)return GPU_DECLINED;
+        if(mali_frames==1&&(mali_targets&(1u<<slot))&&plan.budget&&ndraw+1<MALI_DRAWS){
+            unsigned left=0;
+            for(unsigned j=0;j<plan.left;j++){
+                Damage r=plan.cpu[j],clip=tile_intersect(r,head->x,head->y,&head->fb);
+                unsigned added=0;
+                if(clip.w==r.w&&clip.h==r.h&&plan.budget){
+                    if(DISPLAY_DUE())return GPU_DECLINED;
+                    added=mali_text(scene,r,head,slot,draws+ndraw,MALI_DRAWS-ndraw,&plan.budget);
+                }
+                if(added)ndraw+=added;
+                else plan.cpu[left++]=r;
+            }
+            plan.left=left;
+        }
         for(unsigned j=0;j<plan.count;j++){
             GpuTile t=plan.tiles[j];
             t.rect=tile_intersect(t.rect,head->x,head->y,&head->fb);
             if(!t.rect.w)continue;
-            if(mali_frames==1&&(mali_targets&(1u<<slot))&&nfill<MALI_FILLS&&
+            if(mali_frames==1&&(mali_targets&(1u<<slot))&&ndraw<MALI_DRAWS&&
                (t.op?t.op->kind==FILL:!base)){
-                fills[nfill++]=(MaliFill){slot,t.rect.x-head->x,t.rect.y-head->y,
-                                         t.rect.w,t.rect.h,t.op?t.op->ink:0};
+                draws[ndraw++]=(MaliDraw){slot,t.rect.x-head->x,t.rect.y-head->y,
+                                         t.rect.w,t.rect.h,t.op?t.op->ink:0,0,0,0};
             }else if((raster2d.targets&(1u<<slot))&&used<TILE_LIMIT&&
                rga_encode(raster2d.list+used,head,&t,scene,base))used++;
             else if(!tile_cpu(&plan,t.rect))return GPU_DECLINED;
         }
     }
-    if((!used&&!nfill)||DISPLAY_DUE()||(used&&!rga_idle()))return GPU_DECLINED;
-    if(nfill){
-        if(io_busy(&mali_frames)||!board_mali_submit(fills,nfill))return GPU_DECLINED;
+    if((!used&&!ndraw)||DISPLAY_DUE()||(used&&!rga_idle()))return GPU_DECLINED;
+    if(ndraw){
+        if(io_busy(&mali_frames)||!board_mali_submit(draws,ndraw))return GPU_DECLINED;
         if(io_await(mali_frame_done,NULL,&mali_frames)!=IO_DONE)return GPU_FAULT;
         if(!used)return tile_commit(&plan,damage);
     }

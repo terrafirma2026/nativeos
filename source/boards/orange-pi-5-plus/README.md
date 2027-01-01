@@ -70,7 +70,7 @@ Firmware must supply working parent clocks, released resets and direct DMA addre
 
 Both paths clear the buffer in 64 KiB steps. The screen joins the desktop once an interrupt confirms the frame uses the requested buffer. If the interrupt is lost, the driver retains the buffer and clocks because the hardware may still be reading. [Register simulations](vop_test.h) cover disconnects during startup, clock failure on one port, recovery, a missed frame interrupt and independent 1080p and 720p outputs.
 
-The [RGA2E driver](../../drivers/gpu/rk3588_rga.h) can accelerate solid fills and unscaled, opaque copies from the DMA pool across two independent screens. It splits a window at the screen edge and uses each framebuffer’s own address and row stride. Several changed regions can share one submission. A screen outside the accelerator’s address range stays on the CPU. It needs the VDPU power domain and shared clock roots active, resets released, a direct 32-bit scanout and the supported 3.2.63318 revision. The [shared renderer](../../drivers/gpu/tiles.h) leaves text, blends, scaling and cached images to the CPU. The [command encoder](../../drivers/gpu/rga2.h) reserves 12 KiB on attachment. It submits a batch only for eligible damage and wakes the waiting job on completion or timeout.
+The [RGA2E driver](../../drivers/gpu/rk3588_rga.h) can accelerate solid fills and unscaled, opaque copies from the DMA pool across two independent screens. It splits a window at the screen edge and uses each framebuffer’s own address and row stride. Several changed regions can share one submission. A screen outside the accelerator’s address range stays on the CPU. It needs the VDPU power domain and shared clock roots active, resets released, a direct 32-bit scanout and the supported 3.2.63318 revision. With RGA2E alone the [shared renderer](../../drivers/gpu/tiles.h) leaves text, blends, scaling and cached images to the CPU. The [command encoder](../../drivers/gpu/rga2.h) reserves 12 KiB on attachment. It submits a batch only for eligible damage and wakes the waiting job on completion or timeout.
 
 The [register simulation](../../tests/gpu/rga2_test.c) compares both framebuffers against CPU output, including row padding, horizontal and vertical seams, a disconnected display and failure after the first command. Physical rendering speed, colour order and reset timing are unverified. Cable events do not switch display modes or start capture.
 
@@ -98,13 +98,13 @@ Run `gpu blit` locally to exercise a [Valhall compute shader](../../drivers/gpu/
 
 The [queue model](queue_test.h) reads the stream through the programmed page tables. A [small instruction model](valhall_test.h) executes the copy and tests incorrect pixels and padding. [Firmware tests](csf_test.h) use synthetic sections and simulated replies. Physical shader execution and Arm firmware compatibility remain unverified.
 
-### Desktop fills
+### Desktop fills and text
 
-With the same firmware, run `gpu on` in the local Console. NativeOS first runs the offscreen copy. When `gpu` reports `Mali desktop ready`, [solid rectangles](../../drivers/gpu/mali_frame.h) can use Mali. The shared tile planner sends eligible image copies and remaining fills to RGA2E when available. The CPU handles text, blends and unsupported regions. These paths have **simulation coverage only**.
+With the same firmware, run `gpu on` in the local Console. NativeOS first runs the offscreen copy. When `gpu` reports `Mali desktop ready`, [Mali](../../drivers/gpu/mali_frame.h) can draw solid rectangles and 11–14 px hinted text on uniform backgrounds. The driver maps the font once per session and blends each letter using the same coverage values as the CPU. Overlapping letters, scaled text and complex backgrounds stay on the CPU. RGA2E can handle eligible image copies and remaining fills in the same frame. These paths have **simulation coverage only**.
 
 The session keeps the queue open and maps eligible scanouts once. A plane needs a page-aligned address below 4 GiB and a span of at most 64 MiB. Firmware buffers must occupy whole pages in known RAM. Existing screens can change position. To include a new framebuffer, run `gpu off`, wait for `gpu` to report `Mali stopped` and run `gpu on` again. A lost frame completion blocks further rendering to avoid overwriting an active GPU target. Restart to recover.
 
-[Frame tests](frame_test.h) execute the fill instructions across two different row strides and wrap the command ring repeatedly. [Compositor tests](../../tests/gpu/rga2_test.c) compare simulated fills, image copies and CPU regions with software-only rendering.
+[Frame tests](frame_test.h) exercise all 256 coverage values across page boundaries, use two different row strides and wrap the command ring repeatedly. [Compositor tests](../../tests/gpu/rga2_test.c) compare simulated fills, image copies and CPU regions with software-only rendering.
 
 ## HDMI input
 

@@ -23,9 +23,13 @@ static void va_thread(uint64_t *gpu,const uint64_t *code,unsigned x,unsigned y,c
             assert(a==192||a<64);
             r[d]=(a==192?0:r[a])+(uint32_t)(ins>>8);break;
         case 0xa0:
-            assert(a<64&&(b<64||(u&&b>=128&&b<132)));
+            assert(a<64&&(b<64||(u&&b>=128&&b<136)));
             if(((ins>>16)&15)==10)r[d]=r[a]*(b<64?r[b]:u[b-128]);
-            else{assert(!(ins>>16&15)&&u&&b==128);r[d]=r[a]+u[0];}
+            else{assert(!(ins>>16&15));r[d]=r[a]+(b<64?r[b]:u[b-128]);}
+            break;
+        case 0xb4:
+            assert(a<64&&b==202&&((ins>>22)&0x3ffff)==64);
+            r[d]=(r[a]>>8)&r[(ins>>16)&63];
             break;
         case 0x91:assert(u&&a==130);r[d]=u[2];break;
         case 0x1a3:
@@ -33,12 +37,13 @@ static void va_thread(uint64_t *gpu,const uint64_t *code,unsigned x,unsigned y,c
             r[d]=r[a]+(r[b]<<((ins>>20)&7));break;
         case 0x60:case 0x61:{
             int store=op==0x61;
-            assert(a<63&&!r[a+1]&&!(r[a]&3)&&!busy);
-            assert(((ins>>8)&0xffffffff)==(store?0x02180000u:0x82180000u));
+            int byte=!store&&((ins>>8)&0xffffffff)==0x82000000u;
+            assert(a<63&&!r[a+1]&&(byte||!(r[a]&3))&&!busy);
+            assert(byte||((ins>>8)&0xffffffff)==(store?0x02180000u:0x82180000u));
             void *word=(void *)(uintptr_t)mc_mapping(gpu,48,r[a],!store);
             assert(word);
             if(store){assert((u||loaded)&&!stored);stored=1;*(uint32_t *)word=r[d];}
-            else{assert(!loaded);loaded=1;r[d]=*(uint32_t *)word;}
+            else{assert(!loaded);loaded=1;r[d]=byte?*(uint8_t *)word:*(uint32_t *)word;}
             busy=1;break;
         }
         case 0:break;
@@ -71,7 +76,7 @@ static unsigned va_dispatch(uint64_t *gpu,const uint64_t *ring,unsigned words){
             uint64_t *code=va_code(gpu,spd[1]&~4095ull)+((spd[1]&4095)/8);
             const uint32_t *u=NULL;
             if(reg[9]){
-                assert(reg[9]==2u<<24&&!(reg[8]&15)&&reg[33]==0x80000000);
+                assert(reg[9]==4u<<24&&!(reg[8]&31)&&reg[33]==0x80000000);
                 u=(void *)(uintptr_t)mc_mapping(gpu,48,reg[8],1);assert(u);
             }else assert(!reg[8]);
             unsigned w=((reg[33]&1023)+1)*reg[37],h=(((reg[33]>>10)&1023)+1)*reg[38];

@@ -11,7 +11,8 @@ typedef struct {
     unsigned stream,slots;
     uint64_t bytes,sequence;
     Display views[BOARD_OUTPUTS];
-    unsigned targets,stopping;
+    unsigned targets,stopping,font_bytes;
+    const uint8_t *font;
 } MaliQueue;
 enum { CSF_JOB_PING, CSF_JOB_FENCE, CSF_JOB_BLIT, CSF_JOB_DISPLAY };
 enum { CSF_IO=0x07ffe000, CSF_RING=0x200000, CSF_FENCE=CSF_RING+4096, CSF_CODE=CSF_FENCE+4096 };
@@ -40,6 +41,8 @@ static int csf_sections(MaliFirmware *fw,const uint8_t *data,unsigned size,unsig
     unsigned levels=mali_levels(bits);
     if(job==CSF_JOB_DISPLAY){
         if(!q->targets)return 0;
+        q->font_bytes=arm_mali_font(&q->font);
+        if(!q->font||!q->font_bytes||q->font_bytes>65536)return 0;
         for(unsigned i=0;i<BOARD_OUTPUTS;i++)if(q->targets&(1u<<i)){
             uint64_t bytes=valhall_span(q->views+i);
             if(!bytes)return 0;
@@ -96,6 +99,7 @@ static int csf_sections(MaliFirmware *fw,const uint8_t *data,unsigned size,unsig
         if(job){
             if(!(spans[1]&(1u<<31)))tables++; // AS0 queue I/O, last 8 KiB of shared VA
             extra=levels+4+(job>=CSF_JOB_BLIT?3:0);
+            if(job==CSF_JOB_DISPLAY)extra+=(q->font_bytes+4095)/4096;
             if(tables+extra>IO_PAGES-pages)return 0;
         }
         dst=arm_dma_pages(key,pages+tables+extra);

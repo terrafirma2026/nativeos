@@ -99,17 +99,22 @@ static void *dma_pages(uint32_t key,unsigned n);
 static int io_await(int (*fn)(void *,Engine *),void *ctx,void *owner);
 int mali_frames;
 unsigned mali_targets;
-static unsigned frame_count;
+static unsigned frame_count,letters;
 int board_mali_active(void){return mali_frames>0;}
 const char *board_mali_stop(void){mali_frames=0;return "off";}
-int board_mali_submit(const MaliFill *f,unsigned count){
-    assert(mali_frames==1&&count>0&&count<=MALI_FILLS);
+int board_mali_submit(const MaliDraw *f,unsigned count){
+    assert(mali_frames==1&&count>0&&count<=MALI_DRAWS);
     for(unsigned i=0;i<count;i++,f++){
         assert(f->slot<gpu_count&&(mali_targets&(1u<<f->slot)));
         Display d=gpu_fb[f->slot].mode;
         assert(f->x+f->w<=d.width&&f->y+f->h<=d.height);
-        for(unsigned y=0;y<f->h;y++)
-            for(unsigned x=0;x<f->w;x++)d.pixels[(f->y+y)*d.pitch+f->x+x]=f->ink;
+        if(f->stride){
+            assert(f->offset+(f->h-1)*f->stride+f->w<=sizeof hinted_ink);
+            letters++;
+        }
+        for(unsigned y=0;y<f->h;y++)for(unsigned x=0;x<f->w;x++)
+            d.pixels[(f->y+y)*d.pitch+f->x+x]=f->stride?
+                tint(f->bg,f->ink,hinted_ink[f->offset+y*f->stride+x]):f->ink;
     }
     frame_count++;
     mali_frames=2;
@@ -225,6 +230,50 @@ static void pair_scene(int stacked,int update){
     gpu_blit((Damage){stacked?29:W-131,stacked?H-67:29,IW,IH},(GpuImage){image,IP,IW,IH},0);
     begin_layer();
     gpu_fill(32,48,224,112,0x456789);
+}
+static void text_scene(unsigned mode){
+    begin_frame();
+    gpu_fill(0,0,W,H,mode==2?0xef902817:0x902817);
+    if(!mode)gpu_blend(0,0,W,H,0x10cd78,120);
+    begin_layer();
+    for(unsigned i=0;i<4;i++){
+        unsigned em=11+i,id='W'-32;
+        const Glyph *g=glyph_face(id,em);
+        int x=mode==1?16:(int)i*32-2;
+        emit_op(x,60,g->w,g->h,LETTER,(em<<7)|id,0x7431eeu+i);
+    }
+}
+static void text_test(const void *dt){
+    for(unsigned mode=0;mode<3;mode++){
+        paint(reference);text_scene(mode);assert(present_frame(1,raster_span));
+        paint(pixels);attach(dt);rga_start();
+        letters=0;mali_frames=mali_targets=1;
+        text_scene(mode);
+        assert(present_frame(1,raster_span)&&letters==(mode?0:8)); // row boundary
+        assert(!memcmp(pixels,reference,sizeof pixels));
+        Damage r={0,60,120,12};
+        assert(graphics.render(&screen,recording,wall,&r,1)==(mode?GPU_DECLINED:0));
+        assert(letters==(mode?0:12));
+        if(!mode){
+            MaliDraw draws[4];
+            unsigned budget=4096;
+            assert(!mali_text(recording,r,outputs.heads,0,draws,4,&budget)); // needs five
+            budget=2;
+            assert(!mali_text(recording,r,outputs.heads,0,draws,4,&budget)&&!budget);
+            recording->ops[recording->used-1].arg=15<<7;
+            assert(graphics.render(&screen,recording,wall,&r,1)==GPU_DECLINED);
+        }
+        graphics_shutdown();
+    }
+    puts("PASS hinted text, clipped margins, translucent base, overlap, atlas and budget limits");
+}
+static void pair_text(int stacked){
+    pair_scene(stacked,1);
+    const Glyph *g=glyph_face(33,12);
+    begin_layer();
+    int x=stacked?400:W+400,y=stacked?H+120:120;
+    gpu_fill(x,y,112,32,0x214065);
+    emit_op(x+8,y+6,g->w,g->h,LETTER,(12<<7)|33,0xed723a);
 }
 static void dual(const void *dt){
     for(int stacked=0;stacked<2;stacked++){
@@ -366,8 +415,9 @@ static void test(const void *dt){
     rga_start();
     assert(arm_count==1&&!rga.base&&!reads&&!graphics.render);
     dual(dt);
+    fail=0;text_test(dt);
     for(int stacked=0;stacked<2;stacked++){
-        pair(1,stacked);pair_scene(stacked,1);
+        pair(1,stacked);pair_text(stacked);
         assert(present_frame(1,raster_span));
         pair(0,stacked);attach(dt);rga_start();
         Display views[2];
@@ -380,7 +430,7 @@ static void test(const void *dt){
         block_second=0;
         frame_count=0;mali_frames=1;mali_targets=3;
         pair_scene(stacked,0);assert(present_frame(1,raster_span)&&frame_count==1);
-        pair_scene(stacked,1);assert(present_frame(0,raster_span)&&copies);
+        letters=0;pair_text(stacked);assert(present_frame(0,raster_span)&&copies&&letters);
         assert(!memcmp(pixels,reference,sizeof pixels)&&!memcmp(other,expected,sizeof other));
         graphics_shutdown();assert(!mali_frames&&!irq_enabled);
     }

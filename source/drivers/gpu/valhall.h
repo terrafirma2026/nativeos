@@ -2,6 +2,7 @@
 // The code page is read-only and executable. Neither image is executable.
 enum { VA_SOURCE=CSF_CODE+4096, VA_DEST=VA_SOURCE+4096,
        VA_SPD=VA_SOURCE+2688, VA_TSD=VA_SOURCE+2752, VA_ARGS=VA_SOURCE+3072,
+       VA_FONT=VA_DEST+8192, VA_FILL=VA_SPD+32, VA_MASK=VA_TSD+64,
        VA_WIDTH=32, VA_HEIGHT=16, VA_SRC_PITCH=40, VA_DST_PITCH=48 };
 _Static_assert(VA_SRC_PITCH>=VA_WIDTH&&VA_DST_PITCH>=VA_WIDTH&&
                VA_HEIGHT*VA_SRC_PITCH*4<=VA_SPD-VA_SOURCE&&VA_HEIGHT*VA_DST_PITCH<=1024&&
@@ -47,7 +48,29 @@ static int valhall_views(MaliQueue *q,uint8_t *mem){
         0x0061460218000004ull, // STORE.i32.slot0
         0x0800c00000000000ull,0x7800c00000000000ull // WAIT0, END
     };
+    // Hinted glyphs use byte coverage. Blend packed RB and G separately
+    // as (background * 256 + alpha * (ink - background)) >> 8, matching tint.
+    static const uint64_t mask[]={
+        0x00a0c100000a873dull,0x00a0c20000008601ull, // row = u3.lo + y*u3.hi
+        0x0110c300000000c0ull,0x01a3c20000073c02ull, // row + x
+        0x0060868200000002ull,                       // LOAD.i8 r6
+        0x00a0c100000a813dull,0x00a0c40000008001ull, // output row
+        0x0110c500000000c0ull,0x09a3c40000273c04ull, // + x*4, WAIT0
+        0x00a0c700000a8306ull,0x00a0c70000008207ull, // RB = r6*u1.hi + u1.lo
+        0x00a0c800000a8506ull,0x00a0c80000008408ull, // G  = r6*u2.hi + u2.lo
+        0x0110c900ff00ffc0ull,0x0110ca0000ff00c0ull, // 0xff00ff, 0xff00
+        0x00b4c7001009ca07ull,0x00b4c800100aca08ull, // RSHIFT_AND by 8
+        0x00a0c60000000807ull,0x0061460218000004ull, // combine, STORE.i32
+        0x0800c00000000000ull,0x7800c00000000000ull
+    };
     memcpy(mem+256,fill,sizeof fill);
+    memcpy(mem+512,mask,sizeof mask);
+    // One read-only atlas per desktop session. Never map the app's memory.
+    uint8_t *atlas=mem+3*4096;
+    memcpy(atlas,q->font,q->font_bytes);
+    memset(atlas+q->font_bytes,0,(-q->font_bytes)&4095);
+    for(unsigned i=0;i<q->font_bytes;i+=4096)
+        if(!mali_vm_page(&q->vm,VA_FONT+i,atlas+i,0,0))return 0;
     return 1;
 }
 static int valhall_prepare(MaliQueue *q,uint8_t *mem){
@@ -76,6 +99,8 @@ static int valhall_prepare(MaliQueue *q,uint8_t *mem){
     tsd[0]=31ull<<32; // no workgroup memory
     if(q->targets){
         spd[4]=spd[0];spd[5]=CSF_CODE+256;
+        uint64_t *masked=(void *)(mem+(VA_MASK-CSF_CODE));
+        masked[0]=spd[0];masked[1]=CSF_CODE+512;
         return valhall_views(q,mem);
     }
     return 1;

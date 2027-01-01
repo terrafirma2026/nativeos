@@ -341,6 +341,12 @@ static void check_hdmi(void *dt){
 static void *arm_dma_pages(uint32_t key,unsigned pages){return dma_pages(key,pages);}
 static void arm_dma_free(void *p){assert(pages_put((uintptr_t)p));}
 static Display test_planes[2];
+static uint8_t model_font[5001];
+unsigned arm_mali_font(const uint8_t **data){
+    for(unsigned i=0;i<sizeof model_font;i++)model_font[i]=i;
+    *data=model_font;
+    return sizeof model_font;
+}
 unsigned arm_mali_views(Display *views,unsigned key){
     unsigned mask=0;
     for(unsigned i=0;i<2;i++)if(test_planes[i].pixels){

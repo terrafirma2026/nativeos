@@ -14,11 +14,15 @@ void board_net_start(void *(*allocate)(uint32_t,unsigned));
 #endif
 #define BOARD_NVME_WORKSPACE
 #define BOARD_MALI
-enum { MALI_FILLS=32 };
-typedef struct {unsigned slot,x,y,w,h,ink;} MaliFill;
+enum { MALI_DRAWS=32 };
+typedef struct {
+    unsigned slot,x,y,w,h,ink;
+    unsigned bg,offset,stride; // zero stride selects a solid rectangle
+} MaliDraw;
+unsigned arm_mali_font(const uint8_t **data);
 int board_mali_active(void);
 unsigned arm_mali_views(Display *views,unsigned key);
-int board_mali_submit(const MaliFill *fills,unsigned n);
+int board_mali_submit(const MaliDraw *draws,unsigned n);
 const char *board_mali_stop(void);
 extern unsigned mali_targets;
 extern int mali_frames; // 0 inactive, 1 ready, 2 submitted, -1 unsafe

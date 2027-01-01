@@ -4,26 +4,37 @@
 static inline int overlaps(Damage a,Damage b){
     return a.x<b.x+b.w&&a.y<b.y+b.h&&b.x<a.x+a.w&&b.y<a.y+a.h;
 }
-static int tile_source(const SceneList *s,Damage tile,const DrawOp **source,unsigned *budget){
-    for(unsigned i=s->nlayers;i;){
-        const Layer *layer=s->layers+--i;
-        if(!layer->count||!overlaps(layer->bounds,tile))continue;
-        for(unsigned j=layer->count;j;){
-            if(!*budget)return 0;
-            --*budget;
-            const DrawOp *op=s->ops+layer->first+--j;
-            if(!overlaps((Damage){op->x,op->y,op->w,op->h},tile))continue;
-            if(op->x>tile.x||op->y>tile.y||
-               op->x+op->w<tile.x+tile.w||op->y+op->h<tile.y+tile.h)return 0;
-            if(op->kind==IMAGE&&!op->ink){
-                const GpuImage *im=s->images+op->arg;
-                if(im->width!=op->w||im->height!=op->h)return 0;
-            }else if(op->kind!=FILL)return 0;
-            *source=op;
-            return 1;
+// Visit visible candidates front to back. Backends that recognise a
+// composite use the same layer culling and frame budget as opaque tiles.
+typedef struct {unsigned layer,left;} TileCursor;
+static inline const DrawOp *tile_next(const SceneList *s,Damage r,TileCursor *c,unsigned *budget){
+    while(c->layer){
+        const Layer *l=s->layers+c->layer-1;
+        if(!c->left){
+            if(!l->count||!overlaps(l->bounds,r)){c->layer--;continue;}
+            c->left=l->count;
         }
+        if(!*budget)return NULL;
+        --*budget;
+        const DrawOp *op=s->ops+l->first+--c->left;
+        if(!c->left)c->layer--;
+        if(overlaps((Damage){op->x,op->y,op->w,op->h},r))return op;
     }
-    *source=NULL; // Uncovered background, or black without a wallpaper.
+    return NULL;
+}
+static inline int tile_covered(Damage r,const DrawOp *op){
+    return op->x<=r.x&&op->y<=r.y&&op->x+op->w>=r.x+r.w&&op->y+op->h>=r.y+r.h;
+}
+static int tile_source(const SceneList *s,Damage tile,const DrawOp **source,unsigned *budget){
+    TileCursor c={s->nlayers,0};
+    const DrawOp *op=tile_next(s,tile,&c,budget);
+    if(!op){*source=NULL;return *budget!=0;}
+    if(!tile_covered(tile,op))return 0;
+    if(op->kind==IMAGE&&!op->ink){
+        const GpuImage *im=s->images+op->arg;
+        if(im->width!=op->w||im->height!=op->h)return 0;
+    }else if(op->kind!=FILL)return 0;
+    *source=op;
     return 1;
 }
 typedef struct {Damage rect;const DrawOp *op;} GpuTile;
@@ -31,7 +42,7 @@ enum { TILE_LIMIT=96 };
 typedef struct {
     GpuTile tiles[TILE_LIMIT];
     Damage cpu[MAX_LAYERS*2];
-    unsigned count,left;
+    unsigned count,left,budget;
 } TilePlan;
 static inline Damage tile_intersect(Damage r,unsigned x,unsigned y,const Display *out){
     int64_t l=r.x,t=r.y,h=t+r.h,w=l+r.w;
@@ -103,8 +114,8 @@ static int tile_row(TilePlan *p,const SceneList *s,Damage row,unsigned *budget){
     return hardware?tile_append(p,run,source):tile_cpu(p,run);
 }
 // Share one inspection budget and one command list across all changed layers.
-static int tile_plan(TilePlan *p,const SceneList *s,const Display *out,const Damage *damage,unsigned n){
-    unsigned budget=16384;
+static int tile_classify(TilePlan *p,const SceneList *s,const Display *out,const Damage *damage,unsigned n){
+    p->budget=16384;
     p->left=p->count=0;
     for(unsigned i=0;i<n;i++){
         Damage area=tile_intersect(damage[i],0,0,out);
@@ -116,15 +127,18 @@ static int tile_plan(TilePlan *p,const SceneList *s,const Display *out,const Dam
         if(DISPLAY_DUE())return 0;
         // Common case: a single opaque operation covers this entire update.
         const DrawOp *op;
-        if(tile_source(s,area,&op,&budget)){
+        if(tile_source(s,area,&op,&p->budget)){
             if(!tile_append(p,area,op))return 0;
             continue;
         }
         for(int y=area.y;y<area.y+area.h;y+=64){
             int h=area.y+area.h-y;
             Damage row={area.x,y,area.w,h>64?64:h};
-            if(!tile_row(p,s,row,&budget))return 0;
+            if(!tile_row(p,s,row,&p->budget))return 0;
         }
     }
-    return p->count!=0;
+    return 1;
+}
+static inline int tile_plan(TilePlan *p,const SceneList *s,const Display *out,const Damage *damage,unsigned n){
+    return tile_classify(p,s,out,damage,n)&&p->count;
 }

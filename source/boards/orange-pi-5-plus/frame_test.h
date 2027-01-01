@@ -29,20 +29,29 @@ static void check_frames(void){
             assert(mali_frames==1&&mali_targets==3&&mali.due==UINT64_MAX);
             unsigned reads=mc_reads;
             mali_service();assert(mc_reads==reads);
-            MaliFill fills[MALI_FILLS]={{0,639,359,2,1,0}};
+            MaliDraw fills[MALI_DRAWS]={{.x=639,.y=359,.w=2,.h=1}};
             assert(!board_mali_submit(fills,1));
             fills[0].x=~0u;assert(!board_mali_submit(fills,1));
             fills[0].slot=2;assert(!board_mali_submit(fills,1));
-            assert(!board_mali_submit(fills,MALI_FILLS+1)&&in[0]==192);
+            assert(!board_mali_submit(fills,MALI_DRAWS+1)&&in[0]==192);
+            fills[0]=(MaliDraw){.w=16,.h=16,.stride=16,.offset=4990};
+            assert(!board_mali_submit(fills,1));
+            fills[0].offset=0;fills[0].stride=15;assert(!board_mali_submit(fills,1));
+            fills[0].stride=~0u;assert(!board_mali_submit(fills,1));
+            assert(in[0]==192);
             unsigned wraps=0;
             for(unsigned frame=0;frame<24;frame++){
-                unsigned count=frame%2?5:MALI_FILLS;
+                unsigned count=frame%2?5:MALI_DRAWS;
                 for(unsigned i=0;i<count;i++){
                     unsigned slot=i&1,x=i*17,y=frame*13,w=i+1,h=3+(i%9);
                     uint32_t ink=0xa5011122u+frame*101+i;
-                    fills[i]=(MaliFill){slot,x,y,w,h,ink};
+                    unsigned stride=(i+frame)&1?16+frame:0,offset=4087;
+                    unsigned bg=(0x34fe80u+i*17791u+frame*398375u)&0xffffff;
+                    if(stride){w=16;h=16;}
+                    fills[i]=(MaliDraw){slot,x,y,w,h,ink,bg,offset,stride};
                     for(unsigned j=0;j<h;j++)for(unsigned k=0;k<w;k++)
-                        expected[slot][(y+j)*test_planes[slot].pitch+x+k]=ink;
+                        expected[slot][(y+j)*test_planes[slot].pitch+x+k]=
+                            stride?tint(bg,ink,model_font[offset+j*stride+k]):ink;
                 }
                 uint64_t old=out[0];
                 assert(board_mali_submit(fills,count)&&mali_frames==2&&in[1]==old);
@@ -88,5 +97,5 @@ static void check_frames(void){
         arm_dma_free(test_planes[i].pixels);test_planes[i]=(Display){0};
     }
     assert(available==initial);
-    puts("PASS two Mali planes, 24 batches, ring wrap, stale IRQ, bad probe, stop in flight and lost completion");
+    puts("PASS two Mali planes, 256 coverage values across pages, 24 batches, ring wrap, stale IRQ, bad probe, stop in flight and lost completion");
 }
