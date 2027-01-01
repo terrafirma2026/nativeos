@@ -1,8 +1,6 @@
 // Preorder rows with stable application keys. Only visible indices scroll.
 // Text and properties stay with the application, never in the control.
 enum { TREE_CAP=420+CPU_LIMIT,TREE_PITCH=24,TREE_INDENT=18 };
-// Keys use at most 55 bits. A refresh keeps the old tree on the stack
-// while the new one is built, so each node occupies one machine word.
 typedef struct {uint64_t key:55,depth:8,open:1;} TreeNode;
 _Static_assert(sizeof(TreeNode)==8,"tree node layout");
 typedef struct {
@@ -38,20 +36,12 @@ static void tree_reveal(Tree *t,Bounds area){
     Scroll s=tree_scroll(t,area);
     t->offset=reveal_row(s.top,t->selected,s.rows);
 }
-// Restore expansion, selection and viewport by key after model changes.
-// A deliberate scroll away from the selected item should survive a refresh.
-static void tree_restore(Tree *t,const Tree *old,Bounds area,uint64_t fallback){
-    uint64_t selected=tree_value(old);
-    for(int i=0;i<t->count;i++)if(tree_branch(t,i)){
-        for(int j=0;j<old->count;j++)if(old->nodes[j].key==t->nodes[i].key){
-            t->nodes[i].open=old->nodes[j].open;break;
-        }
-    }
+// Preserve intentional scrolling when the selection was outside the viewport.
+static void tree_restore(Tree *t,Bounds area,uint64_t selected,uint64_t fallback){
+    int follow=t->visible&&t->selected>=t->offset&&t->selected<t->offset+area.h/TREE_PITCH;
     tree_index(t,selected);
     if(tree_value(t)!=selected)tree_index(t,fallback);
-    t->offset=old->offset;
-    if(old->visible&&old->selected>=old->offset&&old->selected<old->offset+area.h/TREE_PITCH)
-        tree_reveal(t,area);
+    if(follow)tree_reveal(t,area);
     else tree_scroll(t,area);
 }
 static void tree_toggle(Tree *t,Bounds area){

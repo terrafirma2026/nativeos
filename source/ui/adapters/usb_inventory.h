@@ -28,19 +28,33 @@ static void usb_controller_info(unsigned i,PciInfo *device){
 #endif
 }
 #endif
-static unsigned hw_usb_count(void){
-    unsigned n=0;
+// Keep host-local indices. Removing a device on one controller never
+// shifts a reference on another. Only a visible row needs a full snapshot.
+enum { REF_XHCI=0,REF_EHCI=1<<16,REF_OHCI=2<<16,REF_DWC2=3<<16 };
+static void index_slot(unsigned ref,unsigned controller,const XSlot *s){
+    if(s&&!s->retiring)port_add(ref,controller,s->port,s->route,s->cls==USB_HUB);
+}
+static unsigned hw_usb_revision(void){return usb_revision;}
+static void hw_usb_index(void){
 #ifdef BOARD_DWC2
-    n+=dwc2_hid.role!=0;
+    if(dwc2_hid.role)port_add(REF_DWC2,dwc2_controller,1,0,0);
 #endif
-    for(unsigned i=0;i<xhost_count;i++)n+=xhosts[i].used;
+    for(unsigned j=0;j<xhost_count;j++){
+        const XHost *h=xhosts+j;
+        for(unsigned i=0;i<h->used;i++)index_slot(REF_XHCI|(j<<8)|i,h->controller,h->slots_used[i]);
+    }
 #ifdef BOARD_EHCI
-    for(unsigned i=0;i<ehci_count;i++)n+=eh_device(i)!=NULL;
+    for(unsigned j=0;j<ehci_count;j++)index_slot(REF_EHCI|(j<<8),eh_hosts[j].slot,eh_device(j));
 #endif
 #ifdef BOARD_OHCI
-    for(unsigned i=0;i<ohci_count;i++)n+=ohci[i].used;
+    for(unsigned j=0;j<ohci_count;j++){
+        const OhHost *h=ohci+j;
+        for(unsigned i=0;i<h->used;i++){
+            const OhDevice *s=h->dev[i];
+            if(s&&s->roles)port_add(REF_OHCI|(j<<8)|i,h->slot,s->root+1,s->route,!!s->ports);
+        }
+    }
 #endif
-    return n;
 }
 static UsbInfo usb_slot_info(const XSlot *s,unsigned controller){
     if(!s||!s->port||s->retiring)return (UsbInfo){0};
@@ -56,37 +70,34 @@ static UsbInfo usb_slot_info(const XSlot *s,unsigned controller){
         if(s->mouse&&!s->mouse->layout.count)u.boot|=HID_POINTER;
     }
     if(s->mouse){u.interval_us=s->mouse->interval_us;u.report_rate=s->mouse->rate;}
-    for(unsigned k=0;k<X_MOUNTS;k++)if(usb_disk[k]==s){
+    if(s->cls==USB_STORAGE)for(unsigned k=0;k<X_MOUNTS;k++)if(usb_disk[k]==s){
         u.mount=k+1;u.writable=usb_writable(k);u.format=usb_format(k);break;
     }
     return u;
 }
-static UsbInfo hw_usb(unsigned i){
+static UsbInfo hw_usb(unsigned ref){
+    unsigned j=(ref>>8)&255,i=ref&255;
+    switch(ref&0x30000){
+    case REF_XHCI:
+        if(j<xhost_count&&i<xhosts[j].used)
+            return usb_slot_info(xhosts[j].slots_used[i],xhosts[j].controller);
+        break;
 #ifdef BOARD_DWC2
-    if(dwc2_hid.role){
-        if(!i)return (UsbInfo){.controller=dwc2_controller,.port=1,.vid=dwc2_hid.vendor,.pid=dwc2_hid.product,
+    case REF_DWC2:
+        if(dwc2_hid.role)return (UsbInfo){.controller=dwc2_controller,.port=1,.vid=dwc2_hid.vendor,.pid=dwc2_hid.product,
             .cls=USB_HID,.protocol=dwc2_hid.role,.ready=1,.speed=dwc2_hid.speed,
             .interval_us=dwc2_hid.interval,.boot=dwc2_hid.role};
-        i--;
-    }
+        break;
 #endif
-    for(unsigned j=0;j<xhost_count;j++){
-        const XHost *h=xhosts+j;
-        if(i<h->used)return usb_slot_info(h->slots_used[i],h->controller);
-        i-=h->used;
-    }
 #ifdef BOARD_EHCI
-    for(unsigned j=0;j<ehci_count;j++){
-        const XSlot *s=eh_device(j);
-        if(!s)continue;
-        if(!i)return usb_slot_info(s,eh_hosts[j].slot);
-        i--;
-    }
+    case REF_EHCI:
+        if(j<ehci_count)return usb_slot_info(eh_device(j),eh_hosts[j].slot);
+        break;
 #endif
 #ifdef BOARD_OHCI
-    for(unsigned j=0;j<ohci_count;j++){
+    case REF_OHCI:{
+        if(j>=ohci_count||i>=ohci[j].used)break;
         const OhHost *h=ohci+j;
-        if(i>=h->used){i-=h->used;continue;}
         const OhDevice *s=h->dev[i];
         if(!s||!s->roles)break;
         if(s->ports)return (UsbInfo){.controller=h->slot,.port=s->root+1,.route=s->route,.vid=s->vid,
@@ -98,5 +109,6 @@ static UsbInfo hw_usb(unsigned i){
             .report_rate=s->mouse.rate};
     }
 #endif
+    }
     return (UsbInfo){0};
 }

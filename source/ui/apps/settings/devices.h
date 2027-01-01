@@ -1,5 +1,4 @@
-enum { HW_ROOT=1,HW_CPU,HW_RAM,HW_DISPLAY,HW_NET,HW_STORAGE,HW_USB,HW_SOUND,HW_SYSTEM,
-       HW_CORE=32,HW_DIMM=HW_CORE+CPU_LIMIT,HW_PCI=128,HW_PORT=256 };
+enum { HW_CORE=32,HW_DIMM=HW_CORE+CPU_LIMIT,HW_PCI=128,HW_PORT=256 };
 enum {HW_MONITORS=HW_SYSTEM+1};
 #define HW_MONITOR_KEY (1ULL<<40)
 _Static_assert(TREE_CAP>=HW_PCI_LIMIT+HW_USB_LIMIT+MODULE_LIMIT+CPU_LIMIT+HW_MONITORS+DISPLAY_MAX,"hardware tree");
@@ -14,28 +13,37 @@ static const UiMonitor *device_monitor(uint64_t key){
         if(displays.list[i].id==(unsigned)key)return displays.list+i;
     return NULL;
 }
-static int hardware_group(unsigned cls){
-    if((cls>>8)==0x0c03)return HW_USB;
-    switch(cls>>16){
-    case 1:return HW_STORAGE;
-    case 2:return HW_NET;
-    case 3:return HW_DISPLAY;
-    case 4:return HW_SOUND;
-    default:return HW_SYSTEM;
-    }
-}
 static Bounds device_area(Bounds b){
     int w=b.w-SIDE-28;
     return (Bounds){b.x+SIDE+10,b.y+CONTENT_Y+60,clamp_value(w/2,253,480),b.h-CONTENT_Y-96};
 }
 static Scroll device_scroll(Bounds b){return tree_scroll(&manager.tree,device_area(b));}
-// Walk the shared links without recursion, even behind multiple PCI bridges.
-static void device_branch(Tree *t,unsigned root){
+// Track expanded groups and folded device paths. Match old USB keys
+// against the new slots, so reused slot numbers never inherit a fold.
+typedef struct {unsigned groups;uint32_t closed[(HW_PCI_LIMIT+HW_USB_LIMIT+31)/32];} DeviceFolds;
+static void device_folds(const Tree *t,DeviceFolds *fold){
+    for(int i=0;i<t->count;i++){
+        const TreeNode *n=t->nodes+i;
+        if(n->key<=HW_MONITORS){
+            unsigned bit=1u<<n->key;
+            if(n->open)fold->groups|=bit;else fold->groups&=~bit;
+        }else if(!n->open&&n->key>=HW_PCI&&n->key<HW_MONITOR_KEY&&tree_branch(t,i)){
+            unsigned j=n->key-HW_PCI;
+            if(n->key>=HW_PORT){
+                unsigned slot=*port_bucket(n->key);
+                if(!slot)continue;
+                j=HW_PCI_LIMIT+slot-1;
+            }
+            fold->closed[j/32]|=1u<<(j%32);
+        }
+    }
+}
+static void device_branch(Tree *t,unsigned root,const DeviceFolds *fold){
     unsigned depth=2,id=root;
     for(;;){
-        uint64_t key=id<=hw_tree.board?HW_PCI+id-1:
-            hw_tree.port[hw_tree.attached[id-hw_tree.board-1]].key;
-        tree_add(t,key,depth,1);
+        unsigned i=id<=hw_tree.board?id-1:(unsigned)HW_PCI_LIMIT+hw_tree.attached[id-hw_tree.board-1];
+        uint64_t key=i<HW_PCI_LIMIT?HW_PCI+i:hw_tree.port[i-HW_PCI_LIMIT].key;
+        tree_add(t,key,depth,!(fold->closed[i/32]&(1u<<(i%32))));
         if(hw_tree.link[id].first){id=hw_tree.link[id].first;depth++;continue;}
         while(id!=root&&!hw_tree.link[id].next){id=hw_tree.link[id].parent;depth--;}
         if(id==root)return;
@@ -47,26 +55,27 @@ static void device_branch(Tree *t,unsigned root){
 static void device_refresh(void){
     display_sync();manager.outputs=displays.revision;
     Tree *t=&manager.tree;
-    Tree old=*t;
-    uint64_t selected=tree_value(&old);
-    manager.media=ui_media();t->count=0;
-    topology_sync(manager.media);
+    uint64_t selected=tree_value(t);
+    topology_sync();
+    manager.media=hw_tree.revision;
     manager.usb=hw_tree.count;
-    tree_add(t,HW_ROOT,0,1);
+    DeviceFolds fold={.groups=(1u<<HW_ROOT)|(1u<<HW_USB)|(1u<<HW_MONITORS)};
+    device_folds(t,&fold);
+    t->count=0;
+    tree_add(t,HW_ROOT,0,(fold.groups>>HW_ROOT)&1);
     for(int g=HW_CPU;g<=HW_SYSTEM;g++){
         int start=t->count;
-        tree_add(t,g,1,g==HW_USB);
+        tree_add(t,g,1,(fold.groups>>g)&1);
         if(g==HW_CPU){
             for(unsigned i=0;i<hw_topology()->count;i++)tree_add(t,HW_CORE+i,2,0);
         }else if(g==HW_RAM){
             for(unsigned i=0;i<hardware.count;i++)tree_add(t,HW_DIMM+i,2,0);
-        }else for(unsigned id=hw_tree.link[0].first;id;id=hw_tree.link[id].next){
-            if(hardware_group(hw_tree.cls[id-1])==g)device_branch(t,id);
-        }
+        }else for(unsigned id=hw_tree.root[g];id;id=hw_tree.link[id].next)
+            device_branch(t,id,&fold);
         manager.counts[g]=t->count-start-1;
         if(!manager.counts[g]&&g!=HW_RAM)t->count--;
         if(g==HW_DISPLAY&&displays.count){
-            tree_add(t,HW_MONITORS,1,1);
+            tree_add(t,HW_MONITORS,1,(fold.groups>>HW_MONITORS)&1);
             for(unsigned i=0;i<displays.count;i++)
                 tree_add(t,HW_MONITOR_KEY|displays.list[i].id,2,0);
         }
@@ -77,12 +86,12 @@ static void device_refresh(void){
         unsigned host=selected>>28;
         fallback=host<hw_tree.board&&hw_tree.link[host+1].parent?HW_PCI+host:HW_USB;
     }
-    tree_restore(t,&old,device_area(desk.windows[APP_SETTINGS].b),fallback);
+    tree_restore(t,device_area(desk.windows[APP_SETTINGS].b),selected,fallback);
     desk.dirty=1;
 }
 static void device_sync(void){
     if(desk.section==SEC_DISPLAY)display_sync();
-    if(desk.section==SEC_DEVICES&&(!manager.tree.count||manager.media!=(unsigned)ui_media()||
+    if(desk.section==SEC_DEVICES&&(!manager.tree.count||manager.media!=hw_usb_revision()||
                                   manager.outputs!=ui_display_revision()))device_refresh();
 }
 static unsigned device_label(uint64_t key,char *out,unsigned cap){

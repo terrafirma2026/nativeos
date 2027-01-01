@@ -673,6 +673,21 @@ static void shutdown_hosts(void){
     xhosts=NULL;xhost_count=0;
     puts("PASS xHCI parallel halt, one deadline, absent and stuck hosts retain DMA");
 }
+static void inventory_hosts(void){
+    XSlot a={.port=1},b={.port=1,.pid=42},*left[]={&a},*right[]={&b};
+    XHost hosts[]={{.controller=0,.slots_used=left,.used=1},
+                   {.controller=1,.slots_used=right,.used=1}};
+    xhosts=hosts;xhost_count=2;hw_tree.board=2;
+    hw_usb_index();
+    assert(hw_tree.used==2);
+    unsigned ref=hw_tree.port[1].ref;
+    hosts[0].used=0;
+    assert(hw_usb(ref).pid==42&&!hw_usb(hw_tree.port[0].ref).port);
+    b.port=2;assert(!port_read(1).port);
+    b.retiring=1;assert(!hw_usb(ref).port);
+    xhosts=NULL;xhost_count=0;
+    puts("PASS independent host indices, stale paths and retiring USB slots");
+}
 int main(void){
     hz=3000000000ULL;
     pool_test();
@@ -711,5 +726,6 @@ int main(void){
     assert(!xcmd(&hc,10,1,0,NULL)&&hc.command.tail==1&&usb_idle());
     startup();
     shutdown_hosts();
+    inventory_hosts();
     puts("PASS xHCI queued startup, completion routing, parked BOT transfers, private mount, removal and quarantine");
 }

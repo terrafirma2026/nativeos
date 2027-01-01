@@ -96,7 +96,7 @@ static int draw_settings(Bounds b){
         }
         static unsigned row;
         if(!body_row)row=0;
-        topology_sync(ui_media());
+        topology_sync();
         for(unsigned i=body_row;i<hw_tree.count;i++){
             UsbInfo u=attached_usb(i);
             if(!u.port)continue;

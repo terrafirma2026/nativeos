@@ -81,7 +81,13 @@ static const CpuTopology *hw_topology(void){return &fixture_cpus;}
 static unsigned hw_load(unsigned i){return 7+i;}
 static PciInfo hw_pci(unsigned i){assert(i<mock_count);pci_reads++;return mock_pci[i];}
 static unsigned mock_slots=8;
-static unsigned hw_usb_count(void){return mock_slots;}
+static unsigned hw_usb_revision(void){return media;}
+static void hw_usb_index(void){
+    for(unsigned i=0;i<mock_slots;i++){
+        UsbInfo u=hw_usb(i);
+        port_add(i,u.controller,u.port,u.route,u.cls==9);
+    }
+}
 static UsbInfo hw_usb(unsigned i){assert(i<HW_USB_LIMIT);usb_reads++;UsbInfo u=mock_usb[i];if(!u.controller)u.controller=2;return u;}
 static void fixture_machine(void){
     strcpy(model_name,"OptiPlex 3050");strcpy(manufacturer,"Dell Inc.");

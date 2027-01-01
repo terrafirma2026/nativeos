@@ -62,10 +62,10 @@ static void manager_cases(void){
     Bounds b=desk.windows[APP_SETTINGS].b,area=device_area(b);
     Tree *t=&manager.tree;
     assert(manager.usb==3&&t->count==34&&tree_value(t)==HW_ROOT);
-    assert(pci_reads==mock_count&&usb_reads==hw_usb_count());
+    assert(pci_reads==mock_count&&usb_reads==mock_slots);
     select_section(SEC_SYSTEM);nav_request(9);device_sync();
-    assert(pci_reads==mock_count&&usb_reads==hw_usb_count());
-    assert(port_info(fixture_key(mock_usb[2])).port==17&&usb_reads==hw_usb_count()+1);
+    assert(pci_reads==mock_count&&usb_reads==mock_slots);
+    assert(port_info(fixture_key(mock_usb[2])).port==17&&usb_reads==mock_slots+1);
     puts("PASS one PCI and USB inventory pass, no rebuild on restore, one selected USB slot read");
     key_event(HID_LEFT,0);assert(t->visible==1);
     key_event(HID_RIGHT,0);key_event(HID_RIGHT,0);assert(tree_value(t)==HW_CPU);
@@ -97,6 +97,13 @@ static void manager_cases(void){
     assert(nested!=child&&nested!=fixture_key(mock_usb[7]));
     media++;apps_media_changed();
     assert(tree_value(t)==fixture_key(mock_usb[3])&&!t->nodes[t->rows[t->selected]].open);
+    // Swap a folded hub with a different hub and check that only the
+    // original path stays closed. Neither slot carries its previous state.
+    UsbInfo swap=mock_usb[3];mock_usb[3]=mock_usb[5];mock_usb[5]=swap;
+    media++;apps_media_changed();
+    assert(tree_value(t)==fixture_key(mock_usb[5])&&!t->nodes[t->rows[t->selected]].open);
+    swap=mock_usb[3];mock_usb[3]=mock_usb[5];mock_usb[5]=swap;
+    media++;apps_media_changed();
     key_event(HID_RIGHT,0);tree_index(t,nested);
     assert(tree_value(t)==nested&&t->nodes[t->rows[t->selected]].depth==5);
     device_port(text,mock_usb[6]);assert(same_text(text,"Port 4.2.1"));
@@ -173,7 +180,7 @@ static void connection_cases(void){
     for(int i=0;i<t->count;i++)t->nodes[i].open=1;
     tree_index(t,fixture_key(mock_usb[0]));
     assert(tree_value(t)==fixture_key(mock_usb[0])&&t->nodes[t->rows[t->selected]].depth==7);
-    pci_reads=usb_reads=0;topology_sync(media);
+    pci_reads=usb_reads=0;topology_sync();
     assert(!pci_reads&&!usb_reads);
     term.written=0;strcpy(term.input,"devices");terminal_run();
     assert(pci_reads==4&&usb_reads==3);

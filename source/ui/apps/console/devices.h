@@ -1,7 +1,7 @@
 #include "core/interrupts/pci_modes.h"
 // IDs describe this snapshot. Port paths remain stable across slot reuse.
 static void terminal_devices(const char *arg){
-    topology_sync(ui_media());
+    topology_sync();
     unsigned total=hw_tree.board+hw_tree.count,id=0;
     while(*arg>='0'&&*arg<='9'&&id<=total)id=id*10+(*arg++-'0');
     if(*arg||id>total){terminal_line("Usage: devices [first ID]");return;}

@@ -235,7 +235,7 @@ static Scroll task_scroll(Bounds b,int *rows,int *count){
     case TM_PROCESSES:n=task_rows(rows);break;
     case TM_PERFORMANCE:return performance_scroll(b);
     case TM_SERVICES:n=sizeof task_services/sizeof *task_services;break;
-    case TM_DRIVERS:topology_sync(ui_media());n=hw_tree.board+hw_tree.count;break;
+    case TM_DRIVERS:topology_sync();n=hw_tree.board+hw_tree.count;break;
     default:n=sizeof task_events/sizeof *task_events;break;
     }
     if(count)*count=n;

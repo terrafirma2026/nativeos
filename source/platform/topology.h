@@ -19,22 +19,48 @@ typedef struct {
 } UsbInfo;
 static unsigned hw_pci_count(void);
 static PciInfo hw_pci(unsigned);
-static unsigned hw_usb_count(void);
-static UsbInfo hw_usb(unsigned);
+static unsigned hw_usb_revision(void);
+static void hw_usb_index(void);
+static UsbInfo hw_usb(unsigned ref);
 
-// One-based links. Board functions come first, then attached USB paths.
-// Only identity and links are cached. Drivers retain the live records.
-typedef struct {uint16_t parent,first,next;} DeviceLink;
+// Board functions precede USB paths. Zero terminates every chain.
+enum { HW_ROOT=1,HW_CPU,HW_RAM,HW_DISPLAY,HW_NET,HW_STORAGE,HW_USB,HW_SOUND,HW_SYSTEM };
+typedef struct {unsigned parent:9,first:9,next:9;} DeviceLink;
 enum { PORT_BUCKETS=512 };
-_Static_assert(HW_USB_LIMIT<=255 && HW_PCI_LIMIT<=4096,"port index capacity");
+_Static_assert(HW_USB_LIMIT<=255 && HW_PCI_LIMIT<=128,"device link capacity");
+_Static_assert(sizeof(DeviceLink)==4,"device link layout");
 static struct {
-    unsigned revision,board,count,overflow,valid;
-    unsigned cls[HW_PCI_LIMIT];
+    unsigned revision,board,count,overflow,valid,used;
+    uint8_t root[HW_SYSTEM+1];
     DeviceLink link[1+HW_PCI_LIMIT+HW_USB_LIMIT];
-    struct {uint64_t key:40,raw:15,hub:1,id:8;} port[HW_USB_LIMIT];
+    // 7 controller bits + 8 root port bits + 20 route bits. The live
+    // reference holds a backend, host and slot, never a borrowed pointer.
+    struct {uint64_t key:35,ref:18,hub:1,id:8;} port[HW_USB_LIMIT];
     uint8_t bucket[PORT_BUCKETS],attached[HW_USB_LIMIT];
 } hw_tree;
 
+static unsigned bus_group(unsigned cls){
+    if((cls>>8)==0x0c03)return HW_USB;
+    switch(cls>>16){
+    case 1:return HW_STORAGE;
+    case 2:return HW_NET;
+    case 3:return HW_DISPLAY;
+    case 4:return HW_SOUND;
+    default:return HW_SYSTEM;
+    }
+}
+// Group board roots once, preserving discovery order.
+static void board_index(unsigned n){
+    __builtin_memset(hw_tree.root,0,sizeof hw_tree.root);
+    hw_tree.board=n;hw_tree.valid=1;
+    for(unsigned id=n;id;id--){
+        PciInfo p=hw_pci(id-1);
+        hw_tree.link[id].parent=p.parent<=n?p.parent:0;
+        if(hw_tree.link[id].parent)continue;
+        unsigned g=bus_group(p.cls);
+        hw_tree.link[id].next=hw_tree.root[g];hw_tree.root[g]=id;
+    }
+}
 static uint64_t port_key(UsbInfo u){
     return usb_path_key(u.controller,u.port,u.route);
 }
@@ -45,8 +71,20 @@ static uint8_t *port_bucket(uint64_t key){
         i=(i+1)&(PORT_BUCKETS-1);
     return hw_tree.bucket+i;
 }
+static void port_add(unsigned ref,unsigned controller,unsigned port,unsigned route,int hub){
+    if(controller>=hw_tree.board)return;
+    uint64_t key=usb_path_key(controller,port,route);
+    if(!key)return;
+    uint8_t *bucket=port_bucket(key);
+    if(*bucket)return;
+    if(hw_tree.used==HW_USB_LIMIT){hw_tree.overflow++;return;}
+    unsigned i=hw_tree.used++;
+    hw_tree.port[i].key=key;hw_tree.port[i].ref=ref;
+    hw_tree.port[i].hub=hub;hw_tree.port[i].id=0;
+    *bucket=i+1;
+}
 static UsbInfo port_read(unsigned slot){
-    UsbInfo u=hw_usb(hw_tree.port[slot].raw);
+    UsbInfo u=hw_usb(hw_tree.port[slot].ref);
     return u.port&&port_key(u)==hw_tree.port[slot].key?u:(UsbInfo){0};
 }
 static UsbInfo port_info(uint64_t key){
@@ -71,40 +109,24 @@ static unsigned port_attach(unsigned i){
     hw_tree.attached[hw_tree.count++]=i;
     hw_tree.port[i].id=hw_tree.count;
     unsigned id=hw_tree.board+hw_tree.count;
-    hw_tree.link[id].parent=parent;
+    hw_tree.link[id]=(DeviceLink){.parent=parent};
     return id;
 }
-static void topology_sync(unsigned revision){
-    unsigned n=hw_pci_count();
+static void topology_sync(void){
+    unsigned revision=hw_usb_revision(),n=hw_pci_count();
     if(hw_tree.valid&&n==hw_tree.board&&revision==hw_tree.revision)return;
-    if(!hw_tree.valid||n!=hw_tree.board){
-        hw_tree.board=n;
-        for(unsigned i=0;i<n;i++){
-            PciInfo p=hw_pci(i);
-            hw_tree.cls[i]=p.cls;
-            hw_tree.link[i+1].parent=p.parent<=n?p.parent:0;
-        }
-    }
-    hw_tree.valid=1;hw_tree.revision=revision;
-    hw_tree.count=hw_tree.overflow=0;
+    if(!hw_tree.valid||n!=hw_tree.board)board_index(n);
+    hw_tree.revision=revision;
+    hw_tree.count=hw_tree.used=hw_tree.overflow=0;
     __builtin_memset(hw_tree.bucket,0,sizeof hw_tree.bucket);
-    unsigned used=0,raw=hw_usb_count();
-    for(unsigned i=0;i<raw;i++){
-        UsbInfo u=hw_usb(i);
-        uint64_t key=port_key(u);
-        if(!key||u.controller>=n)continue;
-        if(used==HW_USB_LIMIT||i>=32768){hw_tree.overflow++;continue;}
-        uint8_t *bucket=port_bucket(key);
-        if(*bucket)continue;
-        hw_tree.port[used].key=key;hw_tree.port[used].raw=i;
-        hw_tree.port[used].hub=u.cls==9;hw_tree.port[used].id=0;
-        *bucket=++used;
-    }
-    for(unsigned i=0;i<used;i++)port_attach(i);
-    unsigned end=n+hw_tree.count;
-    for(unsigned i=0;i<=end;i++)hw_tree.link[i].first=0;
-    for(unsigned i=end;i;i--){
-        DeviceLink *node=hw_tree.link+i,*parent=hw_tree.link+node->parent;
+    hw_usb_index();
+    for(unsigned i=0;i<hw_tree.used;i++)port_attach(i);
+    // USB records were cleared on attachment. Reset only the board heads.
+    for(unsigned i=1;i<=n;i++)hw_tree.link[i].first=0;
+    for(unsigned i=n+hw_tree.count;i;i--){
+        DeviceLink *node=hw_tree.link+i;
+        if(!node->parent)continue;
+        DeviceLink *parent=hw_tree.link+node->parent;
         node->next=parent->first;parent->first=i;
     }
 }
