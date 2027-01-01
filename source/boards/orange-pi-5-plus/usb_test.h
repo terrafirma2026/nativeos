@@ -1,0 +1,99 @@
+static void scan_usb(const void *dt,unsigned expected,unsigned accessed){
+    unsigned first=arm_count;
+    host_count=usb_reads[0]=usb_reads[1]=0;
+    usb_hosts(dt);
+    assert(host_first==first&&arm_count==first+2&&host_count==expected);
+    for(unsigned i=0;i<2;i++)assert(!!usb_reads[i]==((accessed>>i)&1));
+    for(unsigned i=0;i<host_count;i++){
+        assert(hosts[i].key==i&&hosts[i].next_class==(i+1<host_count));
+        assert(arm_device[first+i].irq==252+(hosts[i].bar[0]==0xfc400000));
+    }
+    arm_count=first;
+}
+static void check_hosts(const void *dt){
+    rk_resources(dt);
+    unsigned saved=pmu[0x290/4],idle=pmu[0x120/4];
+    pmu[0x290/4]=0;pmu[0x120/4]=0;
+    memset(usb_regs,0,sizeof usb_regs);
+    memset(usb_grf,0,sizeof usb_grf);
+    for(unsigned i=0;i<2;i++){
+        usb_regs[i][0x120/4]=0x33310000;
+        usb_regs[i][0x140/4]=i?1:2;
+        usb_regs[i][0x110/4]=0x1000;
+    }
+    scan_usb(dt,0,0);
+    pmu[0x290/4]=1u<<25;pmu[0x120/4]=1u<<20;
+    scan_usb(dt,0,0);
+    pmu[0x120/4]=0;
+    scan_usb(dt,1,2); // no A-valid on the dual-role port
+    assert(hosts[0].bar[0]==0xfc400000);
+    uint32_t iman=0;
+    route_fail=1;
+    assert(!board_usb_irq(0,&iman)&&!usb_host_irq(253));
+    route_fail=0;
+    assert(board_usb_irq(0,&iman)&&!board_usb_irq(0,&iman));
+    assert(!usb_route_irq(1,253,&iman)&&!usb_host_irq(254));
+    assert(usb_host_irq(253)&&!iman);
+    uint64_t before=usb_irqs;
+    iman=1;
+    assert(usb_host_irq(253)&&usb_irqs==before+1&&iman==3);
+    route_fail=1;
+    assert(!board_usb_irq(0,NULL)&&usb_route[0].iman==&iman);
+    route_fail=0;
+    assert(board_usb_irq(0,NULL)&&!usb_host_irq(253)&&!board_usb_irq(1,NULL));
+    usb_grf[0][0xc0/4]=128;
+    for(unsigned i=0;i<2;i++){
+        unsigned keep=3^(1u<<i);
+        uint32_t *regs=usb_regs[i];
+        for(unsigned b=4;b<7;b++){
+            cru[0x8a8/4]=1u<<(b+i*3);
+            scan_usb(dt,1,keep);
+        }
+        cru[0x8a8/4]=0;
+        cru[0xaa8/4]=16u<<(3*i);scan_usb(dt,1,keep);cru[0xaa8/4]=0;
+        cru[0xb20/4]=256u<<i;scan_usb(dt,1,keep);cru[0xb20/4]=0;
+        usb_grf[i][3]=2048;scan_usb(dt,1,keep);usb_grf[i][3]=0;
+        for(unsigned role=0x1800;role<=0x3000;role+=0x800){
+            regs[0x110/4]=role;scan_usb(dt,1,3);
+        }
+        regs[0x110/4]=0x1000;
+        regs[0x120/4]=0;scan_usb(dt,1,3);regs[0x120/4]=0x33310000;
+        regs[0x140/4]=0;scan_usb(dt,1,3);regs[0x140/4]=2;
+        regs[0x200/4]=1u<<31;scan_usb(dt,1,3);regs[0x200/4]=0;
+        regs[0x2c0/4]=1u<<31;scan_usb(dt,1,3);regs[0x2c0/4]=0;
+    }
+    scan_usb(dt,2,3);
+    uint32_t irq[2]={1,1};
+    assert(board_usb_irq(0,irq)&&board_usb_irq(1,irq+1));
+    assert(usb_host_irq(arm_device[host_first+1].irq)&&irq[1]==3&&irq[0]==1);
+    assert(board_usb_irq(1,NULL)&&usb_host_irq(arm_device[host_first].irq)&&irq[0]==3);
+    assert(board_usb_irq(0,NULL));
+    // Try alternate firmware descriptions without editing the caller's tree.
+    static _Alignas(8) char alt[600*1024];
+    assert(!fdt_open_into(dt,alt,sizeof alt));
+    int n=fdt_path_offset(alt,"/usb@fc000000");
+    assert(n>=0&&!fdt_setprop_u32(alt,n,"iommus",1));
+    scan_usb(alt,1,2);
+    assert(!fdt_delprop(alt,n,"iommus"));
+    assert(!fdt_setprop_string(alt,n,"dr_mode","peripheral"));
+    scan_usb(alt,1,2);
+    assert(!fdt_setprop_string(alt,n,"dr_mode","otg"));
+    n=fdt_path_offset(alt,"/usb@fcd00000");
+    assert(n>=0&&!fdt_setprop_string(alt,n,"status","okay"));
+    pmu[0x290/4]|=1u<<20;
+    memcpy(usb_regs[2],usb_regs[1],sizeof usb_regs[2]);
+    unsigned count=arm_count;
+    host_count=0;
+    usb_hosts(alt);
+    assert(arm_count==count+3&&host_count==2); // PCIe still owns PHY2
+    int owner=-1;
+    do owner=fdt_node_offset_by_compatible(alt,owner,"rockchip,rk3588-pcie");
+    while(owner>=0&&prop(alt,owner,"linux,pci-domain")!=3);
+    assert(owner>=0&&!fdt_setprop_string(alt,owner,"status","disabled"));
+    arm_count=count;host_count=0;
+    usb_hosts(alt);
+    assert(arm_count==count+3&&host_count==3&&!hosts[2].next_class);
+    arm_count=count;host_count=0;
+    pmu[0x290/4]=saved;pmu[0x120/4]=idle;
+    puts("PASS DWC3 clocks, resets, USB-C host handoff, isolation and independent IRQs");
+}

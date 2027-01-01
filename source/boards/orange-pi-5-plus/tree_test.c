@@ -5,7 +5,7 @@
 
 #include "board.h"
 static RkBoard hw;
-static unsigned arm_count,ip,role;
+static unsigned arm_count;
 static struct {unsigned irq,id;const char *name,*driver;} arm_device[ARM_DEVICES];
 static uint32_t grf[1024],gpio[64],display_regs[0x8000/4],pmu[256],cru[1024];
 static unsigned video_writes,video_reads;
@@ -112,7 +112,7 @@ static void write32(uintptr_t addr,uint32_t value){
     *r=(*r&~mask)|(value&mask);
 }
 static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,const char *driver){
-    if(cls==0x0c0330)assert(base==0xfc400000&&irq==253);
+    if(cls==0x0c0330)assert(base==0xfc400000||base==0xfc000000||base==0xfcd00000);
     assert(arm_count<ARM_DEVICES);
     arm_device[arm_count].driver=driver;
     arm_device[arm_count].name=name;
@@ -120,45 +120,25 @@ static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,con
 }
 volatile uint64_t usb_irqs;
 static int route_fail;
-static int gic_route(unsigned id,int on){if(route_fail)return 0;return id==355||id==235||id==237||id==210||id==211||(id==429&&!no_alarm)||id==253||id==310||id==392||id==393;}
+static int gic_route(unsigned id,int on){if(route_fail)return 0;return id==355||id==235||id==237||id==210||id==211||(id==429&&!no_alarm)||id==252||id==253||id==310||id==392||id==393;}
+static uint32_t usb_grf[2][49],usb_regs[3][0x300/4];
+static unsigned usb_reads[2];
 static unsigned read32(uintptr_t addr){
+    for(unsigned i=0;i<2;i++){
+        uintptr_t off=addr-(0xfc00c000+i*0x400000);
+        if(off<sizeof usb_regs[i]){usb_reads[i]++;return usb_regs[i][off/4];}
+        off=addr-(0xfd5d0000+i*0x4000);
+        if(off<sizeof usb_grf[i])return usb_grf[i][off/4];
+    }
+    if(addr-0xfcd0c000<sizeof usb_regs[2])return usb_regs[2][(addr-0xfcd0c000)/4];
     if(addr-0xfdee0000<sizeof input)input_reads++;
     if(addr-0xfec00000<sizeof ts)sensor_reads++;
     if(addr-0xfdd90000<sizeof display_regs)video_reads++;
-    if(addr!=0xfc40c120&&addr!=0xfc40c110)return *mock_reg(addr);
-    assert(addr==0xfc40c120||addr==0xfc40c110);
-    return addr==0xfc40c120?ip:role;
+    return *mock_reg(addr);
 }
-#include "drivers/usb/xhci/dwc3.h"
-static void check_hosts(const void *dt){
-    role=0x1000;
-    usb_hosts(dt);
-    assert(!host_count);
-    ip=0x33310000;
-    for(role=0x1800;role<=0x3000;role+=0x800){
-        usb_hosts(dt);
-        assert(!host_count);
-    }
-    role=0x1000;
-    usb_hosts(dt);
-    assert(host_count==1&&hosts[0].bar[0]==0xfc400000);
-    uint32_t iman=0;
-    route_fail=1;
-    assert(!board_usb_irq(0,&iman)&&!usb_host_irq(253));
-    route_fail=0;
-    assert(board_usb_irq(0,&iman)&&!board_usb_irq(0,&iman));
-    assert(!usb_route_irq(1,253,&iman)&&!usb_host_irq(254));
-    assert(usb_host_irq(253)&&!usb_irqs);
-    iman=1;
-    assert(usb_host_irq(253)&&usb_irqs==1&&iman==3);
-    route_fail=1;
-    assert(!board_usb_irq(0,NULL)&&usb_route[0].iman==&iman);
-    route_fail=0;
-    assert(board_usb_irq(0,NULL)&&!usb_host_irq(253)&&!board_usb_irq(1,NULL));
-    puts("PASS DWC3 host selection, role, reset and interrupt binding");
-}
-
 #include "drivers/board/rk3588.h"
+#include "drivers/usb/xhci/dwc3.h"
+#include "usb_test.h"
 #include "drivers/gpu/rk3588_hdmi.h"
 #include "drivers/board/rk3588_thermal.h"
 #include "thermal_test.h"
@@ -442,6 +422,7 @@ int main(int argc,char **argv){
         memset(&rx,0,sizeof rx);
         memset(gpio,0,sizeof gpio);
         arm_count=0;gpio[0x78/4]=0x0101157c;
+        check_hosts(dt);
         check_rtc(dt);
         hdmi_discover(dt);hdmi_start();rx_attach(dt);
         assert(rx.base==0xfdee0000&&rx.phase==RX_OFF);

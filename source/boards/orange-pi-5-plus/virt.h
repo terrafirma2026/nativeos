@@ -8,6 +8,16 @@ static uint32_t virt_pci(unsigned slot,unsigned cls,uint32_t bar){
     *(volatile uint16_t *)(cfg+4)=6;
     return read32(cfg);
 }
+// The second test slot carries either another xHCI or NVMe.
+static unsigned virt_hosts;
+static void virt_usb(void){
+    for(unsigned i=0;i<2;i++)
+        if(virt_pci(i+1,0x0c0330,0x10000000+i*0x1000000))virt_hosts|=1u<<i;
+}
+static int host_ready(const void *dt,int n,uintptr_t base,unsigned irq){
+    return irq>=36&&irq<=37&&(virt_hosts&(1u<<(irq-36)))&&
+           base==0x10000000+(irq-36)*0x1000000&&match(dt,n,"dr_mode","host");
+}
 // The virtual board has SDHCI for both slots. RK3588 uses DesignWare
 // for the socket. Both expose the same installer and volume binding.
 static void virt_cards(unsigned workspace){
@@ -32,7 +42,7 @@ static void virt_status(void){
         if(!s.samples&&!s.job)arm_work(i,JOB_BENCH);
     }
     state[19]=timer_seen?'1':'0';
-    state[25]=usb_seen_irq?'1':'0';
+    state[25]='0'+usb_seen_irq;
     arm_log(state);
     if(nv_irqs)arm_log("NVMe interrupt received\n");
 }

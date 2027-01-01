@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from virt_usb import add_host
 
 image = Path(sys.argv[1]).resolve()
 base = ["qemu-system-aarch64", "-cpu", "cortex-a76", "-m", "256", "-smp", "8",
@@ -42,21 +43,15 @@ with tempfile.TemporaryDirectory() as folder:
     tmp = Path(folder)
     log, tree = tmp/"serial", tmp/"virt.dtb"
     subprocess.run(base+["-M",machine+",dumpdtb="+str(tree)],check=True)
-    fb, usb = "/chosen/framebuffer@48000000", "/usb@10000000"
-    subprocess.run(["fdtput","-c",tree,fb,usb],check=True)
+    fb = "/chosen/framebuffer@48000000"
+    subprocess.run(["fdtput","-c",tree,fb],check=True)
     prop(fb,"compatible","s","simple-framebuffer")
     prop(fb,"reg","x","0","48000000","0","300000")
     for key,value in (("width","1024"),("height","768"),("stride","4096")):
         prop(fb,key,"i",value)
     prop(fb,"format","s","x8r8g8b8")
-    # Map the QEMU PCI BAR as a platform xHCI controller. No DWC3 PHY is emulated.
-    prop(usb,"compatible","s","rockchip,rk3588-dwc3")
-    prop(usb,"dr_mode","s","host")
-    prop(usb,"reg","x","0","10000000","0","10000")
-    prop(usb,"interrupts","x","0","4","4")
     # Boot once without any display or PCI host. The RAM desktop must still start.
     prop(fb,"status","s","disabled")
-    prop(usb,"status","s","disabled")
     with log.open("wb") as out:
         vm = subprocess.Popen(base+["-M",machine,"-kernel",image,"-dtb",tree,"-serial","stdio"],
                               stdin=subprocess.PIPE,stdout=out)
@@ -68,12 +63,13 @@ with tempfile.TemporaryDirectory() as folder:
             vm.terminate()
             vm.wait(timeout=6)
     prop(fb,"status","s","okay")
-    prop(usb,"status","s","okay")
+    add_host(tree,1)
+    add_host(tree,2)
     with log.open("wb") as out, socket.socket(socket.AF_UNIX) as control:
         control.settimeout(8)
         vm = subprocess.Popen(base+["-M",machine,"-kernel",image,"-dtb",tree,"-serial","stdio",
             "-device","qemu-xhci,addr=1,id=host","-device","usb-kbd,bus=host.0,id=kbd",
-            "-device","usb-mouse,bus=host.0,id=mouse","-qmp",f"unix:{tmp}/qmp,server=on,wait=off"],
+            "-device","qemu-xhci,addr=2,id=other","-device","usb-mouse,bus=other.0,id=mouse","-qmp",f"unix:{tmp}/qmp,server=on,wait=off"],
             stdin=subprocess.PIPE,stdout=out)
         try:
             wait_for("Desktop ready")
@@ -89,7 +85,7 @@ with tempfile.TemporaryDirectory() as folder:
             time.sleep(1.2)
             vm.stdin.write(b"\x14")
             vm.stdin.flush()
-            wait_for("CPU 01234567 timer 1 usb 1")
+            wait_for("CPU 01234567 timer 1 usb 3")
             print("PASS eight cores, PSCI, worker SGIs, one-shot timer and UART/USB IRQs")
             desktop = frame()
             assert len(set(desktop))>16
@@ -103,10 +99,14 @@ with tempfile.TemporaryDirectory() as folder:
             print("PASS xHCI keyboard opens Notepad and updates the shared framebuffer")
             qmp("device_del",id="kbd")
             time.sleep(.6)
-            qmp("device_add",driver="usb-kbd",bus="host.0",id="replacement")
+            qmp("device_add",driver="usb-kbd",bus="other.0",id="replacement")
             time.sleep(1.0)
             assert log.read_text().count("USB keyboard ready")>=2,log.read_text()
-            print("PASS USB hot plug")
+            before = frame()
+            qmp("send-key",keys=[{"type":"qcode","data":"b"}])
+            time.sleep(.4)
+            assert frame()!=before
+            print("PASS USB keyboard moved between independent xHCI hosts with both IRQs active")
         finally:
             vm.terminate()
             vm.wait(timeout=6)

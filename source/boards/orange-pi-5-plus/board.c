@@ -49,7 +49,7 @@ static inline void board_dispatch(void){
 #define ARM_IRQ_TRACE virt_irq_trace
 static inline void virt_irq_trace(unsigned id){
     if(id==30)timer_seen=1;
-    if(id==36)usb_seen_irq=1;
+    if(id==36||id==37)usb_seen_irq|=1u<<(id-36);
 }
 #endif
 static inline void board_irq(unsigned id){
@@ -61,7 +61,7 @@ static void board_start(const void *dt){
     if(!rk_discover(dt,&hw))return;
 #ifdef ARM_VIRT_TEST
     uart_start();
-    virt_pci(1,0x0c0330,0x10000000);
+    virt_usb();
     arm_log("NativeOS ARM64 virt test\n");
 #else
     arm_log("NativeOS " BOARD_MODEL " ARM64\n");

@@ -4,6 +4,8 @@ The [USB 2.0 specification](https://www.usb.org/document-library/usb-20-specific
 
 The [host API](host/host.h) and [device API](device/device.h) share [transfer types](transfer.h) and [pipes](pipe.h). Controller-specific code lives in [xhci](xhci) and [device/dwc2.h](device/dwc2.h). Built-in classes cover [HID](classes/hid), [audio](classes/audio) and [storage](classes/storage).
 
+The [RK3588 handoff](xhci/rk3588.h) checks each controller before the [DWC3 driver](xhci/dwc3.h) passes it to xHCI. A dual-role connector can join the same host engine when firmware supplies a powered host. See [Orange Pi USB ports](../../boards/orange-pi-5-plus/README.md#usb-hosts) for requirements. The [installation test](../../boards/orange-pi-5-plus/install_test.py) moves a drive between hosts and checks that NativeOS finds its workspace after restart.
+
 ## Two independent roles
 
 | Role | Controller | Where data goes |

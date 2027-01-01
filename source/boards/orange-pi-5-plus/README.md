@@ -4,7 +4,7 @@ The shared ISO contains an ARM64 image and installer for the RK3588. This is a d
 
 Write the ISO as a raw image to spare USB media. This erases the destination. Select the USB device in U-Boot. The FAT partition contains boot.scr and opi5plus/native.img. The script checks the firmware board filename and passes the firmware device tree to NativeOS. A board without U-Boot script discovery can load the same file at 0x02000000 and use booti with its own Orange Pi 5 Plus control tree. Do not use a different model's device tree.
 
-Live uses RAM storage that clears at shutdown. Use the firmware debug UART (normally serial2 at 1500000 8N1). A visible desktop requires firmware to start a display. Without an active display the desktop runs offscreen. USB requires an enabled DWC3 in host mode with firmware-initialized power, clocks and PHY. No Linux or vendor application runs in Live.
+Live uses RAM storage that clears at shutdown. Use the firmware debug UART (normally serial2 at 1500000 8N1). A visible desktop requires firmware to start a display. Without an active display the desktop runs offscreen. No Linux or vendor application runs in Live.
 
 ## Install to NVMe, eMMC, microSD or USB
 
@@ -20,6 +20,12 @@ For microSD, use an SDHC or SDXC card larger than 2 GiB in the onboard slot. Boo
 For eMMC, use a sector-addressed module larger than 2 GiB with a 512-byte logical sector. U-Boot must initialize the pins and power and load boot.scr from the user area. Erasing the user area also erases any bootloader stored there. The installer excludes hardware boot partitions and RPMB. The [RK3588 driver](../../drivers/storage/sd/rk3588.h) checks power, clocks and reset before the [shared SDHCI driver](../../drivers/storage/sd/sdhci.h) selects the card. NativeOS uses ADMA2, one data line and a 24 MHz clock. It declines a different workspace identifier, an active hardware partition or an enabled card write cache.
 
 For NVMe, use firmware that can load boot.scr from namespace 1 on the onboard x4 slot. The installer accepts disks up to 2 TiB. The [RK3588 PCIe driver](../../drivers/pci/rk3588.h) checks the active link, controller configuration, direct DMA and INTA routing. The [shared NVMe driver](../../drivers/storage/nvme/controller.h) uses the same queue setup, timed waits, completion checks and write ordering as the PC builds. An unrecognized workspace opens a RAM session without formatting the disk.
+
+## USB hosts
+
+Use the fixed USB 3 host for Live media. NativeOS can also use the dual-role USB-C port if firmware has already selected host mode and the PHY reports VBUS. Connect the adapter before boot. NativeOS leaves USB-C negotiation and power switching to firmware.
+
+The [RK3588 driver](../../drivers/usb/xhci/rk3588.h) checks clock gates, reset, power and PHY ownership before probing the controller. Ready hosts use the [shared xHCI engine](../../drivers/usb/xhci/dwc3.h) with independent interrupts and DMA queues. The third controller stays disabled in the supplied board description because PCIe uses its lane. The separate EHCI and OHCI controllers appear in the inventory but cannot transfer data yet.
 
 ## Desktop clock
 
@@ -74,7 +80,7 @@ From source, after preparing the Raspberry Pi toolchain and U-Boot sources, run
     bash boards/orange-pi-5-plus/build.sh
     bash boards/orange-pi-5-plus/test.sh
 
-The first command builds the board payload. The second compiles the Orange Pi device tree from the U-Boot sources and tests discovery, then builds a separate QEMU virt test image in a temporary directory. The test uses eight virtual CPUs, GICv3, PSCI, PL011, an emulated xHCI BAR and a RAM framebuffer. The host tests simulate connector registers, GPIO ownership, named interrupts and framebuffer handoff. The VOP2 tests exercise the DMA allocator and display span writer with simulated scanout registers. QEMU does not emulate the RK3588 SoC. No physical boot has been tested.
+The first command builds the board payload. The second compiles the Orange Pi device tree from the U-Boot sources and tests discovery, then builds a separate QEMU virt test image in a temporary directory. The test uses eight virtual CPUs, GICv3, PSCI, PL011, two xHCI controllers and a RAM framebuffer. It moves a keyboard between hosts and checks both interrupt lines. [Register tests](usb_test.h) exercise the board-specific USB handoff separately. The host tests simulate connector registers, GPIO ownership, named interrupts and framebuffer handoff. The VOP2 tests exercise the DMA allocator and display span writer with simulated scanout registers. QEMU does not emulate the RK3588 SoC. No physical boot has been tested.
 
 Pass the built ISO path to test.sh to exercise disposable NVMe, eMMC, microSD and USB installations, drive exclusion, the installed U-Boot script and file persistence in QEMU. QEMU models both card slots with SDHCI. The [DesignWare simulation](../../tests/storage/dw_mmc_test.c) exercises DMA descriptors, interrupt ordering, removal and failed transfers separately. The test builds a temporary virt U-Boot and replaces the installed payload on a disposable SSD with the virt build. It boots the SSD twice and checks for a real NVMe interrupt. The RK3588 PCIe link, address windows and SMMU state are tested separately with simulated registers.
 

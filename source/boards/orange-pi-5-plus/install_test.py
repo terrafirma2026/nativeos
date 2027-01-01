@@ -1,6 +1,7 @@
 """Boot the packaged ARM installer on QEMU virt. Only temporary disk files are writable."""
 from pathlib import Path
 import os, re, shutil, struct, subprocess, sys, tempfile, time
+from virt_usb import add_host
 
 choices={"--sd":("sd","microSD"),"--emmc":("emmc","eMMC"),"--nvme":("nvme","NVMe")}
 flag=next((k for k in choices if k in sys.argv),None)
@@ -98,16 +99,13 @@ with tempfile.TemporaryDirectory() as folder:
         dt=tmp/"virt.dtb"
         subprocess.run(["qemu-system-aarch64","-M","virt,gic-version=3,highmem=off,dumpdtb="+str(dt),
                         "-cpu","cortex-a76","-m","256M","-smp","8","-display","none","-nic","none"],check=True)
-        node="/usb@10000000"
-        subprocess.run(["fdtput","-c",dt,node],check=True)
-        for prop,kind,fields in [("compatible","s","rockchip,rk3588-dwc3"),("dr_mode","s","host"),
-                                 ("reg","x","0 10000000 0 10000"),("interrupts","x","0 4 4")]:
-            subprocess.run(["fdtput","-t",kind,dt,node,prop,*fields.split()],check=True)
+        add_host(dt,1)
+        if transport=="usb":
+            add_host(dt,2)
         native=["qemu-system-aarch64","-M","virt,gic-version=3,highmem=off","-cpu","cortex-a76",
                 "-m","256M","-smp","8","-display","none","-serial","stdio","-monitor","none","-nic","none",
                 "-kernel",image,"-dtb",dt,"-append",env.decode().strip().split("=",1)[1],
-                "-device","qemu-xhci,addr=1,id=x","-drive",f"if=none,file={target},format=raw,id=disk",
-                *endpoint]
+                "-device","qemu-xhci,addr=1,id=x","-drive",f"if=none,file={target},format=raw,id=disk"]
         # Optional virt firmware exercises installed drive lookup and boot.scr.
         # Substitute only the virt image, keeping the installed selection file.
         firmware=os.getenv("NATIVE_ARM_VIRT_UBOOT")
@@ -121,7 +119,7 @@ with tempfile.TemporaryDirectory() as folder:
             tagged=native[boot]
             bad=tagged[:-1]+("0" if tagged[-1]!="0" else "1")
             for which in ("native.workspace=ram",bad):
-                trial=native.copy()
+                trial=native+endpoint
                 trial[boot]=which
                 with log.open("wb") as out,subprocess.Popen(trial,stdin=subprocess.DEVNULL,stdout=out) as vm:
                     try:
@@ -137,7 +135,14 @@ with tempfile.TemporaryDirectory() as folder:
         trace=tmp/"sdhci.log"
         if card:native+=["-trace",f"enable=sdhci_adma*,file={trace}"]
         for first in (True,False):
-            with log.open("wb") as out,subprocess.Popen(native,stdin=subprocess.PIPE,stdout=out) as vm:
+            devices=endpoint
+            if transport=="usb" and not first:
+                # Move the target to the other controller and leave unrelated media on the first.
+                devices=["-device","qemu-xhci,addr=2,id=y",
+                            "-drive",f"if=none,file={source},format=raw,id=other,readonly=on",
+                            "-device","usb-storage,bus=x.0,drive=other",
+                            "-device","usb-storage,bus=y.0,drive=disk"]
+            with log.open("wb") as out,subprocess.Popen(native+devices,stdin=subprocess.PIPE,stdout=out) as vm:
                 try:
                     wait("Desktop ready",24)
                     if card:assert "SDHCI ADMA2 ready" in log.read_text()
@@ -169,6 +174,7 @@ with tempfile.TemporaryDirectory() as folder:
                 events=trace.read_text()
                 assert "sdhci_adma_loop" in events and "sdhci_adma_transfer_completed" in events
         assert subprocess.check_output(read_file)==b"hello"
-        if firmware:print(f"PASS U-Boot {label} startup")
+        if transport=="usb":print("PASS USB workspace followed the drive to a second host")
+        elif firmware:print(f"PASS U-Boot {label} startup")
         if nvme:print("PASS NVMe IRQ")
         print("PASS NativeOS saved from Notepad and remounted the installed disk after restart")
