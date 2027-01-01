@@ -79,16 +79,21 @@ mkdir "$iso/licenses/pi4"
 cp "$ub/COPYING" "$ub/.config" boot/arm64/host.sh "$pi4"/{prepare.sh,menu.cmd} "$orange/boot.cmd" "$iso/licenses/pi4/"
 awk '/^P:/{name=substr($0,3)} /^V:/{print name "-" substr($0,3)}' "$arm/lib/apk/db/installed" >"$iso/licenses/pi4/alpine-packages.txt"
 basename "$rk"/lib/modules/*-lts >"$iso/licenses/pi4/arm-kernel.txt"
-mkfs.fat -C --invariant -F32 -s 1 "$iso/esp.img" 122880 >/dev/null
-mcopy -si "$iso/esp.img" "$iso/EFI" ::/
-echo native.workspace=ram >"$tmp/pi-boot/cmdline.txt"
-mcopy -si "$iso/esp.img" "$tmp"/pi-boot/* ::/
-mcopy -oi "$iso/esp.img" "$tmp"/{menu.bin,native.scr,config.txt} "$out/pi"/host.{img,cpio} ::/
-# Existing RK3588 U-Boot reads this script and the Live image from the shared ESP.
-mmd -i "$iso/esp.img" ::/opi5plus
-mcopy -i "$iso/esp.img" "$out/opi5plus"/{native.img,install.img} "$orange/README.md" ::/opi5plus/
-mcopy -i "$iso/esp.img" "$rk/boot/dtbs-lts/rockchip/rk3588-orangepi-5-plus.dtb" ::/opi5plus/board.dtb
-mcopy -i "$iso/esp.img" "$out/opi5plus/boot.scr" ::/
+# Stage after packing the installer, which needs the original Pi configuration.
+esp="$tmp/pi-boot"
+echo native.workspace=ram >"$esp/cmdline.txt"
+cp -r "$iso/EFI" "$esp/"
+cp "$tmp"/{menu.bin,native.scr,config.txt} "$out/pi"/host.{img,cpio} "$out/opi5plus/boot.scr" "$esp/"
+mkdir "$esp/opi5plus"
+cp "$out/opi5plus"/{native.img,install.img} "$orange/README.md" "$esp/opi5plus/"
+cp "$rk/boot/dtbs-lts/rockchip/rk3588-orangepi-5-plus.dtb" "$esp/opi5plus/board.dtb"
+# Two FATs at 512 bytes per cluster need ~1.6%. Allow 2%, keep 4 MiB
+# free and round up to 4 MiB. Stay above the FAT32 cluster minimum.
+read -r kib _ < <(du -sk --apparent-size "$esp")
+kib=$(( (kib + kib/50 + 4096 + 4095) / 4096 * 4096 ))
+if ((kib < 65536)); then kib=65536; fi
+mkfs.fat -C --invariant -F32 -s 1 "$iso/esp.img" "$kib" >/dev/null
+mcopy -si "$iso/esp.img" "$esp"/* ::/
 bash media/debug/build.sh "$iso" "$system" "$loader"
 host_entry(){
     cat >>"$conf" <<EOF

@@ -72,7 +72,7 @@ def run(tmp, card, expect, hid=None, extended=False, disk=None, ports=None,boot=
                 if "Desktop ready" in data:break
                 time.sleep(.1)
             print(data)
-            assert expect in data and "Desktop ready" in data and "offscreen" not in data
+            assert expect in data and "Desktop ready" in data and "Offscreen desktop" not in data
             def wait_for(phrase,count=1):
                 for _ in range(120):
                     if log.read_text().count(phrase)>=count:return

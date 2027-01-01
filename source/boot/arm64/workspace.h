@@ -117,5 +117,13 @@ static void open_workspace(const BoardStorage *board){
         wanted=NULL;
         arm_log("USB workspace unavailable, using RAM\n");
     }
-    arm_log(live_mount(ram)?"RAM workspace ready\n":"Workspace unavailable\n");
+    // Persistent mounts return above. Only Live and missing disks need a RAM volume.
+    uint8_t *ram=(void *)(uintptr_t)pages_get(LIVE_SECTORS/8,0);
+    if(ram){
+        memset(ram,0,LIVE_SECTORS*512);
+        if(live_mount(ram)){arm_log("RAM workspace ready\n");return;}
+        live_ram=NULL;
+        pages_put((uintptr_t)ram);
+    }
+    arm_log("Workspace unavailable\n");
 }

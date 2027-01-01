@@ -111,9 +111,8 @@ static void rtl_disable(RtlPort *p){
     p->irq=0;p->due=0;p->mbps=0;
     __atomic_store_n(&p->event,0,__ATOMIC_RELEASE);
 }
-static void rtl_step(void){
+static void rtl_step(uint64_t now){
     if(!net.count||!net.allocate)return;
-    uint64_t now=arm_ticks();
     if(!rtl_pending()&&rtl_deadline(net.due?net.due:UINT64_MAX)>now)return;
     unsigned events=0;
     for(unsigned i=0;i<net.count;i++){

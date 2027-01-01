@@ -37,9 +37,7 @@ static Display framebuffer(void){
         if(fb>=0x4000000&&fb+mail[29]<=0x40000000)
             return (Display){(uint32_t *)fb,mail[5],mail[6],mail[33]/4,mail[24]==1};
     }
-    arm_log("No framebuffer, using offscreen desktop\n");
-    static uint32_t headless[1024*768];
-    return (Display){headless,1024,768,1024,0};
+    return (Display){0};
 }
 // Firmware and the board description must both grant the channel.
 volatile uint32_t *pi_display_channel(void){

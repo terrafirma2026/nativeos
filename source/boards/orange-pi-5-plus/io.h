@@ -36,14 +36,7 @@ static const char *board_csf_command(int job){
 }
 static void board_io_start(void){
     board_video(&screen,dma_pages);
-    int visible=screen.pixels!=NULL;
-    if(!visible){
-        uint32_t *ram=(uint32_t *)(uintptr_t)pages_get(1024*768/1024,0);
-        if(!ram)stop("No display memory");
-        screen=(Display){ram,1024,768,1024,0};
-        arm_log("Offscreen desktop\n");
-    }
-    arm_surfaces(visible);
+    arm_surfaces(arm_screen());
     board_net_start(dma_pages);
     usb_online(hosts,host_count?hosts:NULL,host_first);
 }

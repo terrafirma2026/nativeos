@@ -87,12 +87,12 @@ static void *allocate(uint32_t key,unsigned n){
 static void signal_port(unsigned i,unsigned bits){
     regs[i][15]|=bits;
     assert(rtl_irq(i?282:277)&&!regs[i][15]&&rtl_pending());
-    rtl_step();
+    rtl_step(now);
 }
 static void finish(unsigned i){
     regs[i][0x34/4]=0;
     now+=10;
-    rtl_step();
+    rtl_step(now);
 }
 static void packet(unsigned n){
     ring->r[rd].flags=SINGLE|(n+4);
@@ -187,8 +187,8 @@ static void indirect_test(void){
         for(unsigned steps=0;p->due;steps++){
             assert(steps<=16&&!used);
             unsigned reads=model[0].reads;
-            now=p->due-1;rtl_step();assert(model[0].reads==reads);
-            now++;rtl_step();assert(model[0].reads<=reads+1);
+            now=p->due-1;rtl_step(now);assert(model[0].reads==reads);
+            now++;rtl_step(now);assert(model[0].reads<=reads+1);
         }
         assert(model[0].reads==model[0].commands&&!model[0].ready&&!used);
         if(fail){
@@ -224,7 +224,7 @@ static void indirect_test(void){
     board_net_start(allocate);
     for(unsigned steps=0;net.ports[1].due;steps++){
         assert(steps<=16);
-        now=rtl_deadline(UINT64_MAX);rtl_step();
+        now=rtl_deadline(UINT64_MAX);rtl_step(now);
     }
     assert(!net.ports[0].irq&&net.ports[1].prepared&&model[1].phy[0xa408/2]==0x4181);
     memset(&net,0,sizeof net);
@@ -242,19 +242,19 @@ int main(void){
     }
     assert(!rtl_irq(37)&&rtl_deadline(2000)==11);
     board_net_start(allocate);
-    rtl_step();
+    rtl_step(now);
     assert(!used&&!speed);
     regs[1][0x34/4]=0;
     finish(0);
     for(unsigned i=0;i<16;i++){
         uint64_t due=rtl_deadline(UINT64_MAX);
         assert(!used&&due==now+(i==1?100:1));
-        now=due;rtl_step();
+        now=due;rtl_step(now);
     }
     assert(!used&&!speed&&rtl_deadline(UINT64_MAX)==UINT64_MAX);
     assert(model[0].commands==16&&model[1].commands==16);
     regs[0][0x6c/4]=1026;
-    rtl_step();assert(!used); // no polling, even with LinkStatus set
+    rtl_step(now);assert(!used); // no polling, even with LinkStatus set
     signal_port(0,RTL_LINK);
     assert(speed==2500&&wired.phase==NET_OFFER&&mac[0]==2&&used==1);
     assert(R32(0x40)==0x03000780&&R32(0x44)==0x40000f0a);
@@ -285,7 +285,7 @@ int main(void){
     assert(swaps==NR+1&&rd==3&&!rx_held);
     for(unsigned j=0;j<33;j++)ring->r[(rd+j)%NR].flags=SINGLE|3;
     signal_port(0,1);assert(dropped==32&&rtl_pending());
-    rtl_step();assert(dropped==33&&!rtl_pending());
+    rtl_step(now);assert(dropped==33&&!rtl_pending());
     regs[0][0x6c/4]=0;
     signal_port(0,RTL_LINK);
     assert(!ip&&speed==1000&&mac[0]==4&&used==2&&ring==areas+1);
@@ -296,7 +296,7 @@ int main(void){
     assert(speed==1000);
     signal_port(1,RTL_FAULT);
     assert(speed==100&&used==2&&ring==areas);
-    now+=10;rtl_step();assert(!net.ports[1].irq&&!arm_device[5].driver);
+    now+=10;rtl_step(now);assert(!net.ports[1].irq&&!arm_device[5].driver);
     regs[0][0x6c/4]=0;
     signal_port(0,RTL_LINK);
     finish(0);

@@ -47,16 +47,21 @@ static inline uint64_t board_deadline(uint64_t due){
     if(mali.due&&mali.due<due)due=mali.due;
     return hdmi_deadline(arm_net_deadline(rtl_deadline(due)));
 }
+static inline int expired(uint64_t due,uint64_t now){return due&&due<=now;}
 static inline void board_dispatch(void){
-    if(d3_pending()||d3.due)d3_service();
+    // One time sample selects work. An IRQ always wins over a future deadline.
+    uint64_t now=arm_ticks();
+    if(d3_pending()||expired(d3.due,now))d3_service();
     if(ir_pending())ir_dispatch();
-    rtl_step();
+    rtl_step(now);
     if(thermal.pending)thermal_dispatch();
-    if(mali.due)mali_service();
-    if(sar.due)sar_start();
-    if(sense_due)rk_sense_step();
-    hdmi_service();
-    if(au.due)audio_step(); // Consume cable changes before finishing a period.
+    if(mali.event||expired(mali.due,now))mali_service();
+    if(expired(sar.due,now))sar_start();
+    if(expired(sense_due,now))rk_sense_step();
+    // Cable loss can cancel scanout and HDMI audio before debounce expires.
+    int video=hdmi_pending()||hdmi_deadline(UINT64_MAX)<=now;
+    if(video||(hdmi_due&&vop.due))hdmi_service();
+    if(au.due&&(audio_pending()||au.due<=now||(audio_hdmi()&&(video||hdmi_due))))audio_step();
 }
 #include "drivers/board/arm_serial.h"
 

@@ -27,6 +27,17 @@ void arm_dma_free(void *p){pages_put((uintptr_t)p);}
 typedef struct {unsigned line;} IntxSource;
 volatile uint64_t usb_irqs;
 #include "filesystem/disk.h"
+// Both boards can boot without a scanout. Allocate the offscreen surface only then.
+static int arm_screen(void){
+    if(screen.pixels)return 1;
+    enum { W=1024,H=768 };
+    uint32_t *ram=(void *)(uintptr_t)pages_get(W*H/1024,0);
+    if(!ram)stop("No display memory");
+    memset(ram,0,W*H*4);
+    screen=(Display){ram,W,H,W,0};
+    arm_log("Offscreen desktop\n");
+    return 0;
+}
 #include "io.h"
 static int probe_step_arm(void *ctx,Engine *turn){
     uint64_t end=*(uint64_t *)ctx;

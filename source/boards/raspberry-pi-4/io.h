@@ -30,5 +30,5 @@ static int usb_irq_stop(Device *d,unsigned *mode,IntxSource *pin){
 #include "drivers/gpu/bcm2711.h"
 static void board_io_start(void){
     if(pi_host.cfg)usb_online(&pi_host.endpoint,&pi_host.endpoint,pi_host.index);
-    bcm_start();
+    if(arm_screen())bcm_start();
 }

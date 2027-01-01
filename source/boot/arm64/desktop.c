@@ -22,7 +22,10 @@ void device_turn(void);
 #define LIFE_NOW() arm_ticks()
 #include "core/lifecycle.h"
 #include "core/memory/pages.h"
+// Mirror the desktop's GCC size policy without changing driver or NEON flags.
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
 #include "ui/desktop/desktop.h"
+#pragma clang attribute pop
 #include "ui/adapters/framebuffer.h"
 #ifdef USB_WORKSPACE
 static int is_workspace(unsigned);
@@ -131,7 +134,6 @@ void arm_pointer(int x,int y,int buttons,int wheel){
 }
 void arm_key(unsigned key,unsigned mods){desktop_key(key,mods);}
 void device_turn(void){arm_events();}
-static uint8_t ram[LIVE_SECTORS*512] __attribute__((aligned(4096)));
 #include "workspace.h"
 extern int ws_ready(void);
 enum { MAX_DEVICES=128 };
