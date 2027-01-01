@@ -1,5 +1,5 @@
 #pragma once
-typedef struct {unsigned workspace;const char *usb_id;} BoardStorage;
+#define BOARD_SD_WORKSPACE
 #include "platform/types.h"
 #include "drivers/pci/device.h"
 #define ARM_DEVICES 24

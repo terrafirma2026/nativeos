@@ -18,7 +18,8 @@ import release
 from resize import MIB, Refused, require, tool
 
 CMD = Path("/proc/cmdline").read_text().split()
-PI = "native_fw=PI4" in CMD
+ORANGE = "native_fw=OPI5PLUS" in CMD
+ARM = ORANGE or "native_fw=PI4" in CMD
 BIOS = "native_fw=BIOS" in CMD
 ROOT = Path("/mnt")
 BOOT = ROOT / "boot"
@@ -28,7 +29,7 @@ ESP = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
 SYSTEM = Path("/system")
 PAYLOAD = SYSTEM / "boot"
 EFI_FILE = "BOOTIA32.EFI" if struct.calcsize("P") == 4 else "BOOTX64.EFI"
-if not PI:
+if not ARM:
     lib = c.CDLL("/install/plan.so")
     for fn in (lib.scan, lib.select_gap, lib.boot_gap, lib.edit, lib.commit_plan):
         fn.restype = c.c_char_p
@@ -106,7 +107,7 @@ def number(prompt, maximum=None, default=None, all_space=False):
 
 def partition_size(sector, capacity, erase=False):
     unit = MIB // sector
-    minimum = 128 if PI else 64 if sector == 512 else 66560//unit
+    minimum = 128 if ARM else 64 if sector == 512 else 66560//unit
     maximum = min(capacity, 0xffffffff)//unit
     require(minimum <= maximum, "Too little space for NativeOS.")
     fits = capacity <= 0xffffffff
@@ -186,8 +187,15 @@ def disks(installing=False):
     for dev in sorted(Path("/sys/block").iterdir()):
         path = "/dev/" + dev.name
         try:
-            info, parts = r.hardware(path, pi=PI)
-            if PI:
+            info, parts = r.hardware(path, pi=ARM)
+            if ARM:
+                if ORANGE:
+                    # Native mounts USB storage through xHCI. Linux also exposes
+                    # EHCI/OHCI drives, which would lose the workspace at reboot.
+                    route=Path("/sys/dev/block",info["maj:min"]).resolve()
+                    if info["transport"]!="usb" or not any((p/"driver").resolve().name in
+                        ("xhci-hcd","xhci_hcd","xhci-pci") for p in route.parents):
+                        continue
                 if info["size"] > 1<<41 or (info["transport"]=="usb" and info["size"]==1<<41):
                     continue  # READ(10) and the native capacity probe use 32-bit LBAs.
                 if info["size"] >= 256*MIB and b"CD001" not in r.read(path,32768,8):
@@ -425,12 +433,12 @@ def erase_install(target):
     info, parts, _, ns = target
     path, sector = info["path"], info["sector"]
     unit = MIB // sector
-    first = 65*unit if PI else unit
-    tail = 0 if PI else 1 + 16384//sector
+    first = 65*unit if ARM else unit
+    tail = 0 if ARM else 1 + 16384//sector
     capacity = info["size"]//sector - first - tail
     say("Erase all partitions and files on the selected drive.")
-    if PI:
-        say("The Pi boot partition uses 64 MiB. Choose the size for your files.")
+    if ARM:
+        say("The boot partition uses 64 MiB. Choose the size for your files.")
     count = partition_size(sector, capacity, erase=True)
     heading("Review   /   Erase and install")
     say(drive_label(info))
@@ -439,10 +447,10 @@ def erase_install(target):
         f"NativeOS   {count//unit} MiB   LBA {first} to {first+count-1}\n" +
         (f"Unallocated   {free*sector//1024} KiB" if free else "Using all available space."))
     confirm("ERASE")
-    if PI:
+    if ARM:
         from pi import install as install_pi
-        install_pi(info, parts, count)
-        say("Pi installation complete. Remove the Live media before restarting.")
+        install_pi(info, parts, count, orange=ORANGE)
+        say(("Orange Pi 5 Plus" if ORANGE else "Pi")+" installation complete. Remove the Live media before restarting.")
         return
     guid = uuid.uuid4()
     bios = ["-n", f"2:{tail+1}:{first-1}", "-t", "2:ef02"] if BIOS else []
@@ -761,7 +769,7 @@ def run(action):
             recheck(target)
             partition(target, f)
         return
-    shared = not PI and (BIOS or not info["mbr"])
+    shared = not ARM and (BIOS or not info["mbr"])
     say("\nStorage options   /   [esc] Cancel")
     if shared:
         say("[k] Keep existing partitions and choose space")
@@ -779,7 +787,7 @@ def run(action):
 
 def main():
     global incoming
-    if not PI:
+    if not ARM:
         require(BIOS or "native_fw=UEFI" in CMD, "Unknown firmware.")
         require(graphics or Path("/sys/class/graphics/fb0").exists(), "No visible installer display.")
         if "lm" not in Path("/proc/cpuinfo").read_text().split():
@@ -788,9 +796,11 @@ def main():
                     "i686 disk access requires a local APIC and direct DMA. Use Live on this machine.")
         incoming = version(PAYLOAD, optional=True)
     heading("Install and maintenance")
-    say("Install and maintenance   /   " + ("Pi 4" if PI else "BIOS" if BIOS else "UEFI"))
+    say("Install and maintenance   /   " + ("Orange Pi 5 Plus" if ORANGE else "Pi 4" if ARM else "BIOS" if BIOS else "UEFI"))
+    if ORANGE:
+        say("Use a separate USB drive on the USB 3 host. Keep the existing U-Boot firmware.")
     say("[d] Install to drive")
-    if not PI:
+    if not ARM:
         say("[p] Manage partitions")
         if not BIOS:
             say("[i] Install to prepared partition     [e] Register UEFI entry")
@@ -800,7 +810,7 @@ def main():
         action = key().upper()
     except Cancel:
         return
-    require(action in ("D" if PI else "DPAR" if BIOS else "DPIEAR"), "Unknown selection.")
+    require(action in ("D" if ARM else "DPAR" if BIOS else "DPIEAR"), "Unknown selection.")
     require(action != "A" or incoming[0], "No valid signed system release.")
     while True:
         try:
@@ -818,12 +828,12 @@ def main():
 
 
 if __name__ == "__main__":
-    port = "ttyAMA0" if PI else "ttyS0"
+    port = "ttyS2" if ORANGE else "ttyAMA0" if ARM else "ttyS0"
     serial = open("/dev/"+port, "w") if port in Path("/proc/consoles").read_text() and os.ttyname(0)!="/dev/"+port else None
     original = termios.tcgetattr(0)
     try:
         tty.setcbreak(0)
-        graphics = not PI and lib.view_open()
+        graphics = not ARM and lib.view_open()
         if serial and graphics:
             print("NativeOS installer framebuffer", file=serial, flush=True)
         current = termios.tcgetattr(0)
@@ -838,6 +848,6 @@ if __name__ == "__main__":
             if ch.lower() == "r":
                 break
     finally:
-        if not PI:
+        if not ARM:
             lib.view_close()
         termios.tcsetattr(0, termios.TCSANOW, original)

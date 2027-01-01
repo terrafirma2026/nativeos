@@ -11,7 +11,7 @@
   <link rel="canonical" href="https://terrafirma2026.github.io/nativeos/">
   <meta property="og:type" content="website">
   <meta property="og:title" content="NativeOS — A bare-metal desktop for PCs and ARM64">
-  <meta property="og:description" content="Try Live, Debug or Install on x86 PCs and Raspberry Pi 4. Explore the Orange Pi 5 Plus Live port.">
+  <meta property="og:description" content="Try Live, Debug or Install on x86 PCs and Raspberry Pi 4. Run Live or install to USB on Orange Pi 5 Plus.">
   <meta property="og:url" content="https://terrafirma2026.github.io/nativeos/">
   <meta property="og:image" content="https://terrafirma2026.github.io/nativeos/assets/task-manager.webp">
   <meta property="og:image:alt" content="Task Manager showing open apps on the NativeOS desktop">
@@ -60,7 +60,7 @@
         <div class="intro">
           <p class="eyebrow version">Bare metal &nbsp; / &nbsp; x86 + ARM64</p>
           <h1 id="headline">PC and ARM.<br>One desktop<span>.</span></h1>
-          <p class="lead">One desktop for x86 PCs and ARM64 boards. The same ISO carries the PC builds, Raspberry Pi 4 and an Orange Pi 5 Plus Live image.</p>
+          <p class="lead">One desktop for x86 PCs and ARM64 boards. One ISO boots PCs, Raspberry Pi 4 and Orange Pi 5 Plus.</p>
           <div class="actions">
             <a class="button" href="#desktop">Explore the desktop <svg><use href="#arrow"/></svg></a>
             <button id="watch"><svg><use href="#play"/></svg>Watch PC boot</button>
@@ -106,7 +106,7 @@
         <p id="arm" class="eyebrow">ARM64 &nbsp; / &nbsp; Board support</p>
         <h2 id="pi-title">NativeOS on ARM.</h2>
         <p><strong>Raspberry Pi 4 Model B</strong> runs Live, Debug and Install. Start from microSD or USB and open Files, Notepad or Task Manager. Install to a second drive to keep your work.</p>
-        <p><strong>Orange Pi 5 Plus</strong> has a Live build for the RK3588. It uses existing U-Boot and a RAM workspace. The desktop runs in QEMU on virtual ARM hardware. Physical boot is untested.</p>
+        <p><strong>Orange Pi 5 Plus</strong> uses the board’s existing U-Boot. Try Live in RAM or <a href="install.html#orange">install to a USB drive</a> to keep your files. The installer and desktop have run on virtual ARM hardware. Physical boot is untested.</p>
         <a class="guide-link" href="install.html#arm">See ARM64 requirements <svg><use href="#out"/></svg></a>
       </div>
       <figure>
@@ -155,7 +155,7 @@
         <h2 id="hardware-title">One ISO, two platforms.</h2>
         <p>Choose <strong>Live</strong> to try the desktop in RAM. <strong>Debug</strong> runs it in a virtual machine. <strong>Install</strong> prepares a drive that boots NativeOS directly. Only Debug and Install start Linux.</p>
         <p>On <a href="https://github.com/terrafirma2026/nativeos/tree/main/source/boot/x86/multiboot#hardware-and-input">supported PCs</a>, the bootloader selects the desktop for your CPU, even with 32-bit UEFI. SSH, SFTP and TinyCC require x86-64.</p>
-        <p>The <a href="#arm">Raspberry Pi 4</a> offers the same three modes. Orange Pi 5 Plus currently offers Live only.</p>
+        <p>The <a href="#arm">Raspberry Pi 4</a> offers the same three modes. Orange Pi 5 Plus offers Live and Install.</p>
       </div>
       <div class="specs">
         <h3>PC &nbsp;·&nbsp; i686 and x86-64</h3>
@@ -168,7 +168,7 @@
         <h3>ARM64 boards</h3>
         <dl>
           <div><dt>Pi 4 Model B</dt><dd>Live, Debug and Install</dd></div>
-          <div><dt>Orange Pi 5 Plus</dt><dd>Live with existing U-Boot</dd></div>
+          <div><dt>Orange Pi 5 Plus</dt><dd>Live and USB install with U-Boot</dd></div>
           <div><dt>Pi 4 install target</dt><dd>Separate microSD or USB drive</dd></div>
         </dl>
         <a class="guide-link" href="install.html#arm">ARM64 setup guide <svg><use href="#out"/></svg></a>

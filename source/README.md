@@ -1,12 +1,12 @@
 # NativeOS source map
 
-[NativeOS.iso](boot/x86/multiboot/README.md) uses Limine on BIOS and UEFI. Its [Multiboot2 entry](boot/x86/multiboot/entry.S) starts the [i686 desktop](boot/x86/multiboot/live32.c) or the [x86-64 desktop](boot/x86/multiboot/live64.h). Both use the same [installed volume binding](boot/x86/multiboot/storage.h). The [PC media builder](media/debug/build.sh) packages both x86 Linux hosts. The [Pi host builder](boards/raspberry-pi-4/host.sh) packages the ARM64 tools with the same mode launcher and installer console.
+[NativeOS.iso](boot/x86/multiboot/README.md) uses Limine on BIOS and UEFI. Its [Multiboot2 entry](boot/x86/multiboot/entry.S) starts the [i686 desktop](boot/x86/multiboot/live32.c) or the [x86-64 desktop](boot/x86/multiboot/live64.h). Both use the same [installed volume binding](boot/x86/multiboot/storage.h). The [PC media builder](media/debug/build.sh) packages both x86 Linux hosts. The [ARM host builder](boot/arm64/host.sh) packages the ARM64 tools with the same mode launcher and installer console.
 
 Both PC targets compile the same [storage, USB, audio and network drivers](boot/x86/multiboot/README.md#shared-drivers). The [build script](drivers/build.sh) keeps their object files separate. The [driver engine](drivers/engine.h) probes devices, connects drivers and reports ownership to [Device Manager](ui/adapters/hardware.h).
 
 [Pi 4](boards/raspberry-pi-4/README.md) boots ARM64 from the same FAT partition as the PC UEFI loaders. It shares the desktop, timer queue, I/O tasks, xHCI and USB device binding with the PC builds. The [single-core desktop adapter](ui/adapters/foreground.h) serves Pi 4 and i686. ARM64 uses its own board discovery and interrupt controller.
 
-[Orange Pi 5 Plus](boards/orange-pi-5-plus/README.md) uses the same ARM64 desktop, allocator and xHCI engine. Its [board port](boards/orange-pi-5-plus/board.c) selects GICv3 and PSCI. It currently targets Live boot with existing U-Boot.
+[Orange Pi 5 Plus](boards/orange-pi-5-plus/README.md) uses the same ARM64 desktop, allocator and xHCI engine. Its [board port](boards/orange-pi-5-plus/board.c) selects GICv3 and PSCI. Live and installed modes boot through existing U-Boot. Both ARM boards share the [workspace driver](boot/arm64/workspace.h).
 
 ## Adding a built-in driver
 

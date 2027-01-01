@@ -1,0 +1,114 @@
+"""Boot the packaged ARM installer on QEMU virt. Only temporary disk files are writable."""
+from pathlib import Path
+import re, shutil, struct, subprocess, sys, tempfile, time
+
+whole="--all" in sys.argv
+if whole:sys.argv.remove("--all")
+size=191 if whole else 160
+iso=Path(sys.argv[1]).resolve()
+with iso.open("rb") as f:
+    mbr=f.read(512)
+esp=f"{iso}@@{struct.unpack_from('<I',mbr,470)[0]*512}"
+def wait(text,seconds=55):
+    end=time.monotonic()+seconds
+    while time.monotonic()<end:
+        if text in log.read_text(errors="replace"):
+            return
+        if vm.poll() is not None:
+            break
+        time.sleep(.1)
+    raise AssertionError(text+" missing:\n"+log.read_text(errors="replace")[-1400:])
+
+with tempfile.TemporaryDirectory() as folder:
+    tmp=Path(folder)
+    log=tmp/"console"
+    for file in ("opi5plus/install.img","host.cpio"):
+        subprocess.run(["mcopy","-i",esp,"::/"+file,tmp],check=True)
+    # The source appears as a writable USB drive large enough for installation.
+    # Only the separate target may appear in the list.
+    source=tmp/"source.img"
+    shutil.copyfile(iso,source)
+    with source.open("r+b") as f:f.truncate(512<<20)
+    target=tmp/"target.img"
+    with target.open("xb") as f:
+        f.truncate(256<<20)
+    cmd=["qemu-system-aarch64","-M","virt,gic-version=3","-cpu","cortex-a76","-m","1G","-smp","4",
+         "-display","none","-serial","stdio","-monitor","none","-nic","none","-no-reboot",
+         "-kernel",tmp/"install.img","-initrd",tmp/"host.cpio",
+         "-append","quiet console=ttyAMA0,115200 native_mode=install native_fw=OPI5PLUS native_serial",
+         "-device","qemu-xhci,id=x","-drive",f"if=none,file={target},format=raw,id=disk",
+         "-device","usb-storage,bus=x.0,drive=disk",
+         "-drive",f"if=none,file={source},format=raw,id=live",
+         "-device","usb-storage,bus=x.0,drive=live"]
+    with log.open("wb") as out,subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=out) as vm:
+        try:
+            for prompt,keys in [("Install to drive","d"),("Attached drives","1"),
+                                ("[f] Erase drive","f"),("Size in MiB","a" if whole else "160\r"),("Type ERASE","erase")]:
+                wait(prompt)
+                if prompt=="Attached drives":
+                    rows=log.read_text(errors="replace").split(prompt)[0]
+                    assert "256 MiB" in rows and "512 MiB" not in rows,rows[-800:]
+                vm.stdin.write(keys.encode())
+                vm.stdin.flush()
+            wait("Orange Pi 5 Plus installation complete")
+            wait("Press r to restart")
+        finally:
+            vm.terminate()
+            vm.wait(timeout=8)
+    with target.open("rb") as f:
+        b=f.read(512)
+    ident=b[400:416].decode()
+    assert re.fullmatch("[0-9a-f]{16}",ident)
+    assert struct.unpack_from("<II",b,470)==(65*2048,size*2048)
+    system=f"{target}@@{1<<20}"
+    data=f"{target}@@{65<<20}"
+    env=subprocess.check_output(["mtype","-i",system,"::opi5plus/workspace.env"])
+    assert env.strip()==f"bootargs=native.workspace=usb-{ident}".encode()
+    for path in ("boot.scr","opi5plus/native.img"):
+        subprocess.run(["mdir","-i",system,"::"+path],check=True,stdout=subprocess.DEVNULL)
+    subprocess.run(["mdir","-i",data,"::workspace"],check=True,stdout=subprocess.DEVNULL)
+    print(f"PASS Orange Pi USB installer, Live media excluded, {size} MiB workspace")
+
+    subprocess.run([sys.executable,"-B",Path(__file__).parents[1]/"raspberry-pi-4/menu_test.py",
+                    iso,"arm-handoff",target],check=True)
+    if len(sys.argv)>2:
+        # Only the load address, UART and emulated buses differ on Arm virt.
+        image=Path(sys.argv[2]).resolve()
+        dt=tmp/"virt.dtb"
+        subprocess.run(["qemu-system-aarch64","-M","virt,gic-version=3,highmem=off,dumpdtb="+str(dt),
+                        "-cpu","cortex-a76","-m","256M","-smp","8","-display","none","-nic","none"],check=True)
+        node="/usb@10000000"
+        subprocess.run(["fdtput","-c",dt,node],check=True)
+        for prop,kind,fields in [("compatible","s","rockchip,rk3588-dwc3"),("dr_mode","s","host"),
+                                 ("reg","x","0 10000000 0 10000"),("interrupts","x","0 4 4")]:
+            subprocess.run(["fdtput","-t",kind,dt,node,prop,*fields.split()],check=True)
+        native=["qemu-system-aarch64","-M","virt,gic-version=3,highmem=off","-cpu","cortex-a76",
+                "-m","256M","-smp","8","-display","none","-serial","stdio","-monitor","none","-nic","none",
+                "-kernel",image,"-dtb",dt,"-append",env.decode().strip().split("=",1)[1],
+                "-device","qemu-xhci,addr=1,id=x","-drive",f"if=none,file={target},format=raw,id=disk",
+                "-device","usb-storage,bus=x.0,drive=disk"]
+        read_file=["mtype","-i",data,"::workspace/Documents/Untitled.txt"]
+        for first in (True,False):
+            with log.open("wb") as out,subprocess.Popen(native,stdin=subprocess.PIPE,stdout=out) as vm:
+                try:
+                    wait("Desktop ready",24)
+                    assert "USB workspace ready" in log.read_text(),log.read_text()
+                    if first:
+                        for keys in (b"\x07",b"hello",b"\x13",b"\r"):
+                            vm.stdin.write(keys)
+                            vm.stdin.flush()
+                            time.sleep(.6)
+                        # Let the async save actually reach the backing file before
+                        # simulating power loss, even when several VMs share a host.
+                        end=time.monotonic()+20
+                        while time.monotonic()<end:
+                            saved=subprocess.run(read_file,capture_output=True)
+                            if saved.returncode==0 and saved.stdout==b"hello":break
+                            time.sleep(.2)
+                        else:
+                            raise AssertionError((log.read_text(),saved.stderr,saved.stdout))
+                finally:
+                    vm.terminate()
+                    vm.wait(timeout=8)
+        assert subprocess.check_output(read_file)==b"hello"
+        print("PASS NativeOS saved from Notepad and remounted the installed USB disk after restart")

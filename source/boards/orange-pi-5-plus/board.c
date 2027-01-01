@@ -53,6 +53,8 @@ static void board_start(const void *dt){
 #else
     arm_log("NativeOS " BOARD_MODEL " ARM64\n");
 #endif
+    char usb_id[16];
+    unsigned workspace=tree_workspace(dt,usb_id);
     hw.fb=simplefb(dt);
     device("Interrupt controller",hw.gic,0x080000,0,"GICv3");
     device("Serial console",hw.uart,0x070000,hw.irq,"UART");
@@ -68,6 +70,6 @@ static void board_start(const void *dt){
     unsigned mask=start_cores();
     if(hw.fb.pixels)device("Framebuffer",(uintptr_t)hw.fb.pixels,0x030000,0,"SimpleFB");
     __asm__ volatile("dsb sy; msr daifclr,#2; isb":::"memory");
-    ArmBoard board={hw.fb,hw.ram,mask,{1}};
+    ArmBoard board={hw.fb,hw.ram,mask,{workspace,usb_id}};
     arm_desktop(&board);
 }

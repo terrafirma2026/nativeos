@@ -98,3 +98,32 @@ static inline int match(const void *dt,int node,const char *name,const char *val
     const char *s=fdt_getprop(dt,node,name,&n);
     return s&&n==strlen(value)+1&&!memcmp(s,value,n);
 }
+// Live never claims a workspace left attached from a previous installation.
+static inline unsigned tree_workspace(const void *dt,char usb_id[16]){
+    int chosen=fdt_path_offset(dt,"/chosen"),length;
+    const char *cmd=chosen<0?NULL:fdt_getprop(dt,chosen,"bootargs",&length);
+    const char key[]="native.workspace=";
+    unsigned workspace=0;
+    while(cmd&&length>1){
+        int n=0;
+        while(n<length&&cmd[n]&&cmd[n]!=' ')n++;
+        if(n>=length)break;
+        if(n>=sizeof key-1&&!memcmp(cmd,key,sizeof key-1)){
+            const char *v=cmd+sizeof key-1;
+            if(workspace){workspace=0;break;}
+            if(n==sizeof key+1&&!memcmp(v,"sd",2))workspace=1;
+            else if(n==sizeof key+19&&!memcmp(v,"usb-",4)){
+                workspace=2;
+                memcpy(usb_id,v+4,16);
+                for(unsigned j=0;j<16;j++){
+                    char c=usb_id[j];
+                    if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))workspace=0;
+                }
+                if(!workspace)break;
+            }else break;
+        }
+        if(!cmd[n])break;
+        cmd+=n+1;length-=n+1;
+    }
+    return workspace;
+}

@@ -11,12 +11,14 @@ from resize import MIB, fat_cluster, hardware, require, tool
 DATA = 65 * MIB
 
 
-def publish(f, boot, transport, sectors):
+def publish(f, boot, transport, sectors, *, orange=False):
     size = f.seek(0, os.SEEK_END)
     require(128*MIB <= sectors*512 <= size-DATA and size <= 1 << 41,
             "Workspace outside the Pi drive.")
-    require(transport in ("usb", "sd") and (boot/"config.txt").is_file() and
-            (boot/"kernel8.img").is_file(), "Missing Pi boot files or invalid drive.")
+    files = ("boot.scr", "opi5plus/native.img") if orange else ("config.txt", "kernel8.img")
+    require(transport=="usb" or (transport=="sd" and not orange), "Unsupported installation drive.")
+    require(all((boot/name).is_file() and (boot/name).stat().st_size for name in files),
+            "Missing board boot files.")
 
     # Two primary FAT32 LBA partitions. Publish the MBR last.
     mbr = bytearray(512)
@@ -56,7 +58,10 @@ def publish(f, boot, transport, sectors):
 
     system = format_at(first, data-first, "NATIVEBOOT")
     tool("mcopy", "-si", system, *sorted(boot.iterdir()), "::/")
-    tool("mcopy", "-i", system, "-", "::cmdline.txt", stdin=f"native.workspace={workspace}\n")
+    name = "opi5plus/workspace.env" if orange else "cmdline.txt"
+    args = ("bootargs=" if orange else "") + f"native.workspace={workspace}\n"
+    tool("mcopy", "-i", system, "-", "::"+name, stdin=args)
+    require(tool("mtype", "-i", system, "::"+name).strip()==args.strip(), "Workspace selection missing.")
     volume = format_at(data, sectors, "NATIVEPI")
     tool("mmd", "-i", volume, "::workspace")
     os.fsync(fd)
@@ -64,7 +69,7 @@ def publish(f, boot, transport, sectors):
     os.fsync(fd)
 
 
-def install(info, parts, sectors):
+def install(info, parts, sectors, *, orange=False):
     path=info["path"]
     require(hardware(path,pi=True)==(info,parts),"Drive changed. Rescan.")
     with os.fdopen(os.open(path,os.O_RDWR|os.O_EXCL|os.O_NOFOLLOW),"r+b",buffering=0) as f:
@@ -75,4 +80,4 @@ def install(info, parts, sectors):
                 seq.read_text().strip()==info["diskseq"] and
                 f.seek(0,os.SEEK_END)==info["size"] and info["size"]>=256*MIB,
                 "Drive changed. Rescan.")
-        publish(f, Path("/system/boot"), info["transport"], sectors)
+        publish(f, Path("/system/orange" if orange else "/system/boot"), info["transport"], sectors, orange=orange)

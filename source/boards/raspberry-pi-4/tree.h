@@ -78,30 +78,7 @@ static int pi_discover(const void *dt,PiDevices *d){
     const uint8_t empty[32]={0};
     d->console=keys&&length==64&&memcmp(keys,empty,32)&&memcmp((const uint8_t *)keys+32,empty,32);
     if(d->console)memcpy(d->keys,keys,64);
-    const char *cmd=chosen<0?NULL:fdt_getprop(dt,chosen,"bootargs",&length);
-    const char key[]="native.workspace=";
-    d->workspace=0;
-    while(cmd&&length>1){
-        int n=0;
-        while(n<length&&cmd[n]&&cmd[n]!=' ')n++;
-        if(n>=length)break;
-        if(n>=sizeof key-1&&!memcmp(cmd,key,sizeof key-1)){
-            const char *v=cmd+sizeof key-1;
-            if(d->workspace){d->workspace=0;break;}
-            if(n==sizeof key+1&&!memcmp(v,"sd",2))d->workspace=1;
-            else if(n==sizeof key+19&&!memcmp(v,"usb-",4)){
-                d->workspace=2;
-                memcpy(d->usb_id,v+4,16);
-                for(unsigned j=0;j<16;j++){
-                    char c=d->usb_id[j];
-                    if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))d->workspace=0;
-                }
-                if(!d->workspace)break;
-            }else break;
-        }
-        if(!cmd[n])break;
-        cmd+=n+1;length-=n+1;
-    }
+    d->workspace=tree_workspace(dt,d->usb_id);
     header_devices(dt,d);
     // Only full DMA channels with dedicated SPIs and a direct low-RAM alias.
     int dma=fdt_node_offset_by_compatible(dt,-1,"brcm,bcm2835-dma");

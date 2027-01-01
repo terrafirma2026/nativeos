@@ -4,6 +4,7 @@ from pathlib import Path
 
 iso=Path(sys.argv[1]).resolve()
 mode=sys.argv[2]
+installed=Path(sys.argv[3]).resolve() if mode=="arm-handoff" and len(sys.argv)>3 else None
 sd_target=mode=="install-sd"
 install=sd_target or mode=="install"
 out=Path(os.getenv("BUILD_DIR","build")).resolve()/"pi"
@@ -29,18 +30,19 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(["fdtput","-t","s",dt,node,prop,value],check=True)
     sd=td/"live.img"
     shutil.copyfile(iso,sd)
-    if mode=="arm-handoff":
+    if mode in ("arm-handoff","arm-installer"):
         # Reuse Pi U-Boot to exercise the shipped RK3588 script. The VM has
         # GICv2, so the other board's image must park before any GICv3 access.
         tools=Path(os.environ.get("PI_TOOLS",Path.home()/".cache/nativeos/pi-tools"))
         harness=td/"probe.cmd"
-        harness.write_text("""setenv devtype ${bus}
-setenv devnum ${unit}
-setenv distro_bootpart 2
+        source="usb 0 1" if installed else "${bus} ${unit} 2"
+        harness.write_text("".join(f"setenv {k} {v}\n" for k,v in zip(
+            ("devtype","devnum","distro_bootpart"),source.split()))+"""
 setenv fdtfile wrong.dtb
-load ${devtype} ${devnum}:2 0x00c00000 boot.scr
+load ${devtype} ${devnum}:${distro_bootpart} 0x00c00000 boot.scr
 source 0x00c00000
 echo Unrelated board skipped
+setenv native_mode
 setenv fdtfile rockchip/rk3588-orangepi-5-plus.dtb
 source 0x00c00000
 echo BOOT FAILURE
@@ -56,6 +58,10 @@ echo BOOT FAILURE
     cmd=["qemu-system-aarch64","-M","raspi4b","-kernel",td/"menu.bin","-dtb",dt,
          "-drive",f"file={sd},if=sd,format=raw","-device","qemu-xhci,id=x,bus=pcie.1,msi=off,msix=off",
          "-device","usb-kbd,bus=x.0","-display","none","-nic","none","-qmp","stdio","-serial","file:"+str(log),"-no-reboot"]
+    if installed:
+        assert installed.is_file()
+        cmd+=["-drive",f"file={installed},if=none,format=raw,id=target,snapshot=on",
+              "-device","usb-storage,bus=x.0,drive=target"]
     if install:
         cmd+=["-drive",f"file={usb},if=none,format=raw,id=target","-device","usb-storage,bus=x.0,drive=target"]
     with subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as vm:
@@ -81,13 +87,30 @@ echo BOOT FAILURE
         try:
             assert "QMP" in json.loads(vm.stdout.readline())
             q("qmp_capabilities")
-            if mode=="arm-handoff":
+            if mode in ("arm-handoff","arm-installer"):
                 wait("Unrelated board skipped",35)
-                wait("Starting kernel",30)
+                if not installed:
+                    wait("Install to USB",10)
+                    if mode=="arm-installer":keys("down","ret")
+                    else:keys("ret")
+                wait("Starting kernel",110 if mode=="arm-installer" else 30)
+                if mode=="arm-installer":
+                    print("PASS Orange Pi menu and Rockchip installer handoff")
+                    sys.exit(0)
                 time.sleep(1)
                 text=log.read_text(errors="replace")
                 assert vm.poll() is None and "Abort" not in text and "BOOT FAILURE" not in text,text[-700:]
-                print("PASS U-Boot filter, ISO load, booti and GICv2 rejection")
+                if installed:
+                    import re
+                    address=re.findall(r"Working FDT set to (?:0x)?([0-9a-fA-F]+)",text)[-1]
+                    q("pmemsave",val=int(address,16),size=128*1024,filename=str(dt))
+                    args=subprocess.check_output(["fdtget","-t","s",dt,"/chosen","bootargs"])
+                    with installed.open("rb") as disk:
+                        disk.seek(400)
+                        assert b"native.workspace=usb-"+disk.read(16) in args,args
+                    print("PASS installed USB boot.scr selects its paired workspace through U-Boot")
+                else:
+                    print("PASS U-Boot filter, ISO load, booti and GICv2 rejection")
                 sys.exit(0)
             wait("3. Install",35)
             print("PASS Pi menu",flush=True)

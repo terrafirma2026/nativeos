@@ -6,8 +6,8 @@
 #define BOARD_VENDOR "Xunlong"
 #define BOARD_PROCESSOR "RK3588 Cortex-A55 / A76"
 #define ARM_DEVICES 32
-typedef struct {unsigned live;} BoardStorage;
-static inline const char *board_media(void){return "RAM";}
+#define USB_WORKSPACE
+const char *board_media(void);
 enum { USB_PORTS=3 };
 void board_video(Display *out,void *(*allocate)(uint32_t,unsigned));
 extern Device hosts[USB_PORTS];

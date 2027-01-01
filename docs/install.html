@@ -12,9 +12,9 @@
 .manual .intro{text-align:left;padding:clamp(34px,5vw,72px) 0 26px}
 .platforms{display:flex;gap:clamp(20px,4vw,44px)}
 .manual .platforms a{padding:14px 0 12px;border-bottom:3px solid transparent;text-decoration:none;color:var(--mid);font-weight:550}
-#pi4:is(:target,:has(#arm:target)) .arm,#pi4:not(:target):not(:has(#arm:target)) .pc{border-color:var(--accent);color:var(--ink)}
+#pi4:is(:target,:has(:is(#arm,#orange):target)) .arm,#pi4:not(:target):not(:has(:is(#arm,#orange):target)) .pc{border-color:var(--accent);color:var(--ink)}
 .manual .platforms a:hover{color:var(--ink);border-color:var(--accent)}
-#pi4:is(:target,:has(#arm:target)) .pc-steps,#pi4:not(:target):not(:has(#arm:target)) .pi-steps{display:none}
+#pi4:is(:target,:has(:is(#arm,#orange):target)) .pc-steps,#pi4:not(:target):not(:has(:is(#arm,#orange):target)) .pi-steps{display:none}
 .pi-steps .terminal{aspect-ratio:3/1;object-fit:cover;object-position:left top}
 .manual h1{font-size:clamp(42px,6vw,74px);line-height:1.05;letter-spacing:-.06em;margin:18px 0 22px}
 .manual .summary{max-width:735px;font-size:1.19rem;color:var(--mid)}
@@ -47,7 +47,16 @@
 <a class="arm" href="#arm">ARM64</a>
 </div>
 <div class="pi-steps">
-<p class="notice"><strong>Orange Pi 5 Plus · Live only</strong><br>Use a spare USB drive and a board already running U-Boot. Write the raw ISO to that drive, which erases it. Select USB in U-Boot. A visible desktop needs a firmware framebuffer. Files stay in RAM. Physical boot is untested. See the <a href="https://github.com/terrafirma2026/nativeos/tree/main/source/boards/orange-pi-5-plus">RK3588 board guide</a>.</p>
+<section class="page" id="orange"><div>
+<p class="eyebrow">ARM64 &nbsp; / &nbsp; RK3588</p><h2>Orange Pi 5 Plus</h2>
+<p>Use a board with working U-Boot, a Live drive and a separate USB destination. Back up both drives. The installer leaves the board firmware in place.</p>
+<p><a href="https://github.com/terrafirma2026/nativeos/tree/main/source/boards/orange-pi-5-plus">Board and display requirements</a></p>
+</div><div>
+<p><strong>1. Start the ISO.</strong> Write it as a raw image to the Live drive. Select USB in U-Boot. Choose <strong>Install to USB</strong> within five seconds. If U-Boot has no menu command, enter <code>setenv native_mode install</code> at its prompt before booting the ISO.</p>
+<p><strong>2. Choose the destination.</strong> Plug a second drive into a USB 3 host port. Press <kbd>d</kbd>, select its number and press <kbd>f</kbd>. Choose a workspace size or press <kbd>a</kbd> for all available space. Check the drive before typing <strong>ERASE</strong>. This deletes every partition on the destination.</p>
+<p><strong>3. Boot the installed drive.</strong> Wait for completion, remove the Live drive and press <kbd>r</kbd>. Keep the destination connected. NativeOS loads directly from USB and stores files on that drive.</p>
+<p>Tested on virtual ARM hardware. Physical RK3588 boot is untested.</p>
+</div></section>
 <p class="notice"><strong>Raspberry Pi 4 Model B · Installation steps below</strong><br>Live, Debug and Install have run in QEMU. Physical boot and USB input still need a board test. Keep a <a href="https://github.com/terrafirma2026/nativeos/tree/main/source/boards/raspberry-pi-4#board-bring-up">serial console</a> available for first boot.</p>
 <section class="page"><div>
 <p class="eyebrow">01 &nbsp; / &nbsp; Startup</p><h2>Prepare the boot drive.</h2>

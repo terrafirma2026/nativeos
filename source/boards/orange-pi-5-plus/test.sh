@@ -13,3 +13,4 @@ cc -I. -O2 -Wall -Werror -no-pie "$here/tree_test.c" -lfdt -o "$out/tree_test"
 "$out/tree_test" "$out/rk.dtb"
 bash boot/arm64/build.sh "$here" cortex-a55 "$out/opi5plus" native.img -DARM_VIRT_TEST
 python3 -B "$here/check.py" "$out/opi5plus/native.img"
+if (($#)); then python3 -B "$here/install_test.py" "$1" "$out/opi5plus/native.img"; fi

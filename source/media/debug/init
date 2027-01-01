@@ -31,7 +31,12 @@ if [ "$mode" = install ]; then
         modprobe nls_utf8
     fi
     tty=/dev/tty1
-    if [ "$arch" = aarch64 ] && { [ ! -e /dev/fb0 ] || grep -qw native_serial /proc/cmdline; }; then tty=/dev/ttyAMA0; fi
+    if [ "$arch" = aarch64 ] && { [ ! -e /dev/fb0 ] || grep -qw native_serial /proc/cmdline; }; then
+        tty=/dev/console
+        for port in ttyS2 ttyAMA0; do
+            if grep -qw "$port" /proc/consoles; then tty=/dev/$port; break; fi
+        done
+    fi
     python3 -Bu /install/install.py <"$tty" >"$tty" 2>&1
     sync
     reboot -f

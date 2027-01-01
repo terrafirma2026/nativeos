@@ -17,6 +17,13 @@ fi
 "${priv[@]}" chroot "$base" /sbin/apk --root "$dir" --initdb --arch aarch64 --no-scripts add \
     busybox busybox-binsh linux-rpi python3 dosfstools mtools lsblk kmod eudev \
     qemu-system-aarch64 qemu-ui-sdl xorg-server xf86-video-fbdev xf86-input-libinput xkeyboard-config xkbcomp
+# A separate root keeps the Rockchip kernel and module tree out of the Pi build.
+arm="$base/tmp/arm-host"
+if [[ ! -d $arm/etc/apk ]]; then
+    "${priv[@]}" mkdir -p "$arm/etc"
+    "${priv[@]}" cp -a "$root/etc/apk" "$arm/etc/"
+fi
+"${priv[@]}" chroot "$base" /sbin/apk --root /tmp/arm-host --initdb --arch aarch64 --no-scripts add linux-lts
 ub="$tools/ubsrc"
 if [[ ! -f "$ub/Makefile" ]]; then
     mkdir -p "$ub"

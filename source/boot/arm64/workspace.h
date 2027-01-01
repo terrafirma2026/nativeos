@@ -1,4 +1,6 @@
+#ifdef BOARD_SD_WORKSPACE
 #include "drivers/storage/sd/sdhci.h"
+#endif
 // SD and USB installations share one partition layout. Only the disk
 // whose boot command selected it may supply a persistent workspace.
 enum { DATA_LBA=133120, DATA_MIN=262144 };
@@ -9,20 +11,27 @@ static int is_workspace(unsigned i){return i==boot_usb;}
 static const char *wanted;
 extern int ws_mount(void);
 extern void ws_disable(void);
-const char *board_media(void){return persistent==2?"USB":"microSD";}
+const char *board_media(void){return persistent==2?"USB":persistent?"microSD":"RAM";}
 int portable_live(void){return persistent?0:LIVE_DIRECT;}
 unsigned portable_seed(const uint8_t **out){*out=NULL;return 0;}
 unsigned workspace_sector_size(void){return 512;}
 int workspace_sync(void){return persistent!=2||usb_flush(boot_usb);}
 static int raw_blocks(int wr,uint32_t s,unsigned n,uint8_t *b){
-    return persistent==2?usb_transfer(boot_usb,s,n,b,wr):pi_blocks(wr,s,n,b);
+#ifdef BOARD_SD_WORKSPACE
+    if(persistent==1)return pi_blocks(wr,s,n,b);
+#endif
+    return usb_transfer(boot_usb,s,n,b,wr);
 }
 int lab_blocks(int wr,uint32_t s,unsigned n,uint8_t *b){
     if(!persistent)return live_blocks(wr,s,n,b);
     if(!b||!n||s>=data_blocks||n>data_blocks-s)return 0;
+#ifdef BOARD_SD_WORKSPACE
     pi_activity(1);
+#endif
     int ok=raw_blocks(wr,DATA_LBA+s,n,b);
+#ifdef BOARD_SD_WORKSPACE
     pi_activity(0);
+#endif
     return ok;
 }
 int esp_blocks(int wr,uint32_t s,unsigned n,uint8_t *b){(void)wr;(void)s;(void)n;(void)b;return 0;}
@@ -69,6 +78,7 @@ static int workspace_wait(void *ctx,Engine *e){
     return delay_step(ctx,e)==IO_DONE?IO_TIMEOUT:IO_PENDING;
 }
 static void open_workspace(const BoardStorage *board){
+#ifdef BOARD_SD_WORKSPACE
     if(board->workspace==1&&sd_start()){
         uint8_t b[512];
         persistent=1;
@@ -79,7 +89,8 @@ static void open_workspace(const BoardStorage *board){
         }
         persistent=0;
     }
-    if(board->workspace==2&&pi_host.cfg){
+#endif
+    if(board->workspace==2&&xhost_count){
         wanted=board->usb_id;
         UINT64 end=ticks()+ticks_seconds(10);
         if(io_await(workspace_wait,&end,NULL)==IO_DONE)return;

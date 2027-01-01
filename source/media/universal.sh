@@ -56,27 +56,39 @@ if [[ -n ${NATIVE_UPDATE_MANIFEST:-} ]]; then
 fi
 # One FAT partition serves El Torito, USB UEFI and Pi firmware.
 arm="$NATIVE_DEBUG_ROOT/tmp/pi-apks"
+rk="$NATIVE_DEBUG_ROOT/tmp/arm-host"
+orange=boards/orange-pi-5-plus
 ub="${PI_TOOLS:-$HOME/.cache/nativeos/pi-tools}/ubsrc"
-[[ -x "$ub/tools/mkimage" && -s "$arm/boot/vmlinuz-rpi" ]] || { echo "Run bash $pi4/prepare.sh first." >&2; exit 1; }
+[[ -x "$ub/tools/mkimage" && -s "$arm/boot/vmlinuz-rpi" && -s "$rk/boot/vmlinuz-lts" ]] || { echo "Run bash $pi4/prepare.sh first." >&2; exit 1; }
 source "$pi4"/bootfs.sh
 pi_boot_tree "$tmp/pi-boot" "$out/pi"
-bash "$pi4"/host.sh "$arm" "$out/pi" "$tmp/pi-boot"
+"$ub/tools/mkimage" -A arm64 -T script -C none -n NativeOS -d "$orange/boot.cmd" "$out/opi5plus/boot.scr" >/dev/null
+bash boot/arm64/host.sh "$arm" "$out/pi" "$tmp/pi-boot" "$rk" "$out/opi5plus"
+# Unpack the ARM64 Linux Image in Alpine's EFI zboot container for booti.
+python3 - "$rk/boot/vmlinuz-lts" "$out/opi5plus/install.img" <<'PY'
+from pathlib import Path
+import struct,sys,zlib
+src=Path(sys.argv[1]).read_bytes()
+start,length=struct.unpack_from("<II",src,8)
+Path(sys.argv[2]).write_bytes(zlib.decompress(src[start:start+length],31))
+PY
 "$ub/tools/mkimage" -A arm64 -T script -C none -n NativeOS -d "$pi4"/menu.cmd "$tmp/native.scr" >/dev/null
 cp "$ub/u-boot.bin" "$tmp/menu.bin"
 sed 's/^kernel=kernel8.img$/kernel=menu.bin/' "$pi4"/config.txt >"$tmp/config.txt"
 mkdir "$iso/licenses/pi4"
-cp "$ub/COPYING" "$ub/.config" "$pi4"/{host.sh,prepare.sh,menu.cmd} "$iso/licenses/pi4/"
+cp "$ub/COPYING" "$ub/.config" boot/arm64/host.sh "$pi4"/{prepare.sh,menu.cmd} "$orange/boot.cmd" "$iso/licenses/pi4/"
 awk '/^P:/{name=substr($0,3)} /^V:/{print name "-" substr($0,3)}' "$arm/lib/apk/db/installed" >"$iso/licenses/pi4/alpine-packages.txt"
-mkfs.fat -C --invariant -F32 -s 1 "$iso/esp.img" 73728 >/dev/null
+basename "$rk"/lib/modules/*-lts >"$iso/licenses/pi4/arm-kernel.txt"
+mkfs.fat -C --invariant -F32 -s 1 "$iso/esp.img" 122880 >/dev/null
 mcopy -si "$iso/esp.img" "$iso/EFI" ::/
 echo native.workspace=ram >"$tmp/pi-boot/cmdline.txt"
 mcopy -si "$iso/esp.img" "$tmp"/pi-boot/* ::/
 mcopy -oi "$iso/esp.img" "$tmp"/{menu.bin,native.scr,config.txt} "$out/pi"/host.{img,cpio} ::/
 # Existing RK3588 U-Boot reads this script and the Live image from the shared ESP.
-"$ub/tools/mkimage" -A arm64 -T script -C none -n NativeOS -d boards/orange-pi-5-plus/boot.cmd "$tmp/boot.scr" >/dev/null
 mmd -i "$iso/esp.img" ::/opi5plus
-mcopy -i "$iso/esp.img" "$out/opi5plus/native.img" boards/orange-pi-5-plus/README.md ::/opi5plus/
-mcopy -i "$iso/esp.img" "$tmp/boot.scr" ::/
+mcopy -i "$iso/esp.img" "$out/opi5plus"/{native.img,install.img} "$orange/README.md" ::/opi5plus/
+mcopy -i "$iso/esp.img" "$rk/boot/dtbs-lts/rockchip/rk3588-orangepi-5-plus.dtb" ::/opi5plus/board.dtb
+mcopy -i "$iso/esp.img" "$out/opi5plus/boot.scr" ::/
 bash media/debug/build.sh "$iso" "$system" "$loader"
 host_entry(){
     cat >>"$conf" <<EOF
