@@ -17,6 +17,21 @@ static int usb_irq_stop(Device *d,unsigned *mode,IntxSource *pin){
 #include "../../boot/arm64/usb.h"
 #include "ui/adapters/snapshot.h"
 #include "drivers/gpu/rga2.h"
+// Only a local request opens the standard workspace snapshot. No file
+// handle or cached file buffer survives the handoff to the device driver.
+static const char *board_csf_command(void){
+    const char *path="/workspace/firmware/mali_csffw.bin";
+    unsigned a[3];
+    if(!ws_idle()||ws_stat(path,0,a)||a[2]||!a[0]||a[0]>ARM_DMA_END-ARM_DMA_BASE||
+       (a[1]&0170000)!=0100000)return "Cannot read /workspace/firmware/mali_csffw.bin";
+    uint64_t base=pages_get((a[0]+4095)/4096,0);
+    if(!base)return "Insufficient memory for CSF image";
+    uint8_t *data=(void *)(uintptr_t)base;
+    const char *result=program_read(path,data,a[0])==a[0]?
+        board_csf_start(data,a[0]):"CSF read failed or file changed";
+    pages_put(base);
+    return result;
+}
 static void board_io_start(void){
     board_video(&screen,dma_pages);
     int visible=screen.pixels!=NULL;

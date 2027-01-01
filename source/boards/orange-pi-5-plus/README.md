@@ -84,6 +84,16 @@ The [control driver](../../drivers/gpu/mali_csf.h) powers up L2, asks the [GPU M
 
 [Simulation](mali_test.h) walks the tables independently for 32 through 48 virtual address bits and exercises interrupt order, changed ownership, faults and timeouts. The command-stream controller stays disabled. A successful check confirms the mapping commands completed. It does not exercise GPU memory traffic or shader execution.
 
+### Command processor
+
+The ISO ships without Arm device firmware. No file is needed for the desktop, RGA2E, `gpu` or `gpu check`.
+
+For driver development, the local Console accepts `gpu csf`. This runs device code on the GPU. Use only trusted Arm CSF firmware for **architecture 10.8** at `/workspace/firmware/mali_csffw.bin`. There is no automatic loading at boot, on file transfer or over SSH. Check that `gpu` reports a powered and idle Mali first.
+
+The [loader](../../drivers/gpu/mali_firmware.h) prepares private DMA pages and maps the sections into GPU address space 0. NativeOS starts the command processor, sends one global ping, requests halt and disables the processor before unmapping. After a confirmed cache flush and power-down it releases the temporary pages. Run `gpu` again to read the result and last successful interface version. An unconfirmed stop keeps the pages reserved until restart.
+
+[Tests](csf_test.h) use synthetic sections and simulated replies, including reversed interrupt order and a stale acknowledgement. They do not execute Arm firmware or submit shaders. Real firmware compatibility is unverified.
+
 ## HDMI input
 
 The [receiver](../../drivers/gpu/rk3588_rx.h) and [snapshot driver](../../drivers/gpu/rk3588_capture.h) are tested with simulated registers only. The ISO installer tree describes the input, but Live and installed NativeOS use the firmware tree. U-Boot 2025.10 disables the receiver there. These commands require firmware with an enabled receiver, released resets, working clocks and directly routed interrupts. The local `hdmi on` command can wake VO1 independently of VOP. Use `hdmi off` to cancel a pending request. Only a local capture request can claim the receiver’s data and hot-plug pins. NativeOS leaves busy pins and the CEC line alone.

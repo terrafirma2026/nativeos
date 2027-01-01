@@ -14,6 +14,7 @@ void board_net_start(void *(*allocate)(uint32_t,unsigned));
 #endif
 #define BOARD_NVME_WORKSPACE
 #define BOARD_MALI
+const char *board_csf_start(const uint8_t *data,unsigned size);
 unsigned board_gpu_report(unsigned char *out,unsigned cap,int check);
 #define BOARD_HDMI_INPUT
 const char *board_hdmi(int action);

@@ -16,16 +16,17 @@ static void mali_discover(const void *dt){
     unsigned irq=named_spi(dt,n,"gpu"),mmu=named_spi(dt,n,"mmu");
     mali_slot=arm_count;
     device("Mali-G610",b,0x030200,irq,NULL);
+    unsigned job=named_spi(dt,n,"job");
     const fdt32_t *c=rk_cells(dt,n,"clocks",6);
     if(!rk_window(dt,n,0,0xfb000000,0x200000)||!rk_domain(dt,n,RK_GPU)||
        fdt_node_check_compatible(dt,n,"arm,mali-valhall-csf")||!c||
-       named_spi(dt,n,"job")!=124||mmu!=125||irq!=126)return;
+       job!=124||mmu!=125||irq!=126)return;
     static const char *const names[]={"core","coregroup","stacks"};
     for(unsigned i=0;i<3;i++){
         int j=fdt_stringlist_search(dt,n,"clock-names",names[i]);
         if(j<0||j>=3||!rk_clock_source(c[2*j])||fdt32_to_cpu(c[2*j+1])!=262+i)return;
     }
-    mali.base=b;mali.irq=irq;mali.mmu_irq=mmu;
+    mali.base=b;mali.irq=irq;mali.mmu_irq=mmu;mali.job_irq=job;
 }
 static const char *mali_probe(void){
     const char *reason=mali_access();
@@ -34,9 +35,19 @@ static const char *mali_probe(void){
     if(mali.base)arm_device[mali_slot].driver=reason?NULL:"Mali CSF control";
     return reason;
 }
+const char *board_csf_start(const uint8_t *data,unsigned size){
+    if(mali.due)return "in progress";
+    if(!data||!size)return "CSF image unavailable";
+    const char *reason=mali_probe();
+    if(reason)return reason;
+    const char *result=mali_begin(&mali,mali_slot,data,size);
+    if(!mali.due&&mali.phase!=MALI_FENCED)mali_fw_drop(&mali.fw);
+    return result;
+}
 static int mali_irq(unsigned id){
-    if((id!=mali.irq&&id!=mali.mmu_irq)||!mali.due)return 0;
-    if(!mali_access())return mali_interrupt(&mali,id==mali.mmu_irq);
+    if(!mali.due||(id!=mali.irq&&id!=mali.mmu_irq&&(!mali.fw.vm.root||id!=mali.job_irq)))return 0;
+    if(!mali_access())return mali_interrupt(&mali,id);
+    if(mali.fw.vm.root)gic_mask(mali.job_irq);
     gic_mask(mali.irq);
     gic_mask(mali.mmu_irq);
     mali.event=MALI_FAULT;

@@ -46,7 +46,7 @@ static void mc_irq(unsigned flags,unsigned ready){
     mali_service();
 }
 static void mc_complete(unsigned status){
-    assert(mc[0x2428/4]&&mc[0x2008/4]==0x10001&&mc_route==3&&mali.due);
+    assert(mc[0x2428/4]&&mc[0x2008/4]==0x10001&&(mc_route&3)==3&&mali.due);
     mc[0x2428/4]=0;
     mc[0x2000/4]|=status;
     assert(!mali_irq(126)&&mali_irq(125));
@@ -54,7 +54,7 @@ static void mc_complete(unsigned status){
     mali_service();
 }
 static const char *mc_start(void){
-    return mali_check_start(&mali,mali_slot,arm_dma_pages);
+    return mali_begin(&mali,mali_slot,NULL,0);
 }
 static void mc_stage(unsigned stage){
     memset(mc,0,sizeof mc);mc_updates=0;
@@ -80,6 +80,7 @@ static void mc_stage(unsigned stage){
     mc_irq(0x20000,1);
     assert(mc[10]==0x403&&mc[0x1e0/4]==1);
 }
+#include "csf_test.h"
 static void check_mali(void *dt){
     uint64_t start=now;
     unsigned count=arm_count;
@@ -183,6 +184,8 @@ static void check_mali(void *dt){
     memset(msg,0,sizeof msg);
     assert(board_gpu_report(msg,sizeof msg-1,0)&&strstr((char*)msg,"MMU and L2 passed"));
     assert(pages_put((uintptr_t)mali.vm.root)&&available==before);
+    mali.vm=(MaliVm){0};
+    check_csf();
     pmu[0x290/4]&=~2u;arm_count=count;now=start;
     puts("PASS Mali-G610 discovery, ownership, AS0 and L2 IRQs, DMA reuse, lost power, faults and five timeouts");
 }

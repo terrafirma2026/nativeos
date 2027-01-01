@@ -12,9 +12,9 @@ static int mali_vm_init(MaliVm *v,void *tables,unsigned pages,unsigned bits){
     memset(tables,0,4096);
     return 1;
 }
-// Map one admitted data page. Descriptor 0 selects non-cacheable memory,
-// accessible from GPU user mode, never executable. No identity aperture.
-static int mali_vm_data(MaliVm *v,uint64_t va,void *page){
+// Descriptor 0 selects non-cacheable memory. The MCU needs executable
+// pages for its program, ordinary GPU data always stays non-executable.
+static int mali_vm_page(MaliVm *v,uint64_t va,void *page,int write,int exec){
     uintptr_t first=(uintptr_t)v->root,pa=(uintptr_t)page;
     if(!v->root||(va&4095)||(va>>v->bits)||!dma_span32(page,4096)||
        (pa>=first&&(pa-first)/4096<v->capacity))return 0;
@@ -34,8 +34,11 @@ static int mali_vm_data(MaliVm *v,uint64_t va,void *page){
     }
     uint64_t *pte=&table[(va>>12)&511];
     if(*pte)return 0;
-    *pte=pa|(3ull<<53)|0xe43; // XN, nG, AF, outer shareable, user RW, page
+    *pte=pa|(exec?0:3ull<<53)|(write?0:128)|0xe43; // nG, AF, outer shareable, user page
     return 1;
+}
+static int mali_vm_data(MaliVm *v,uint64_t va,void *page){
+    return mali_vm_page(v,va,page,1,0);
 }
 static uint64_t mali_pair(uintptr_t p){
     uint32_t lo=read32(p);
@@ -45,8 +48,7 @@ static void mali_write_pair(uintptr_t p,uint64_t value){
     write32(p,(uint32_t)value);
     write32(p+4,value>>32);
 }
-// AS0 is reserved for the command-stream controller. Keep it disabled
-// through this check. An UPDATE has a separate request-complete IRQ.
+// AS0 belongs to the command-stream controller. UPDATE has a separate IRQ.
 static int mali_as_update(uintptr_t as,const MaliVm *vm){
     uint64_t tt=vm?(uintptr_t)vm->root:0;
     unsigned attr=vm?0x4c:0;

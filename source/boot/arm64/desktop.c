@@ -80,6 +80,7 @@ static void sample_workers(uint64_t elapsed){
 #include "ui/adapters/usb.h"
 static int ui_diagnostic(unsigned code,unsigned char *buf,unsigned cap){
 #ifdef BOARD_MALI
+    if(code==74)return copy_text((char *)buf,cap,board_csf_command())-(char *)buf;
     if(code==53||code==73)return board_gpu_report(buf,cap,code==73);
 #else
     (void)code;
