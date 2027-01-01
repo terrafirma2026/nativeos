@@ -19,7 +19,7 @@
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="preload" href="assets/inter.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/home.webp?v=28" as="image">
-  <link rel="stylesheet" href="style.css?v=31">
+  <link rel="stylesheet" href="style.css?v=32">
   <script src="app.js?v=31" defer></script>
 </head>
 <body id="overview">
@@ -123,13 +123,19 @@
         <h2 id="why-title">Why choose NativeOS?</h2>
         <p class="distinction">No host kernel. <span>No general-purpose scheduler.</span></p>
         <p><a href="https://docs.kernel.org/scheduler/sched-design-CFS.html">Linux</a>, <a href="https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/always-preemptible-and-always-interruptible">Windows</a> and <a href="https://docs.oracle.com/cd/E36784_01/html/E36868/gen-51573.html">Unix</a> use a kernel to share CPU time. In NativeOS, core 0 runs the desktop and handles device events. On x86-64, you can assign extra jobs to worker cores.</p>
+        <p>On a Dell OptiPlex 3050 (Core i5-6500T), NativeOS delivered <strong>all 1.2 million scheduled callbacks</strong> across two runs. With three worker cores busy, the median delay from deadline to callback was <strong>199 ns</strong> over 200,000 callbacks.</p>
       </div>
       <figure class="timing">
-        <h3>One million timer checks</h3>
-        <img src="assets/timing.svg" width="498" height="225" loading="lazy" alt="Timer response under load. Group medians ranged from 328 to 333 nanoseconds across ten runs.">
+        <h3>One million timer callbacks</h3>
+        <dl>
+          <div><dt>Deadline to callback</dt><dd>176 ns</dd></div>
+          <div><dt>IRQ timestamp to callback</dt><dd>21 ns</dd></div>
+        </dl>
+        <img src="assets/timing.svg?v=32" width="498" height="225" loading="lazy" alt="Median delay from deadline to callback ranged from 174 to 177 nanoseconds across 1,000 groups.">
         <figcaption>
-          <div class="scale" aria-hidden="true">328 ns <span></span> 333 ns</div>
-          Each square shows the median response for 1,000 checks on our reference PC, a Dell OptiPlex 3050 with three worker cores active.
+          <div class="scale" aria-hidden="true">174 ns <span></span> 177 ns</div>
+          <p>Core 0 handled one callback every 100 µs with the worker cores idle. Each square shows the median delay from deadline to callback for 1,000 timers. Both figures above are medians across these groups.</p>
+          <a href="assets/timing.csv" download>Download measurements (CSV)</a>
         </figcaption>
       </figure>
     </section>

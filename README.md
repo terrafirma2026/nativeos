@@ -18,6 +18,17 @@ Each hardware queue belongs to one core. On x86-64, [a worker can finish an NVMe
 - **[Windows](https://learn.microsoft.com/en-us/windows/win32/procthread/scheduling-priorities)** schedules threads by priority. A higher-priority thread can interrupt the thread running an app's event loop.
 - **[MIT Exokernel](https://pdos.csail.mit.edu/6.828/2019/readings/engler95exokernel.pdf)** protects hardware resources and lets application libraries manage them through their own file systems or network stacks.
 
+## Timer performance
+
+On a **Dell OptiPlex 3050** (Core i5-6500T), NativeOS delivered **all 1.2 million direct timer callbacks** across two runs. Core 0 handled timers spaced 100 µs apart.
+
+| Run | Callbacks | Deadline to callback | IRQ timestamp to callback |
+|---|---:|---:|---:|
+| Worker cores idle | 1,000,000 | **176 ns** | **21 ns** |
+| Three other cores busy | 200,000 | **199 ns** | **24 ns** |
+
+We grouped callbacks in batches of 1,000 and report the median of the batch medians. [View the timing chart](https://terrafirma2026.github.io/nativeos/#why) · [View the data (CSV)](docs/assets/timing.csv)
+
 ## Boot NativeOS
 
 [Build NativeOS.iso](GUIDE.md#build-nativeosiso) once for PCs and ARM64 boards.

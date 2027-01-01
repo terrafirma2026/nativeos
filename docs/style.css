@@ -237,7 +237,7 @@ small { font-size: .82rem; color: var(--mid) }
 /* Two-column sections */
 .why, .split, .hardware { display: grid; grid-template-columns: 44% 48%; justify-content: space-between }
 .why, .split { align-items: center }
-.why p:last-child, .split p:not(.eyebrow), .hardware p:not(.eyebrow) {
+.why .distinction ~ p, .split p:not(.eyebrow), .hardware p:not(.eyebrow) {
   font-size: clamp(16px, 1.18vw, 18px);
   letter-spacing: -.014em;
   line-height: 1.65;
@@ -252,10 +252,15 @@ small { font-size: .82rem; color: var(--mid) }
 .timing, #pi4 figure { margin: 0 }
 #pi4 figcaption { font-size: .875rem; margin-top: 14px; color: var(--mid) }
 .platform-links { display: flex; flex-wrap: wrap; gap: 0 24px }
-.timing img { width: 100%; margin: 20px 0 12px }
+.timing dl { display: grid; grid-template-columns: 46% 54%; margin: 18px 0 0 }
+.timing dl div { flex-direction: column-reverse; justify-content: flex-end; gap: 4px; border: 0 }
+.timing dt { font-size: .875rem; color: var(--mid); line-height: 1.35 }
+.timing dd { text-align: left; font-size: clamp(26px, 2.6vw, 38px); font-weight: 600; letter-spacing: -.055em; line-height: 1.25 }
+.timing img { width: 100%; margin-bottom: 12px }
+.timing p { margin: 12px 0 }
 .timing figcaption { font-size: .92rem; color: var(--mid); line-height: 1.55 }
 .scale { display: flex; align-items: center; gap: 12px; font: .8rem var(--mono); color: var(--ink); margin-bottom: 14px }
-.scale span { height: 5px; flex: 1; background: linear-gradient(90deg, #a04b30, #c25c34, #df6c39, #f58649, #ffac6e, #ffdaaa) }
+.scale span { height: 5px; flex: 1; background: linear-gradient(90deg, #a04b30, #f58649 66.67%, #ffcf94) }
 
 /* Source repository */
 .project { background: var(--paper); border-block: 1px solid var(--line) }
@@ -389,7 +394,7 @@ video { aspect-ratio: 16 / 10 }
   .demo p { min-height: 0; margin-top: 15px }
   small { display: block; font-size: .8rem }
   .why, .split, .hardware { gap: 40px }
-  .why p:last-child, .distinction, .split p:not(.eyebrow), .hardware p:not(.eyebrow) { margin-top: 18px }
+  .why .distinction ~ p, .distinction, .split p:not(.eyebrow), .hardware p:not(.eyebrow) { margin-top: 18px }
   .timing figcaption { font-size: .875rem }
   .project .repo { margin-top: 24px }
   footer .bar { display: grid; grid-template-columns: auto auto; gap: 23px 12px }
