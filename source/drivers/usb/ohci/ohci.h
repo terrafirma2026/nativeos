@@ -32,6 +32,7 @@ typedef struct {
 _Static_assert(sizeof(OhDevice)<=4096,"OHCI input state");
 typedef struct {
     IoTask task;
+    IoWork *wake;
     EngineChannel control;
     volatile uint32_t *reg;
     OhDma *dma;
@@ -108,7 +109,7 @@ static void oh_halt(OhHost *h){
     channel_cancel(&h->control,channel_ticket(&h->control));
     // Keep the DMA pages pinned even when the bus stops responding.
     for(unsigned p=0;p<h->used;p++)oh_release(h->dev[p]);
-    io_again=1;
+    io_signal(&h->wake);
 }
 static void ohci_stop(void){
     for(unsigned i=0;i<ohci_count;i++)oh_halt(ohci+i);
@@ -118,6 +119,7 @@ static int oh_wait(void *ctx,Engine *turn){
     if(h->status)return h->status;
     if(channel_expired(&h->control,turn->now))return IO_TIMEOUT;
     channel_due(&h->control,turn);
+    io_listen(&h->wake);
     return IO_PENDING;
 }
 static OhTd oh_td(unsigned flags,void *p,unsigned len,OhTd *next){
@@ -451,7 +453,7 @@ static void ohci_service(void){
         if((flags&OH_ERROR)||((flags&OH_DONE)&&!oh_completed(h))){oh_halt(h);continue;}
         dma_publish32(h->reg+3,flags);
         h->reg[4]=OH_MASTER;
-        if(h->status&&channel_live(&h->control))io_again=1;
+        if(h->status&&channel_live(&h->control))io_signal(&h->wake);
         if((h->changed||h->reap||oh_next(h)<OH_SLOTS)&&!h->task.run&&!task_start(&h->task,h,oh_work))oh_halt(h);
     }
 }

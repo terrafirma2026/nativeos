@@ -44,7 +44,7 @@ static inline void device_advance(Engine *wait,void *owner,unsigned backlog){
     }else if(trial.due)gpu_service();
     if((wifi.scanning||radio_cancel)&&owner!=&wifi&&(wait||!power_pending))
         radio_turn(wait?wait->now:ticks(),!wait);
-    if(io_work){
+    if(io_live()){
         Engine local;
         if(!wait)local=(Engine){ticks(),0};
         io_advance(wait?wait:&local);
@@ -77,5 +77,5 @@ static UINT64 device_delay(UINT64 now,UINT64 delay,int reserve){
         delay=audio_delay(now,delay);
         delay=radio_window(now,delay);
     }else if(!power_active)delay=remaining(now,delay,power_deadline);
-    return io_work?io_window(now,delay):delay;
+    return io_live()?io_window(now,delay):delay;
 }

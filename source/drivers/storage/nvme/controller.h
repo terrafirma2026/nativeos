@@ -89,6 +89,7 @@ enum Operation {IDENTIFY_CTRL,IDENTIFY_NS,SET_QUEUES,CREATE_CQ,CREATE_SQ,READ_SE
 typedef struct {
     EngineChannel lease;
     UINT64 seen;
+    IoEdge edge;
     UINT16 cid;
     unsigned q,pending;
 } NvGroup;
@@ -207,7 +208,7 @@ static int nv_collect(NvGroup *g,Engine *e){
             nv.err=0x10001;rc=IO_FAILED;break;
         }
         to->pending&=~bit;
-        if(to==peer&&!peer->pending){e->delay=0;io_again=1;}
+        if(to==peer&&!peer->pending){e->delay=0;io_signal(&peer->edge.wake);}
         // Keep the first command error and drain its siblings before
         // releasing any page. An untrusted or missing CQE quarantines all.
         if(!q){
@@ -235,7 +236,7 @@ static int nv_collect(NvGroup *g,Engine *e){
 static void nv_quarantine(NvGroup *g,UINT32 id,int late){
     if(!channel_cancel(&g->lease,id))return;
     EngineChannel *other=&nv_other(g)->lease;
-    if(channel_cancel(other,channel_ticket(other))||nv.first)io_again=1;
+    if(channel_cancel(other,channel_ticket(other))||nv.first)io_signal(&nv_other(g)->edge.wake);
     if(!nv.err)nv.err=0x10000;
     nv.late=late&&g->q&&nv.stage==20;
 }
@@ -269,10 +270,15 @@ static int nv_power_idle(void){
 static int nv_poll(NvGroup *g,UINT32 id,Engine *e){
     EngineChannel *lease=&g->lease;
     if(!channel_active(lease,id))return IO_FAILED;
-    if(g->pending&&nv_irq_mode&&!engine_event(e,&g->seen,nv_irqs,lease->end))return IO_PENDING;
-    int rc=g->pending?nv_collect(g,e):IO_DONE;
-    if(rc>=IO_PENDING)nv_rearm_irq();
-    if(rc==IO_PENDING)return rc;
+    int rc=IO_PENDING;
+    if(!g->pending||!nv_irq_mode||engine_event(e,&g->seen,nv_irqs,lease->end)){
+        rc=g->pending?nv_collect(g,e):IO_DONE;
+        if(rc>=IO_PENDING)nv_rearm_irq();
+    }
+    if(rc==IO_PENDING){
+        if(nv_irq_mode&&e->delay)io_watch(&g->edge,&nv_irqs,g->seen);
+        return rc;
+    }
     if(rc!=IO_DONE){
         if(rc==IO_TIMEOUT)nv_timeouts++;
         nv_quarantine(g,id,rc==IO_TIMEOUT);

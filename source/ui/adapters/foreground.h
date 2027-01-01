@@ -66,7 +66,7 @@ static inline void foreground_events(void){
     audio_service();
 }
 static inline void foreground_io(void){
-    if(io_work){
+    if(io_live()){
         Engine turn={ticks(),INT64_MAX};
         io_advance(&turn);
     }

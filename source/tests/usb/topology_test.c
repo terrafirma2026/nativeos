@@ -12,7 +12,7 @@ void ws_usb_remove(unsigned i){(void)i;assert(0);}
 static unsigned callbacks;
 static void irq_callback(UsbTransfer *r,enum UsbDeviceEvent event,unsigned actual){
     assert(!r->queued&&event==USB_DEV_COMPLETE&&actual==1);
-    if(++callbacks==USB_CALLBACK_BUDGET+1)usb_irqs++;
+    if(++callbacks==USB_CALLBACK_BUDGET+1){usb_notices[2]++;usb_irqs++;}
 }
 static void hosts(void){
     static XHost hc[4];
@@ -21,14 +21,14 @@ static void hosts(void){
     xhosts=hc;xhost_count=4;
     for(unsigned i=0;i<4;i++){
         if(i==1){hc[i].state=X_NO_IRQ;continue;}
-        hc[i]=(XHost){.state=X_RUNNING,.mode=1,.cycle=1,.events=events,
+        hc[i]=(XHost){.state=X_RUNNING,.mode=1,.cycle=1,.events=events,.source=i<2?i:2,
                       .op=(void*)regs,.root=roots[i],.ports=2};
         roots[i][1].due=roots[i][2].due=1;
         xdeadline(hc+i,1);
     }
     static const unsigned order[]={0,2,3,0,2,3};
     for(unsigned n=0;n<6;n++){
-        usb_irqs++;
+        usb_notices[0]++;usb_notices[1]++;usb_notices[2]++;usb_irqs++;
         usb_service();
         assert(!roots[order[n]][1+n/3].due);
         unsigned left=0;
@@ -41,8 +41,11 @@ static void hosts(void){
     xdeadline(hc,1);roots[0][1].due=1;
     hc[2].events=burst;hc[2].intr=(void*)intr;
     for(unsigned i=0;i<33;i++)burst[i][3]=(37<<10)|1;
-    usb_irqs++;
+    // The unrelated dedicated ring is inaccessible for this shared vector.
+    hc[0].events=NULL;
+    usb_notices[2]++;usb_irqs++;
     usb_service();
+    hc[0].events=events;
     assert(!roots[0][1].due&&hc[2].head==32&&usb_more&&!usb_window(ticks(),100,0));
     // The continuation must touch only the host that exhausted its budget.
     hc[0].events=hc[3].events=NULL;
@@ -79,7 +82,7 @@ static void hosts(void){
     // owner must still run, without reading either borrowed ring again.
     hc[0].events=hc[3].events=events;
     burst[35][3]=(37<<10)|1;
-    usb_irqs++;usb_progress(hc+2,0);
+    usb_notices[2]++;usb_irqs++;usb_progress(hc+2,0);
     assert(hc[2].head==35&&usb_deferred&&!usb_window(ticks(),100,0));
     assert(usb_window(ticks(),100,1)==100);
     hc[0].events=hc[3].events=NULL;

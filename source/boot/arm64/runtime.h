@@ -26,6 +26,7 @@ void *arm_dma_pages(uint32_t key,unsigned count){return dma_pages(key,count);}
 void arm_dma_free(void *p){pages_put((uintptr_t)p);}
 typedef struct {unsigned line;} IntxSource;
 volatile uint64_t usb_irqs;
+volatile uint32_t usb_notices[3];
 #include "filesystem/disk.h"
 // Both boards can boot without a scanout. Allocate the offscreen surface only then.
 static int arm_screen(void){

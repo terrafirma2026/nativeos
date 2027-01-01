@@ -52,13 +52,14 @@ static int mount_data(void){
     return lab_blocks(0,0,1,b)&&!memcmp(b+71,"NATIVEPI   ",11)&&u32le(b+32)==data_blocks&&
         !b[11]&&b[12]==2&&b[510]==85&&b[511]==170&&ws_mount();
 }
+static IoWork *workspace_wake;
 static int claim_workspace(unsigned i){
     uint8_t b[512];
     if(!wanted||persistent||!usb_can_write(i)||
        !usb_blocks(i,0,1,b)||!wanted||persistent||memcmp(b+400,wanted,16)||!volume_matches(b,usb_capacity(i)))return 0;
     boot_usb=i;persistent=ARM_USB;
     int mounted=mount_data();
-    io_again=1;
+    io_signal(&workspace_wake);
     if(!mounted){persistent=0;boot_usb=X_MOUNTS;return 0;}
     wanted=NULL;
     arm_log("USB workspace ready\n");
@@ -74,8 +75,9 @@ static void lost_workspace(unsigned i){
 // completion. Never format a RAM workspace underneath an active mount.
 static int workspace_wait(void *ctx,Engine *e){
     if(!wanted)return IO_DONE;
-    if(persistent)return IO_PENDING;
-    return delay_step(ctx,e)==IO_DONE?IO_TIMEOUT:IO_PENDING;
+    if(!persistent&&delay_step(ctx,e)==IO_DONE)return IO_TIMEOUT;
+    io_listen(&workspace_wake);
+    return IO_PENDING;
 }
 static void open_workspace(const BoardStorage *board){
     if(card.base&&board->workspace==card.kind){

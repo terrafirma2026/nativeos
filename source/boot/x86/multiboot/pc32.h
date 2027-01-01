@@ -4,6 +4,8 @@ static volatile uint8_t calibrated,refresh;
 static volatile uint32_t *local_apic;
 static volatile UINTN usb_irqs,wifi_irqs,nv_irqs,audio_irqs,ether_irqs;
 static uint64_t idle_waits;
+static volatile uint32_t usb_notices[3];
+extern void usb_second_irq(void),usb_shared_irq(void);
 extern void wifi_irq(void),ether_irq(void),audio_irq(void),disk_irq(void),usb_irq(void),pc_spurious(void);
 static uint64_t idt[256] __attribute__((aligned(8)));
 extern void mouse_irq(void),keyboard_irq(void),timer_irq(void),rtc_irq(void);
@@ -14,7 +16,7 @@ static void irq_gate(unsigned vector,void (*fn)(void)){
 void pc_irq(unsigned line){
     foreground_irqs++;
     if(line>=16){
-        if(line==16)usb_irqs++;
+        if(line==16||line>=21){usb_notices[line==16?0:line-20]++;usb_irqs++;}
         else if(line==17)nv_irqs++;
         else if(line==18)audio_irqs++;
         else if(line==19)ether_irqs++;
@@ -33,6 +35,7 @@ static void pc_input(void){
     irq_gate(VECTOR_ETHER,ether_irq);
     irq_gate(VECTOR_AUDIO,audio_irq);
     irq_gate(VECTOR_NV,disk_irq);
+    irq_gate(VECTOR_USB_SECOND,usb_second_irq);irq_gate(VECTOR_USB_SHARED,usb_shared_irq);
     irq_gate(VECTOR_USB,usb_irq);irq_gate(VECTOR_SPURIOUS,pc_spurious);
     irq_gate(32,timer_irq);irq_gate(33,keyboard_irq);irq_gate(44,mouse_irq);irq_gate(40,rtc_irq);
     struct __attribute__((packed)){uint16_t last;uintptr_t addr;} table={sizeof idt-1,(uintptr_t)idt};

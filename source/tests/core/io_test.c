@@ -558,21 +558,22 @@ int main(void){
     XHost hosts[2]={0};
     unsigned called=0;
     for(unsigned i=0;i<2;i++){
-        hosts[i].state=X_RUNNING;hosts[i].mode=IRQ_MSI;
+        hosts[i].state=X_RUNNING;hosts[i].mode=IRQ_MSI;hosts[i].source=i;
         hosts[i].op=(void *)regs[i];
         hosts[i].cycle=1;
         hosts[i].events=rings[i];
         hosts[i].intr=(UINT8*)regs[i];
         rings[i][0][3]=(32u<<10)|1;
     }
-    xhosts=hosts;xhost_count=2;nic_key=1;usb_irqs++;
+    xhosts=hosts;xhost_count=2;nic_key=1;usb_notices[1]++;usb_irqs++;
     static Area sim;
     ring=&sim;ring->r[rd].flags=OWN;
     Engine turn={500,9000};msi_live=1;
     lab_transport(step,&called);
     engine_progress(&turn,hosts,0);
     assert(called==1&&!hosts[0].head&&hosts[1].head==1);
-    rx_held=1;usb_irqs++;
+    assert(!hosts[0].backlog&&!usb_deferred);
+    rx_held=1;usb_notices[0]++;usb_irqs++;
     engine_progress(&turn,hosts+1,0);
     assert(called==1&&hosts[0].head==1&&hosts[1].head==1);
     rx_held=0;session_ended=1;
@@ -601,7 +602,7 @@ int main(void){
     hosts->command.wait=&request;
     Engine e={17,200};
     assert(xirq_step(&request,&e)==IO_PENDING&&e.delay==3);
-    usb_irqs++;
+    usb_notices[0]++;usb_irqs++;
     rings[0][1][0]=0x1230;rings[0][1][2]=1<<24;rings[0][1][3]=(33u<<10)|1;
     assert(xirq_step(&request,&e)==IO_DONE&&hosts[0].head==2);
     hosts->command.wait=NULL;

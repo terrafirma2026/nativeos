@@ -31,7 +31,19 @@ static int xring(XHost *hc,XRing *r){
 static void xcancel(XRing *r){
     channel_cancel(&r->channel,channel_ticket(&r->channel));
 }
+// Only core 0 consumes the event ring. A parked caller lends its stack
+// record until resume, so a different device can drain through its event.
+struct XCompletion {
+    XHost *hc;
+    UINT64 target,irq;
+    XRing *ring;
+    unsigned ticket,command_slot,*residual;
+    XSlot *device;
+    int result;
+    IoWork *wake;
+};
 static void xring_stop(XRing *r,int stopped){
+    if(r->wait)io_signal(&r->wait->wake);
     if(!stopped){xcancel(r);return;}
     channel_quiesce(&r->channel);
     r->active=0;
@@ -59,18 +71,11 @@ static void xkick(XSlot *s,unsigned ep){
 static volatile UINT8 *xport(XHost *hc,unsigned port){
     return hc->op+0x400+(port-1)*16;
 }
-// Only core 0 consumes the event ring. A parked caller lends its stack
-// record until resume, so a different device can drain through its event.
-struct XCompletion {
-    XHost *hc;
-    UINT64 target,irq;
-    XRing *ring;
-    unsigned ticket,command_slot,*residual;
-    XSlot *device;
-    int result;
-};
+static inline UINT64 xnotification(const XHost *hc){
+    return xhost_count==1?usb_irqs:usb_notices[hc->source];
+}
 static XCompletion xcompletion(XHost *hc,XRing *r,UINT64 target,unsigned *out){
-    return (XCompletion){.hc=hc,.target=target,.irq=usb_irqs,.ring=r,.ticket=channel_ticket(&r->channel),
+    return (XCompletion){.hc=hc,.target=target,.irq=xnotification(hc),.ring=r,.ticket=channel_ticket(&r->channel),
                          .residual=out};
 }
 // An EP0 halt can report the setup or data TRB instead of the status
@@ -129,7 +134,7 @@ static int xdrain(XHost *hc,XCompletion *current,unsigned budget){
             break;
         }else if(!c->result){
             c->result=xcomplete(c,id,status);
-            io_again=1; // The owner may already have run in this pass.
+            io_signal(&c->wake);
         }
     }
     // Interrupt moderation can coalesce more than one batch. A ready
@@ -145,7 +150,7 @@ static int xirq_step(void *ctx,Engine *e){
     XHost *hc=w->hc;
     if(w->device&&w->device->retiring)return IO_FAILED;
     if(w->result)return w->result;
-    UINT64 irq=usb_irqs,end=w->ring->channel.end;
+    UINT64 irq=xnotification(hc),end=w->ring->channel.end;
     int expired=!tick_before(e->now,end);
     if(irq!=w->irq||hc->backlog||(expired&&hc->state!=X_PROBING)){
         w->irq=irq;
@@ -156,7 +161,11 @@ static int xirq_step(void *ctx,Engine *e){
     }
     if(expired)return IO_TIMEOUT;
     if(hc->backlog)e->delay=0;
-    else engine_due(e,end);
+    else{
+        engine_due(e,end);
+        // During startup only the probing task drains this ring.
+        if(hc->state==X_RUNNING)io_listen(&w->wake);
+    }
     return IO_PENDING;
 }
 static unsigned xevent(XCompletion c,XSlot *device){
@@ -275,7 +284,7 @@ static int xstart(XHost *hc){
     if((pci_read(d->key,4)&0x406)!=0x402)return 0;
 #endif
     hc->state=X_NO_IRQ;
-    if(!usb_irq_start(d,&hc->mode,&hc->pin,(volatile UINT32 *)hc->intr)||!hc->mode)return 0;
+    if(!usb_irq_start(hc->source,d,&hc->mode,&hc->pin,(volatile UINT32 *)hc->intr)||!hc->mode)return 0;
     hc->state=X_CONFIGURE;
     // The DCBAA, event ring segment table and scratchpad pointer array
     // have the same lifetime. Rings and scratch buffers stay page-aligned.

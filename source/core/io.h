@@ -47,17 +47,22 @@ static inline int io_probe(Probe probe,void *ctx,void *owner,UINT64 end,UINT64 i
 // A shared vector can wake us spuriously. Only the device proves completion.
 typedef struct {
     ProbeWait wait;
+    IoEdge edge;
     volatile uintptr_t *irq;
     uint64_t seen;
 } IrqWait;
 static int irq_probe_step(void *ctx,Engine *e){
     IrqWait *w=ctx;
-    if(!engine_event(e,&w->seen,*w->irq,w->wait.end))return IO_PENDING;
-    return probe_step(&w->wait,e);
+    if(engine_event(e,&w->seen,*w->irq,w->wait.end)){
+        int rc=probe_step(&w->wait,e);
+        if(rc)return rc;
+    }
+    io_watch(&w->edge,w->irq,w->seen);
+    return IO_PENDING;
 }
 static inline int io_irq_probe(Probe probe,void *ctx,void *owner,volatile uintptr_t *irq,UINT64 end){
     if(io_busy(owner))return IO_FAILED;
-    IrqWait w={{probe,ctx,end},irq,*irq};
+    IrqWait w={.wait={probe,ctx,end},.irq=irq,.seen=*irq};
     int rc=probe(ctx);
     if(rc)return rc;
     IoRequest r={irq_probe_step,&w,owner,INT64_MAX,IO_PENDING};
@@ -66,6 +71,7 @@ static inline int io_irq_probe(Probe probe,void *ctx,void *owner,volatile uintpt
 static int delay_step(void *ctx,Engine *e){
     UINT64 left=*(UINT64 *)ctx-e->now;
     if((INT64)left<=0)return IO_DONE;
+    io_listen(NULL);
     if(left<e->delay)e->delay=left;
     return IO_PENDING;
 }

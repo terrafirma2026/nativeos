@@ -69,6 +69,32 @@ static void rejected_write(void){
     assert(nv_power_idle()&&nv.err&&nv_queue_idle());
     puts("PASS refused NVMe park, FUA barrier, late shutdown retirement without retry");
 }
+static void routed_completion(void){
+    fixture();
+    nv_irq_mode=1;
+    NvWait a={.mask=1},b={.mask=2};
+    a.id=nv_begin_group(&nv_io,LAB_READ,0,8,NULL);
+    b.id=nv_begin_group(&nv_peer,LAB_READ,8,8,NULL);
+    IoWork first,second;
+    assert(a.id&&b.id&&io_submit(&first,nv_client_step,&a,&a)&&
+           io_submit(&second,nv_client_step,&b,&b));
+    UINT64 now=nv_io.lease.end-100;
+    io_advance(&(Engine){now,100});
+    assert(!io_work&&nv_io.edge.wake==&first&&nv_peer.edge.wake==&second);
+    post(0,nv_peer.cid);
+    io_advance(&(Engine){now+1,100});
+    assert(!second.result&&nv_peer.pending);
+    nv_irqs++;
+    io_advance(&(Engine){now+2,100});
+    assert(second.result==IO_DONE&&!first.result&&!nv_peer.edge.wake);
+    io_advance(&(Engine){now+3,100});
+    assert(nv_io.edge.wake==&first);
+    post(0,nv_io.cid);
+    io_advance(&(Engine){nv_io.lease.end,100});
+    assert(first.result==IO_DONE&&!io_live()&&!io_edges&&nv_queue_idle());
+    nv_irq_mode=0;
+    puts("PASS NVMe shared IRQ, out-of-order peer and deadline completion");
+}
 static void shared_timeout(void){
     fixture();
     nv.cursor[1].head=QDEPTH-1;
@@ -159,6 +185,7 @@ int main(void){
     assert(!nv_power_idle()&&!nv_begin(LAB_READ,0,1,NULL));
     reader_fairness();
     rejected_write();
+    routed_completion();
     shared_timeout();
     unsafe_queue();
     error_wake();

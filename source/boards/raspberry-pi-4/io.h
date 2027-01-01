@@ -8,7 +8,8 @@ static unsigned pci_read(unsigned key,unsigned off){
 static void pci_write16(unsigned key,unsigned off,unsigned value){
     if(key==pi_host.endpoint.key&&off==4)*(volatile uint32_t *)(pi_host.cfg+off)=value&65535;
 }
-static int usb_irq_start(Device *d,unsigned *mode,IntxSource *pin,volatile UINT32 *reg){
+static int usb_irq_start(unsigned slot,Device *d,unsigned *mode,IntxSource *pin,volatile UINT32 *reg){
+    (void)slot;
     if(d!=&pi_host.endpoint||!pi_host.irq)return 0;
     if(!board_usb_irq(0,reg))return 0;
     pin->line=pi_host.irq;

@@ -3,7 +3,8 @@
 static volatile uint8_t *mapped(Device *d,unsigned index,unsigned bytes){
     return !index&&bytes<=d->length[0]?(volatile uint8_t *)(uintptr_t)d->bar[0]:NULL;
 }
-static int usb_irq_start(Device *d,unsigned *mode,IntxSource *pin,volatile UINT32 *reg){
+static int usb_irq_start(unsigned slot,Device *d,unsigned *mode,IntxSource *pin,volatile UINT32 *reg){
+    (void)slot;
     if(!board_usb_irq(d->key,reg))return 0;
     pin->line=d->key;
     *mode=IRQ_INTX;

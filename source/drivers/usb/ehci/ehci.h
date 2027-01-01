@@ -13,6 +13,7 @@ typedef struct {EhQh head,work;EhTd td[3];UsbSetup setup;} EhDma;
 _Static_assert(sizeof(EhQh)==96&&sizeof(EhTd)==64&&sizeof(EhDma)<=3840,"EHCI schedule");
 typedef struct EhHost {
     IoTask task;
+    IoWork *wake;
     EngineChannel channel;
     volatile uint32_t *op;
     EhDma *dma;
@@ -68,7 +69,7 @@ static void eh_halt(EhHost *h){
     h->active=0;
     eh_retire(h);
     h->result=IO_FAILED;
-    io_again=1;
+    io_signal(&h->wake);
     // Keep DMA pinned. A missing IRQ never proves that the bus stopped.
     eh_wake(h);
 }
@@ -80,6 +81,7 @@ static int eh_wait(void *ctx,Engine *e){
     if(h->result)return h->result;
     if(channel_expired(&h->channel,e->now))return IO_TIMEOUT;
     channel_due(&h->channel,e);
+    io_listen(&h->wake);
     return IO_PENDING;
 }
 static EhTd eh_td(unsigned pid,unsigned flags,void *p,unsigned len,EhTd *next){
@@ -258,7 +260,7 @@ static void eh_service(void){
         }else if(h->phase==2&&(flags&EH_ADVANCE)){
             h->phase=0;
             h->result=h->aborted?IO_FAILED:IO_DONE;
-            io_again=1;
+            io_signal(&h->wake);
         }
         if(h->change&&!h->task.run&&!h->disk.users&&!task_start(&h->task,h,eh_work))eh_halt(h);
     }

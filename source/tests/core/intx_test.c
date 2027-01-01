@@ -52,6 +52,7 @@ static int span_type(int m,UINT32 base,unsigned len){
 #include "core/interrupts/intx.h"
 #include "core/interrupts/routes.h"
 static volatile UINT64 usb_irqs;
+static volatile UINT32 usb_notices[3];
 #include "drivers/usb/xhci/irq.h"
 
 static void shared(UINT8 *table){
@@ -100,15 +101,17 @@ static void shared(UINT8 *table){
     d->msix=64;d->msi=80;
     cfg[1][1]=0x100402; // Host is fenced until its DMA domain is attached.
     armed=IRQ_MSI;
-    assert(!usb_irq_start(d,&host,&b,&iman)&&host==IRQ_MSIX&&!b.io);
+    assert(!usb_irq_start(0,d,&host,&b,&iman)&&host==IRQ_MSIX&&!b.io);
     released=1;
     assert(usb_irq_stop(d,&host,&b)&&!host);
-    assert(usb_irq_start(d,&host,&b,&iman)&&host==IRQ_MSI);
+    assert(usb_irq_start(0,d,&host,&b,&iman)&&host==IRQ_MSI);
     assert(usb_irq_stop(d,&host,&b));
     armed=IRQ_NONE;
-    assert(!usb_irq_start(d,&host,&b,&iman)&&!host&&!b.io);
+    assert(!usb_irq_start(0,d,&host,&b,&iman)&&!host&&!b.io);
     inactive=1;
-    assert(usb_irq_start(d,&host,&b,&iman)&&host==IRQ_INTX);
+    assert(usb_irq_start(0,d,&host,&b,&iman)&&host==IRQ_INTX);
+    iman=3;
+    assert(intx_dispatch(intx_bsp)&&usb_notices[0]==1&&usb_irqs==1&&!iman);
     assert(usb_irq_stop(d,&host,&b)&&!host&&!b.io);
     d->msix=d->msi=0;cfg[1][1]=0x406;
     table[75]=18;cfg[0][0]=1;cfg[0][1]=0x406;

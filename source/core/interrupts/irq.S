@@ -35,7 +35,17 @@ device worker
 device wifi
 device gpu
 device audio
-device usb
+.macro xhost name, route
+.globl \name
+\name:
+    sti
+    incl usb_notices+4*\route(%rip)
+    incq usb_irqs(%rip)
+    jmp .Ldefer
+.endm
+xhost usb_vector,0
+xhost usb_second_vector,1
+xhost usb_shared_vector,2
 device nv
 .globl module_vectors
 # One bit per dedicated BSP vector. Equal priority prevents nested writers.

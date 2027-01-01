@@ -16,7 +16,10 @@
 #define VECTOR_PS2 0xe9
 #define VECTOR_WIFI 0xe5
 #define VECTOR_AUDIO 0xe4
+// The worker NVMe queue vector is free on the boot CPU.
 #define VECTOR_USB 0xe3
+#define VECTOR_USB_SECOND 0xe0
+#define VECTOR_USB_SHARED VECTOR_QUEUE
 #define VECTOR_NV 0xe2
 #define VECTOR_ETHER 0xe1
 #define VECTOR_SPURIOUS 0xff

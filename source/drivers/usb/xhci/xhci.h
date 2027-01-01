@@ -82,7 +82,7 @@ struct XHost {
     UINT64 *dcbaa;
     XSlot **slots_used,*address_hub;
     unsigned address_port,cursor;
-    unsigned waits;
+    unsigned waits,source;
     IoMutex command_lock;
     unsigned command_fault;
     IoTask task;
@@ -103,7 +103,7 @@ static XHost *xhost_at(unsigned controller){
 }
 static void retire_branch(XHost *,unsigned,unsigned);
 static unsigned usb_more,usb_closing,usb_pins,usb_starting;
-// Core 0 owns all deadline changes. An ISR only advances usb_irqs.
+// Core 0 owns all deadlines. Interrupts publish a route and a wake sequence.
 // Rebuild once after a deadline or task transition, never on an idle turn.
 static UINT64 usb_seen,usb_next;
 static unsigned usb_dirty,usb_deferred;
@@ -524,19 +524,34 @@ static void xtopology_run(void){
     xtopology(executing->work.owner);
     usb_dirty=1; // Its next deadline is eligible again when the task returns.
 }
-static void usb_drain(void *owner,UINT64 irq){
-    int notified=usb_seen!=irq;
-    usb_seen=irq;
-    for(unsigned i=0;i<xhost_count;i++){
-        XHost *hc=xhosts+i;
-        if(hc->state!=X_RUNNING||(!notified&&!hc->backlog))continue;
-        if(hc==owner)hc->backlog=usb_deferred=1;
-        else xdrain(hc,NULL,X_BATCH);
+static inline void usb_drain_host(XHost *hc,void *owner){
+    if(hc->state!=X_RUNNING)return;
+    if(hc==owner)hc->backlog=usb_deferred=1;
+    else xdrain(hc,NULL,X_BATCH);
+}
+static void usb_drain(void *owner,UINT64 irq,unsigned backlog){
+    static UINT32 seen[3];
+    unsigned routes=0;
+    if(usb_seen!=irq){
+        usb_seen=irq;
+        if(xhost_count==1)routes=1;
+        else for(unsigned i=0;i<3;i++){
+            UINT32 stamp=usb_notices[i];
+            if(stamp!=seen[i]){seen[i]=stamp;routes|=1u<<i;}
+        }
     }
+    if(backlog){
+        for(unsigned i=0;i<xhost_count;i++)
+            if(xhosts[i].backlog||(routes&(1u<<xhosts[i].source)))usb_drain_host(xhosts+i,owner);
+        return;
+    }
+    if((routes&1)&&xhost_count)usb_drain_host(xhosts,owner);
+    if((routes&2)&&xhost_count>1)usb_drain_host(xhosts+1,owner);
+    if(routes&4)for(unsigned i=2;i<xhost_count;i++)usb_drain_host(xhosts+i,owner);
 }
 static inline void usb_progress(void *owner,unsigned backlog){
     UINT64 irq=usb_irqs;
-    if(backlog||usb_seen!=irq)usb_drain(owner,irq);
+    if(backlog||usb_seen!=irq)usb_drain(owner,irq,backlog);
 }
 // Only a due topology task needs a scheduling pass. Rotate the first
 // eligible controller, and use one timestamp for all of its peers.

@@ -75,18 +75,21 @@ static int task_start(IoTask *t,void *owner,void (*run)(void)){
     return task_start_pages(t,owner,run,IO_STACK_PAGES);
 }
 
-struct IoWaiter { IoWaiter *next; void *id; unsigned ready; };
+struct IoWaiter { IoWaiter *next; void *id; unsigned ready; IoWork *wake; };
 static inline void *io_identity(void){return executing?(void *)executing:(void *)&pending_io;}
 static int lock_step(void *ctx,Engine *e){
     (void)e;
-    return ((IoWaiter *)ctx)->ready?IO_DONE:IO_PENDING;
+    IoWaiter *w=ctx;
+    if(w->ready)return IO_DONE;
+    io_listen(&w->wake);
+    return IO_PENDING;
 }
 void io_lock(IoMutex *m){
     void *id=io_identity();
     if(!m->holder||m->holder==id){
         m->holder=id;m->depth++;return;
     }
-    IoWaiter waiter={NULL,id,0};
+    IoWaiter waiter={.id=id};
     if(m->tail)m->tail->next=&waiter;
     else m->head=&waiter;
     m->tail=&waiter;
@@ -101,5 +104,5 @@ void io_unlock(IoMutex *m){
     m->head=w->next;
     if(!m->head)m->tail=NULL;
     m->holder=w->id;m->depth=1;w->ready=1;
-    io_again=1;
+    io_signal(&w->wake);
 }

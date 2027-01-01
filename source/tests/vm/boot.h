@@ -7,12 +7,12 @@ static void vm_copy_yield(void){
 // Hot-plug fixtures keep control over the desktop but run the same
 // controller tasks and deadlines as the normal engine.
 static void vm_usb_service(void){
-    if(io_work){Engine e={ticks(),0};io_advance(&e);}
+    if(io_live()){Engine e={ticks(),0};io_advance(&e);}
     usb_service();
 }
 static UINT64 vm_usb_delay(UINT64 now,UINT64 delay){
     delay=usb_window(now,delay,0);
-    return io_work?io_window(now,delay):delay;
+    return io_live()?io_window(now,delay):delay;
 }
 // Instrumented VM build only. Never run these writes against real disks.
 volatile UINT32 vm_nest;
@@ -291,15 +291,15 @@ static void vm_parallel(void){
        !task_start(&vm_fast,&vm_fast,vm_fast_run)||
        !task_start(&vm_slow,&vm_slow,vm_slow_run))stop("VM submit tasks");
     if(io_probe(vm_joined,NULL,&desk,ticks()+2*hz,ticks_ms(5))!=IO_DONE||
-       io_work||executing||pending_io||channel_busy(&nv_io.lease)||
+       io_live()||executing||pending_io||channel_busy(&nv_io.lease)||
        u16le(nv.dma->data+510)!=0xaa55||vm_fast.work.result!=IO_DONE||
        vm_slow.work.result!=IO_DONE)stop("VM independent completions");
     if(!task_start(&vm_slow,&vm_slow,vm_leader))stop("VM lock owner");
-    for(unsigned n=0;io_work&&n<4;n++){
+    for(unsigned n=0;io_live()&&n<4;n++){
         Engine turn={ticks(),hz};io_advance(&turn);
-        if(io_work&&turn.delay)stop("VM missed lock wake");
+        if(io_live()&&turn.delay)stop("VM missed lock wake");
     }
-    if(io_work||vm_stage!=6||io_locked(&vm_mutex)||vm_mutex.head||vm_mutex.tail)
+    if(io_live()||vm_stage!=6||io_locked(&vm_mutex)||vm_mutex.head||vm_mutex.tail)
         stop("VM lock drain");
     pages_put((UINTN)vm_fast.base);
     pages_put((UINTN)vm_slow.base);
@@ -308,7 +308,7 @@ static void vm_parallel(void){
     refresh_status=1;
     timers.woke=0;
     if(!io_submit(&vm_disk,vm_wake_step,NULL,&nv)||!engine_dispatch()||
-       !timers.woke||!refresh_status||io_work||timer_cancel(&command_wake))
+       !timers.woke||!refresh_status||io_live()||timer_cancel(&command_wake))
         stop("VM nested wake deferred behind refresh");
     timers.woke=0;
 }
@@ -333,7 +333,7 @@ static void vm_radio_check(void){
         timer_dispatch(e.now);
         if(radio_task.run&&(e.delay||!io_busy(&wifi)))stop("VM lost radio task");
     }
-    if(turns!=(IWL_SIZE+255)/256||io_work||radio_image||wifi.verified||wifi.dma||
+    if(turns!=(IWL_SIZE+255)/256||io_live()||radio_image||wifi.verified||wifi.dma||
        wifi.owned||available+IO_STACK_PAGES!=before)stop("VM invalid radio image");
     pages_put((UINTN)radio_task.base);
     radio_task=(IoTask){0};

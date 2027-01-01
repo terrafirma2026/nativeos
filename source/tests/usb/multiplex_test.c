@@ -127,14 +127,16 @@ static int probe_interrupt(IoRequest *r){
     event(0,w->target,33,0,0,1u<<24);
     Engine e={w->ring->channel.end-1,INT64_MAX};
     assert(io_resume(r,&e)==IO_PENDING&&!hc.head&&e.delay==1);
-    if(irq_case)usb_irqs++;
+    usb_notices[1]++;usb_irqs++;
+    assert(io_resume(r,&e)==IO_PENDING&&!hc.head);
+    if(irq_case){usb_notices[0]++;usb_irqs++;}
     e.now++;
     return io_resume(r,&e);
 }
 static void interrupt_waits(void){
     // A DMA completion without an IRQ cannot pass the startup probe.
     for(irq_case=0;irq_case<2;irq_case++){
-        setup();hc.state=X_PROBING;io_park=probe_interrupt;
+        setup();xhost_count=2;hc.state=X_PROBING;io_park=probe_interrupt;
         assert(xcmd(&hc,23,0,0,NULL)==irq_case);
         assert(hc.head==irq_case&&hc.command_fault==!irq_case);
     }
@@ -689,7 +691,30 @@ static void inventory_hosts(void){
     xhosts=NULL;xhost_count=0;
     puts("PASS independent host indices, stale paths and retiring USB slots");
 }
+static void parked_rings(void){
+    setup();
+    IoWork a,b;
+    assert(channel_begin(&disk.rx.channel,500)&&channel_begin(&disk.tx.channel,600));
+    XCompletion rx=xcompletion(&hc,&disk.rx,0x120,NULL),tx=xcompletion(&hc,&disk.tx,0x220,NULL);
+    rx.device=tx.device=&disk;
+    disk.rx.wait=&rx;disk.tx.wait=&tx;
+    assert(io_submit(&a,xirq_step,&rx,&disk.rx)&&io_submit(&b,xirq_step,&tx,&disk.tx));
+    io_advance(&(Engine){100,1000});
+    assert(rx.wake==&a&&tx.wake==&b&&!io_work);
+    event(0,0x220,32,1,4,1u<<24);
+    usb_irqs++;usb_progress(NULL,0);
+    assert(io_work==&b&&!b.next&&rx.wake==&a&&!tx.wake);
+    io_advance(&(Engine){200,1000});
+    assert(b.result==IO_DONE&&!a.result&&rx.wake==&a);
+    disk.tx.wait=NULL;
+    retire_branch(&hc,1,0);
+    io_advance(&(Engine){201,1000});
+    assert(a.result==IO_FAILED&&!rx.wake&&!io_live());
+    disk.rx.wait=NULL;
+    puts("PASS only completed xHCI ring wakes, unplug cancels parked peer");
+}
 int main(void){
+    parked_rings();
     hz=3000000000ULL;
     pool_test();
     endpoint_batch();

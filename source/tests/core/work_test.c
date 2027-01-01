@@ -21,7 +21,64 @@ static UINT64 pump(UINT64 now,UINT64 cap){
     io_advance(&e);
     return e.delay;
 }
+typedef struct {IoWork work,*wake;unsigned called,done;UINT64 end;} Waiting;
+static int await_signal(void *ctx,Engine *e){
+    Waiting *w=ctx;
+    w->called++;
+    if(w->done)return IO_DONE;
+    if((int64_t)(w->end-e->now)<=0)return IO_TIMEOUT;
+    e->delay=w->end-e->now;
+    io_listen(&w->wake);
+    return IO_PENDING;
+}
+static void directed(void){
+    Waiting w[128]={0};
+    for(unsigned i=0;i<128;i++){
+        w[i].end=500+i;
+        assert(io_submit(&w[i].work,await_signal,w+i,w+i));
+    }
+    assert(pump(1,1000)==499&&io_live()&&!io_work);
+    for(unsigned n=2;n<250;n++)assert(pump(n,1000)==500-n);
+    assert(io_busy(w)&&!io_submit(&w[0].work,await_signal,w,w));
+    w[62].done=1;
+    io_signal(&w[62].wake);
+    io_signal(&w[62].wake);
+    assert(!io_window(250,1000)&&!pump(250,1000));
+    for(unsigned i=0;i<128;i++)assert(w[i].called==1+(i==62));
+    assert(!w[62].wake&&!io_busy(w+62)&&io_window(250,1000)==250);
+    w[1].done=1;
+    assert(!pump(501,1000)&&w[0].work.result==IO_TIMEOUT&&w[1].work.result==IO_DONE);
+    assert(!w[0].wake&&!w[1].wake&&io_window(501,1000)==1);
+    assert(!pump(700,1000)&&!io_live());
+    for(unsigned i=0;i<128;i++)assert(!w[i].wake&&w[i].called==2);
+    puts("PASS 128 parked owners, unrelated wakes, duplicate signal, expiry and reuse");
+}
+typedef struct {IoWork job;IoEdge edge;uintptr_t irq;unsigned calls;} DeviceWait;
+static int wait_edge(void *ctx,Engine *e){
+    DeviceWait *d=ctx;
+    d->calls++;
+    if(d->irq)return IO_DONE;
+    if((int64_t)(e->now-5)>=0)return IO_TIMEOUT;
+    e->delay=5-e->now;
+    io_watch(&d->edge,&d->irq,0);
+    return IO_PENDING;
+}
+static void edges(void){
+    DeviceWait a={0},b={0};
+    assert(io_submit(&a.job,wait_edge,&a,&a)&&io_submit(&b.job,wait_edge,&b,&b));
+    assert(pump(UINT64_MAX-1,10)==7);
+    assert(pump(1,10)==4&&a.calls==1&&b.calls==1);
+    a.irq+=2;
+    assert(!pump(2,10)&&a.job.result==IO_DONE&&b.calls==1&&!a.edge.wake);
+    assert(!pump(5,10)&&b.job.result==IO_TIMEOUT&&!io_edges&&!io_live());
+    assert(io_submit(&b.job,wait_edge,&b,&b)&&pump(1,10)==4);
+    b.irq++;
+    assert(!pump(5,10)&&b.job.result==IO_DONE&&!io_edges&&!io_live());
+    puts("PASS selective IRQ wake, TSC wrap, coalescing, timeout and boundary completion");
+}
 int main(void){
+    edges();
+    directed();
     IoWork a,b,c;
     Mock disk={.due=90},usb={.due=72},radio={.due=81};
     caller.owner=&disk;pending_io=&caller;

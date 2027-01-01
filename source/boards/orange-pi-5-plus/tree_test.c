@@ -328,6 +328,7 @@ static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,con
     arm_device[arm_count++].irq=irq;
 }
 volatile uint64_t usb_irqs;
+volatile uint32_t usb_notices[3];
 static int route_fail,ir_route,sense_routes;
 static int gic_route(unsigned id,int on){if(route_fail)return 0;
     if(id==430){adc_route=on;return 1;}

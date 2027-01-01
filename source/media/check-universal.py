@@ -53,6 +53,11 @@ def boot(name, disk=None, stage="live", stick=None):
         cmd += ["-nic", "none"]
     if not disk and medium not in ("ps2", "p3"):
         cmd += ["-device", "qemu-xhci,id=hid"]
+        if medium == "hotplug":
+            # Leave host zero idle. Exercise the second dedicated route and
+            # two hosts sharing the third route on both PC architectures.
+            for bus in ("keys", "peer", "pointer"):
+                cmd += ["-device", f"qemu-xhci,id={bus}"]
         if medium not in ("mouse", "hotplug"):
             cmd += ["-device", "usb-kbd,bus=hid.0"]
         if medium not in ("keyboard", "hotplug"):
@@ -211,8 +216,8 @@ def boot(name, disk=None, stage="live", stick=None):
             if medium == "virtio":
                 expect("VirtIO GPU frame")
             if medium == "hotplug":
-                for device in ("kbd", "mouse"):
-                    call("device_add", driver="usb-" + device, bus="hid.0", id=device)
+                for device, bus in (("kbd", "keys.0"), ("mouse", "pointer.0")):
+                    call("device_add", driver="usb-" + device, bus=bus, id=device)
                 time.sleep(2)
             if stick:
                 for event in ("USB storage mounted", "USB audio ready", "Ethernet online"):

@@ -390,10 +390,10 @@ For a driver running on the boot core, follow the shared wait protocol below.
    once. Return `IO_PENDING` after shortening the delay to any earlier timeout
    or retry. Return `IO_DONE`, `IO_TIMEOUT` or `IO_FAILED` for a final result.
 3. Call `io_await` after submission. The step supplies the channel deadline.
-   Use [`engine_event`](engine.h) to skip unrelated wakes or [`io_irq_probe`](io.h)
-   for a single completion probe. Snapshot the IRQ count before reading the
-   device so an edge during the read stays visible. Keep the context alive
-   until the engine returns a final result.
+   Use [`io_irq_probe`](io.h) for a single completion probe. For a shared
+   interrupt counter, snapshot it before reading device state and use
+   [`io_watch`](work.h) when the step returns pending. Only active watches
+   check counters. Keep the context alive until the final result.
 4. Use the same step for normal completion, missed-interrupt recovery and
    timeout. Never reissue an operation to check progress. Keep driver probes
    free of recursive calls to the desktop, transport client or filesystem.
@@ -528,6 +528,20 @@ queue head into a one-shot deadline. A pending IRQ or batch of ready USB events
 keeps the core runnable. Only the active owner consumes its completion ring.
 The bridge accepts one non-reentrant foreground caller. Command waits inside
 independent control tasks yield to their own task record.
+
+A step with an exclusive completion calls [`io_listen(&wake)`](work.h)
+before returning pending. The foreground calls `io_signal(&wake)` on
+completion or cancellation. The engine unlinks that owner in constant
+time. A deadline also unlinks the owner and gives it a final probe.
+A time-only wait uses `io_listen(NULL)`. Insertion walks the ordered
+deadline list. An unrelated wake checks its head. Steps with no explicit
+wake source remain eligible on each turn.
+
+On PCs, the first two xHCI hosts have separate boot CPU vectors. Further
+hosts share a third vector. The worker NVMe vector uses a separate CPU
+interrupt table. Shared INTx lines still check each source before marking
+its route. ARM maps each supported xHCI host to its own GIC interrupt.
+A transfer completes only after the ring, endpoint and ticket match.
 
 | Area | During a wait | Limit |
 | --- | --- | --- |

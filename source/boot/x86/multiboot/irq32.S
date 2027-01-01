@@ -18,6 +18,8 @@ gate mouse_irq,12
 gate timer_irq,0
 gate rtc_irq,8
 gate usb_irq,16
+gate usb_second_irq,21
+gate usb_shared_irq,22
 gate disk_irq,17
 gate audio_irq,18
 gate ether_irq,19

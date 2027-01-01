@@ -45,6 +45,7 @@ static int driver_bind_usb(XSlot *s,const UsbConfig *cfg,unsigned value){
 static void xhost_bind(unsigned i,Device *d,unsigned controller){
     XHost *hc=xhosts+i;
     hc->dev=d;hc->controller=controller;hc->state=X_DISCOVERED;
+    hc->source=i<2?i:2;
     usb_owner[controller]=i+1;
 }
 static __attribute__((cold)) void usb_online(Device *base,Device *head,unsigned first){

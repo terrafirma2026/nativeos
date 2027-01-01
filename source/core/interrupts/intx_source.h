@@ -7,7 +7,7 @@ struct IntxSource {
     volatile UINT32 *status,*mask,*io;
     volatile UINT64 *events;
     UINT32 key,id,index,low,high,active;
-    volatile UINT32 *pending;
+    volatile UINT32 *pending,*route;
     UINT32 bit;
 };
 IntxSource *intx_bsp;
@@ -33,8 +33,10 @@ int intx_dispatch(IntxSource *first){
             if(mask!=~0u&&(iman?(status&3)==3:!!(status&mask))){
                 *s->mask=iman?status&~3u:0;
                 (void)*s->mask;
-                if(s->events)++*s->events;
-                else *s->pending|=s->bit;
+                if(s->events){
+                    if(s->route)++*s->route;
+                    ++*s->events;
+                }else *s->pending|=s->bit;
                 fired=1;
             }
         }
