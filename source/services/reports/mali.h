@@ -13,10 +13,10 @@ unsigned board_gpu_report(unsigned char *out,unsigned cap,int check){
     ENDL();SAY("MMU | VA ");DEC(mali.mmu&255);SAY(" | PA ");DEC((mali.mmu>>8)&255);
     SAY(" | address spaces ");DEC(__builtin_popcount(mali.spaces));
     ENDL();SAY("GPU cycle counter ");DEC(mali_cycles(&mali));
-    ENDL();SAY("Memory | ");SAY(check?mali_begin(&mali,mali_slot,NULL,0,0):mali.result?mali.result:"idle");
+    ENDL();SAY("Last check | ");SAY(check?mali_begin(&mali,mali_slot,NULL,0,0):mali.result?mali.result:"idle");
     SAY(" | completed ");DEC(mali.count);
     if(mali.version){ENDL();SAY("CSF interface ");HEX(mali.version,8);}
-    ENDL();SAY("Shader submission unavailable");
+    ENDL();SAY("Compute | offscreen blit only");
     return r->n;
 }
 #undef DEC

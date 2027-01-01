@@ -19,7 +19,7 @@ static int usb_irq_stop(Device *d,unsigned *mode,IntxSource *pin){
 #include "drivers/gpu/rga2.h"
 // Only a local request opens the standard workspace snapshot. No file
 // handle or cached file buffer survives the handoff to the device driver.
-static const char *board_csf_command(int queue){
+static const char *board_csf_command(int job){
     const char *path="/workspace/firmware/mali_csffw.bin";
     unsigned a[3];
     if(!ws_idle()||ws_stat(path,0,a)||a[2]||!a[0]||a[0]>ARM_DMA_END-ARM_DMA_BASE||
@@ -28,7 +28,7 @@ static const char *board_csf_command(int queue){
     if(!base)return "Insufficient memory for CSF image";
     uint8_t *data=(void *)(uintptr_t)base;
     const char *result=program_read(path,data,a[0])==a[0]?
-        board_csf_start(data,a[0],queue):"CSF read failed or file changed";
+        board_csf_start(data,a[0],job):"CSF read failed or file changed";
     pages_put(base);
     return result;
 }

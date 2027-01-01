@@ -7,15 +7,18 @@ typedef struct {
     volatile uint32_t *gi,*go,*si,*so;
     uint64_t *ring;
     volatile uint64_t *insert,*extract,*fence;
-    unsigned stream,slots;
+    volatile uint32_t *pixels;
+    unsigned stream,slots,bytes;
 } MaliQueue;
-enum { CSF_IO=0x07ffe000, CSF_RING=0x200000, CSF_FENCE=CSF_RING+4096, CSF_BYTES=64 };
+enum { CSF_JOB_PING, CSF_JOB_FENCE, CSF_JOB_BLIT };
+enum { CSF_IO=0x07ffe000, CSF_RING=0x200000, CSF_FENCE=CSF_RING+4096, CSF_CODE=CSF_FENCE+4096 };
 typedef struct {
     MaliVm vm;
     MaliQueue queue;
     volatile uint32_t *shared,*in,*out;
     unsigned size,version,ping,boot_seen;
 } MaliFirmware;
+#include "valhall.h"
 static void mali_fw_drop(MaliFirmware *fw){
     if(fw->vm.root)arm_dma_free(fw->vm.root);
     *fw=(MaliFirmware){0};
@@ -27,8 +30,8 @@ static uint32_t csf_word(const uint8_t *p){
 }
 // Count distinct table pages for the 32-bit MCU on the first pass. The
 // second pass populates the same ranges in one DMA allocation.
-static int csf_sections(MaliFirmware *fw,const uint8_t *data,unsigned size,unsigned bits,unsigned key,int queue){
-    if(size<20||csf_word(data)!=0xc3f13a6e||data[5])return 0;
+static int csf_sections(MaliFirmware *fw,const uint8_t *data,unsigned size,unsigned bits,unsigned key,int job){
+    if((unsigned)job>CSF_JOB_BLIT||size<20||csf_word(data)!=0xc3f13a6e||data[5])return 0;
     unsigned end=csf_word(data+16);
     if(end<20||end>size)return 0;
     unsigned spans[64]={0},groups=0,tables=mali_levels(bits)-2,pages=0;
@@ -77,9 +80,9 @@ static int csf_sections(MaliFirmware *fw,const uint8_t *data,unsigned size,unsig
         tables+=__builtin_popcount(groups);
         if(!shared||!code||tables>IO_PAGES-pages)return 0;
         unsigned extra=0;
-        if(queue){
+        if(job){
             if(!(spans[1]&(1u<<31)))tables++; // AS0 queue I/O, last 8 KiB of shared VA
-            extra=mali_levels(bits)+4;
+            extra=mali_levels(bits)+4+(job==CSF_JOB_BLIT?3:0);
             if(tables+extra>IO_PAGES-pages)return 0;
         }
         dst=arm_dma_pages(key,pages+tables+extra);
@@ -87,7 +90,7 @@ static int csf_sections(MaliFirmware *fw,const uint8_t *data,unsigned size,unsig
         if(!mali_vm_init(&fw->vm,dst,tables,bits)){arm_dma_free(dst);return 0;}
         dst+=tables*4096;
     }
-    if(queue){
+    if(job){
         MaliQueue *q=&fw->queue;
         unsigned levels=mali_levels(bits);
         memset(dst,0,8192);
@@ -97,7 +100,8 @@ static int csf_sections(MaliFirmware *fw,const uint8_t *data,unsigned size,unsig
         dst+=(2+levels)*4096;
         memset(dst,0,8192);
         q->ring=(void *)dst;q->fence=(void *)(dst+4096);
-        return mali_vm_page(&q->vm,CSF_RING,dst,0,0)&&mali_vm_data(&q->vm,CSF_FENCE,dst+4096);
+        if(!mali_vm_page(&q->vm,CSF_RING,dst,0,0)||!mali_vm_data(&q->vm,CSF_FENCE,dst+4096))return 0;
+        if(job==CSF_JOB_BLIT)return valhall_prepare(q,dst+8192);
     }
     return 1;
 }

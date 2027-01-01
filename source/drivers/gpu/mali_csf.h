@@ -73,13 +73,17 @@ static void mali_finish(MaliCsf *m,const char *error){
     if(!mali_unroute(m))error="IRQ shutdown failed";
     m->due=0;
     m->event=0;
+    int mismatch=0;
     if(!error){
+        dma_acquire();
+        if(m->fw.queue.pixels)mismatch=!valhall_copied(&m->fw.queue);
         write32(m->base+0x304,m->coherency);
         if(read32(m->base+0x304)!=m->coherency)error="coherency restore failed";
-        else m->count++;
+        else if(!mismatch)m->count++;
     }
     m->phase=error?MALI_FENCED:MALI_IDLE;
     m->result=error?error:!csf?"MMU and L2 passed":
+              mismatch?"CSF pixel mismatch":m->fw.queue.pixels?"CSF blit passed":
               m->fw.queue.vm.root?"CSF queue passed":"CSF ping passed";
     if(csf&&!error){
         m->version=m->fw.version;
@@ -124,15 +128,15 @@ static int mali_interrupt(MaliCsf *m,unsigned id){
     __atomic_fetch_or(&m->event,status,__ATOMIC_RELEASE);
     return 1;
 }
-static const char *mali_begin(MaliCsf *m,unsigned key,const uint8_t *data,unsigned size,int queue){
+static const char *mali_begin(MaliCsf *m,unsigned key,const uint8_t *data,unsigned size,int job){
     if(m->phase==MALI_FENCED)return m->result;
     if(m->due)return "in progress";
     if(!m->id||!m->irq||!m->mmu_irq||!hz||(data&&!m->job_irq))return "unavailable";
-    if(queue&&(!data||!(m->spaces&2)))return "AS1 unavailable";
+    if(job&&(!data||!(m->spaces&2)))return "AS1 unavailable";
     if(!mali_unused(m))return "busy";
     unsigned bits=m->mmu&255,levels=mali_levels(bits);
     if(data){
-        if(!csf_sections(&m->fw,data,size,bits,key,queue))return "CSF layout or DMA allocation failed";
+        if(!csf_sections(&m->fw,data,size,bits,key,job))return "CSF layout or DMA allocation failed";
     }else if(!m->vm.root){
         // One persistent scratch page in the CSF shared window plus its path.
         uint8_t *p=arm_dma_pages(key,levels+1);

@@ -14,6 +14,7 @@ static int csf_queue_open(MaliFirmware *fw,uint64_t cores){
         volatile uint32_t *s=g+16+i*(step/4);
         unsigned features=s[0],slots=(features>>8)&255;
         if(!(features&0x10000)||(features&255)<3||!slots||slots>16)continue;
+        if(q->pixels&&((features&255)<39||slots<2))continue;
         unsigned off[]={0,4096,4*(fw->in-p),4*(fw->out-p),g[1]-CSF_SHARED,
                         g[2]-CSF_SHARED,s[1]-CSF_SHARED,s[2]-CSF_SHARED};
         unsigned len[]={32,groups*stride,32,28,88,32,96,192};
@@ -36,15 +37,17 @@ static void csf_group_notify(MaliFirmware *fw,uintptr_t b){
 }
 static void csf_submit(MaliFirmware *fw,uintptr_t b){
     MaliQueue *q=&fw->queue;
-    // One cache line. MOV48 address and increment, WAIT all scoreboards,
-    // SYNC_ADD64 with system scope and error propagation, ERROR_BARRIER, NOPs.
-    q->ring[0]=(1ull<<56)|CSF_FENCE;
-    q->ring[1]=(1ull<<56)|(2ull<<48)|1;
-    q->ring[2]=(3ull<<56)|(((1ull<<q->slots)-1)<<16);
-    q->ring[3]=(51ull<<56)|(2ull<<32)|1;
-    q->ring[4]=47ull<<56;
+    uint64_t *p=q->ring;
+    if(q->pixels)p=valhall_dispatch(p);
+    // The same fence terminates both the empty and compute submissions.
+    *p++=(1ull<<56)|CSF_FENCE;
+    *p++=(1ull<<56)|(2ull<<48)|1;
+    *p++=(3ull<<56)|(((1ull<<q->slots)-1)<<16);
+    *p++=(51ull<<56)|(2ull<<32)|1;
+    *p++=47ull<<56;
+    q->bytes=((unsigned)(p-q->ring)*8+63)&~63u; // zero padding is NOP
     dma_release();
-    *q->insert=CSF_BYTES;
+    *q->insert=q->bytes;
     volatile uint32_t *s=q->si,*g=q->gi;
     s[1]=1u<<8;s[3]=~0u;
     s[4]=CSF_RING;s[5]=0;s[6]=4096;
@@ -68,10 +71,10 @@ static int csf_group_event(MaliFirmware *fw,uintptr_t b,int terminating){
     dma_acquire();
     uint64_t done=q->extract[0],value=q->fence[0];
     if((changed>>31)||((q->so[0]^q->si[0])&0xcc000000u)||
-       done>CSF_BYTES||value>1||q->fence[1])return -1;
+       done>q->bytes||value>1||q->fence[1])return -1;
     unsigned events=changed&0x30000000;
     if(events)q->gi[0]^=events;
-    if(!(changed&23)&&done==CSF_BYTES&&!q->extract[1]&&value==1){
+    if(!(changed&23)&&done==q->bytes&&!q->extract[1]&&value==1){
         if(!terminating){
             q->gi[0]&=~7u;
             csf_group_notify(fw,b);

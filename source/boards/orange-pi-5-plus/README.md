@@ -78,7 +78,7 @@ The [register simulation](../../tests/gpu/rga2_test.c) compares both framebuffer
 
 The [RK3588 driver](../../drivers/gpu/rk3588_mali.h) lists the GPU even when it cannot bind. It checks the device tree, power, clocks and resets before reading the hardware ID. Firmware must leave the GPU domain powered and clocked. The desktop can use RGA2E independently.
 
-Run `gpu` in Console or over SSH for the core count, address widths, raw cycle counter and last memory check. To test an idle GPU, run `gpu check` locally, then `gpu` again for the result.
+Run `gpu` in Console or over SSH for the core count, address widths, raw cycle counter and last GPU check. To test an idle GPU, run `gpu check` locally, then `gpu` again for the result.
 
 The [control driver](../../drivers/gpu/mali_csf.h) powers up L2, asks the [GPU MMU](../../drivers/gpu/mali_mmu.h) to install and remove a single data mapping in address space 0, flushes the caches and powers down L2. The first check reserves up to 20 KiB from the shared DMA pool for the page tables and one scratch page. Later checks reuse the same allocation. GPU and MMU interrupts advance the sequence. Each operation has a 20 ms timeout. A fault or lost completion disables further checks until restart.
 
@@ -94,7 +94,9 @@ The [loader](../../drivers/gpu/mali_firmware.h) prepares private DMA pages and m
 
 For a stronger check, run `gpu queue` locally with the same file. It needs a second GPU address space and a compute stream. The driver submits a 64-byte stream that increments a counter in DMA memory. Success requires the expected counter, a drained stream, termination and shutdown. A missing completion or device fault stops the check and reserves the DMA pages until restart.
 
-The [queue model](queue_test.h) decodes the stream from the programmed page tables. [Tests](csf_test.h) use synthetic sections and simulated replies, including reversed interrupt order and a stale acknowledgement. They do not execute Arm firmware or submit shaders. Real firmware compatibility is unverified.
+Run `gpu blit` locally to exercise a [Valhall compute shader](../../drivers/gpu/valhall.h) with the same firmware. It copies 32 × 16 pixels between private GPU buffers with different row lengths. Check `gpu` for `CSF blit passed` after shutdown. NativeOS checks the destination and its padding. The desktop continues using RGA2E or the CPU.
+
+The [queue model](queue_test.h) reads the stream through the programmed page tables. A [small instruction model](valhall_test.h) executes the copy and tests incorrect pixels and padding. [Firmware tests](csf_test.h) use synthetic sections and simulated replies. Physical shader execution and Arm firmware compatibility remain unverified.
 
 ## HDMI input
 
@@ -129,4 +131,4 @@ The first command builds the board payload. The second compiles the Orange Pi de
 
 Pass the built ISO path to test.sh to exercise disposable NVMe, eMMC, microSD and USB installations, drive exclusion, the installed U-Boot script and file persistence in QEMU. QEMU models both card slots with SDHCI. The [DesignWare simulation](../../tests/storage/dw_mmc_test.c) exercises DMA descriptors, interrupt ordering, removal and failed transfers separately. The test builds a temporary virt U-Boot and replaces the installed payload on a disposable SSD with the virt build. It boots the SSD twice and checks for a real NVMe interrupt. The RK3588 PCIe link, address windows and SMMU state are tested separately with simulated registers.
 
-Debug is unavailable on this board. An inventory entry without a bound driver does not enable the hardware. HDMI FRL and Mali acceleration remain unavailable. The power sequences have only been exercised in register simulation. HDMI electrical behavior, incoming pixel order and real DMA completion still require board validation.
+Debug is unavailable on this board. An inventory entry without a bound driver does not enable the hardware. HDMI FRL and Mali desktop acceleration remain unavailable. The power sequences have only been exercised in register simulation. HDMI electrical behavior, incoming pixel order and real DMA completion still require board validation.
