@@ -17,6 +17,7 @@
 #include "network/wire.h"
 #include "drivers/pci/scan.h"
 
+static CpuTopology cpu_topology;
 static Panel panel;
 static _Alignas(64) Canvas canvas;
 static void admit_ram(uint64_t address,uint64_t pages){
@@ -55,7 +56,7 @@ static void start_clock(void){
     unsigned a,b,c,d;
     __cpuid(1,a,b,c,d);
     if(!(d&16))mb_fail("Missing TSC");
-    topology_add(&topology,(CpuLocation){.apic=b>>24});
+    topology_init(&cpu_topology,(CpuLocation){.hardware_id=b>>24});
     if(__get_cpuid_max(0x80000000,NULL)>=0x80000004){
         unsigned id[12];
         for(unsigned i=0;i<3;i++){

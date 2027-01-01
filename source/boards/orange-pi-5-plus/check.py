@@ -47,16 +47,26 @@ with tempfile.TemporaryDirectory() as folder:
     fb,extra=screens(tree,not ohci)
     # Boot once without any display or PCI host. The RAM desktop must still start.
     prop(fb,"status","s","disabled")
+    # Leave physical slots 0, 2, 3, 5, 6, 7. They must accept jobs as CPUs 0 through 5.
+    for i in (1,4):prop(f"/cpus/cpu@{i}","status","s","disabled")
     with log.open("wb") as out:
         vm = subprocess.Popen(base+["-M",machine,"-kernel",image,"-dtb",tree,"-serial","stdio"],
                               stdin=subprocess.PIPE,stdout=out)
         try:
             wait_for("Offscreen desktop")
             wait_for("Desktop ready")
-            print("PASS headless desktop without USB or firmware display")
+            vm.stdin.write(b"\x14")
+            vm.stdin.flush()
+            wait_for("CPU 0+++++--")
+            time.sleep(.2)
+            vm.stdin.write(b"\x14")
+            vm.stdin.flush()
+            wait_for("CPU 012345--")
+            print("PASS headless desktop and five workers with two missing CPU slots")
         finally:
             vm.terminate()
             vm.wait(timeout=6)
+    for i in (1,4):prop(f"/cpus/cpu@{i}","status","s","okay")
     prop(fb,"status","s","okay")
     if ohci:
         devices=["-device","pci-ohci,addr=3,id=host","-device","usb-kbd,bus=host.0,id=kbd",

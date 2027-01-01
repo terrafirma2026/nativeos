@@ -64,7 +64,7 @@ static uintptr_t pci_nvme_endpoint(const void *dt,int selected,ArmNvme *out){
 static void pci_nvme_unmask(void){}
 static void virt_status(void){
     char state[]="CPU 0------- timer 0 usb 0\n";
-    for(unsigned i=1;i<ARM_CPUS;i++){
+    for(unsigned i=1;i<cpu_topology.count;i++){
         ArmStats s;
         if(!arm_worker_stats(i,&s))continue;
         state[4+i]=s.samples?'0'+i:'+';

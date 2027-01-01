@@ -1,7 +1,6 @@
 // Single foreground core. A board supplies its input sources, clock and
 // interrupt mask. Shared code owns desktop work, sampling and deadlines.
-static CpuTopology topology;
-static const CpuTopology *hw_topology(void){return &topology;}
+static const CpuTopology *hw_topology(void){return &cpu_topology;}
 static unsigned hw_load(unsigned i){return panel.trace[i][HISTORY-1];}
 static int ui_frequency(unsigned target){(void)target;return 0;}
 static int ui_keys(char *out){*out=0;return 0;}

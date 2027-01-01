@@ -1216,7 +1216,7 @@ static void vm_check(void){
     CHECKJOB(!vm_core(0,1,result)&&!vm_core(VM_CPUS,0,result));
     for(unsigned k=4;k<VM_CPUS;k++){
         CHECKJOB(vm_core(k,1,result)==1&&result[2]==1&&result[4]>0);
-        CHECKJOB(result[1]==cpu_topology.location[k].apic);
+        CHECKJOB(result[1]==cpu_topology.location[k].hardware_id);
         CHECKJOB(vm_core(k,4,result)==1&&!result[2]);
     }
     for(unsigned k=1;k<=3;k++)

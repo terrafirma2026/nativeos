@@ -40,7 +40,7 @@ int lab_speed_ack(uint32_t *state,uint64_t *until){
 int lab_core(unsigned k,unsigned op,uint64_t *v,uint64_t *ticket){
     if(k>=cpu_topology.count||op>JOB_STOP||(!k&&op))return 0;
     v[0]=loads[k];
-    if(!k){v[1]=cpu_topology.location[0].apic;return 1;}
+    if(!k){v[1]=cpu_topology.location[0].hardware_id;return 1;}
     if(!worker_online(k))return 0;
     Worker w={0};
     if(!worker_snapshot(k,&w))return await_worker(ticks(),ticket,0);

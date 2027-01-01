@@ -35,10 +35,10 @@ int console_step(Command *c,const uint8_t *line,unsigned len,uint8_t *out){
 #endif
         SAY("status net irq gpu help exit | cores | core ID status/start/start fir/benchmark/stop | ls cat write save | SFTP");break;
     case ALL:case CPU:
-        if(c->arg>=ARM_CPUS||(!c->arg&&c->op)){SAY("Use cores to list available workers.");c->status=2;break;}
+        if(c->arg>=cpu_topology.count||(!c->arg&&c->op)){SAY("Use cores to list available workers.");c->status=2;break;}
         if(c->op&&!arm_work(c->arg,c->op)){SAY("Worker busy or unavailable");c->status=1;break;}
         if(!c->arg)SAY("Core 0 foreground");
-        for(unsigned id=1;id<ARM_CPUS;id++){
+        for(unsigned id=1;id<cpu_topology.count;id++){
             if(c->kind==CPU&&c->arg!=id)continue;
             if(c->kind==ALL)ENDL();
             ArmStats state;

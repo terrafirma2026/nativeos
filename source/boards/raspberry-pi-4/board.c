@@ -9,6 +9,7 @@ static PiDevices hw;
 #include "drivers/board/gicv2.h"
 #include "drivers/storage/sd/arm.h"
 #include "drivers/board/spin_table.h"
+static inline unsigned board_mpidr(unsigned slot){return slot;}
 #include "../../boot/arm64/workers.h"
 #include "drivers/board/bcm2711.h"
 #include "drivers/board/gpio_bcm2711.h"
@@ -54,11 +55,12 @@ static void board_start(const void *tree){
     arm_log("NativeOS Pi 4 ARM64\n");
     inventory(tree);
     memory();
-    ArmBoard board={framebuffer(),hw.ram,hw.cpu_mask,{hw.workspace,hw.usb_id}};
+    ArmBoard board={framebuffer(),hw.ram,{hw.workspace,hw.usb_id}};
     if(gic_start()){
         if(hw.uart&&gic_route(hw.uart_irq,1))uart_start();
         __asm__ volatile("dsb sy; msr daifclr,#2; isb":::"memory");
     }
+    arm_topology(&cpu_topology,hw.cpu_mask);
     workers_start();
     usb_start();
     genet_start();

@@ -17,11 +17,9 @@ const char *arm_power(int off){
     return "Firmware power control unavailable";
 }
 extern void arm_secondary(void);
-static unsigned start_cores(void){
-    unsigned mask=1;
-    for(unsigned i=1;i<ARM_CPUS;i++){
-        if(!(hw.cpus&(1u<<i)))continue;
-        if(!psci(0xc4000003,board_mpidr(i),(uintptr_t)arm_secondary))mask|=1u<<i;
-    }
-    return mask;
+static void start_cores(void){
+    // A failed start leaves the discovered CPU offline in its original slot.
+    __asm__ volatile("dsb ishst":::"memory");
+    for(unsigned i=1;i<cpu_topology.count;i++)
+        psci(0xc4000003,cpu_topology.location[i].hardware_id,(uintptr_t)arm_secondary);
 }

@@ -2,7 +2,7 @@
 // Preserve a usable foreground CPU even if MP Services is incomplete.
 static void processors_read(CpuTopology *t,EFI_MP_SERVICES_PROTOCOL *mp,unsigned bsp){
     UINTN total=0,on=0,boot=0;
-    *t=(CpuTopology){.count=1,.cores=1,.packages=1,.location={{.apic=bsp}}};
+    topology_init(t,(CpuLocation){.hardware_id=bsp});
     if(!mp||
        EFI_ERROR(mp->GetNumberOfProcessors(mp,&total,&on))||!on||on>total||
        EFI_ERROR(mp->WhoAmI(mp,&boot))||boot>=total)return;
@@ -17,7 +17,7 @@ static void processors_read(CpuTopology *t,EFI_MP_SERVICES_PROTOCOL *mp,unsigned
         }
         CpuLocation loc={p.Location.Package,p.Location.Core,p.Location.Thread,p.ProcessorId};
         if(!n){
-            if(loc.apic!=bsp)return;
+            if(loc.hardware_id!=bsp)return;
             t->location[0]=loc;
         }else topology_add(t,loc);
     }

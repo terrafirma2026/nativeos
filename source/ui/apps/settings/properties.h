@@ -62,7 +62,7 @@ static void device_properties(Bounds b,uint64_t key){
             char *p=append_text(number(v,loc->package)," / ");
             number(append_text(number(p,loc->core)," / "),loc->thread);
             device_prop(b,1,"Socket / core / thread",v,FG);
-            number(v,loc->apic);device_prop(b,4,HW_ID,v,FG);
+            number(v,loc->hardware_id);device_prop(b,4,HW_ID,v,FG);
             int online=!i||panel.job[i]!=4;
             device_prop(b,2,"Status",!online?"Unavailable":i&&panel.job[i]?"Running job":"Online",online?GREEN:WARM);
             append_text(number(v,hw_load(i)),"%");device_prop(b,3,"Load",online?v:"--",FG);

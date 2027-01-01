@@ -5,6 +5,20 @@ has one CPU owner. The owner posts descriptors, handles notifications and
 retires completed requests. The device transfers the bytes. Independent
 queues can make progress simultaneously.
 
+## CPU identity
+
+[CPU topology](cpu/topology.h) assigns consecutive logical IDs for one boot.
+ID 0 runs the foreground. The console, Settings and worker queues use the
+same IDs. A discovered worker that fails to start stays offline at its
+assigned index. Dispatch does not search the topology.
+
+[ARM](../boot/arm64/topology.h) maps each physical slot to a logical ID at
+worker entry. [x86-64](../boot/x86/multiboot/processors.h) reads enabled
+processor IDs from ACPI and uses CPUID to group threads, cores and packages.
+Without usable domain widths it reports one core per accepted APIC ID.
+The x86 worker startup path accepts IDs 0 through 254. i686 runs one CPU.
+[EFI development builds](../boot/x86/efi/processors.h) use MP Services.
+
 ## One DMA engine across the system
 
 Each driver calls the [channel API](dma.h) on the CPU that owns its queue.

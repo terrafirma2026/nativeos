@@ -11,8 +11,8 @@
 #include "drivers/storage/nvme/pair.h"
 #define NATIVE_PCI_CONFIG_H
 typedef struct { UINT32 key,id,msix,msi; UINT64 length[6]; } Device;
-typedef struct { UINT32 b; } CpuId;
-static CpuId cpu_leaf(unsigned leaf,unsigned sub){(void)leaf;(void)sub;return (CpuId){0};}
+#include "core/cpu/topology.h"
+static CpuTopology cpu_topology;
 static Device device;
 static UINT32 config[64],bar[2048],table[4][4];
 static unsigned drop,table_reads;
@@ -107,7 +107,9 @@ static void fixture(void){
     nv_setup_attempted=nv_irq_mode=nv_prepared=allocated=fail_at=bad_tag=commands=0;
     capacity=3;hz=1000000000;io_park=complete_admin;answer=0x30003;
     lab_enabled=1;reg_set(0x1c,1);
+    topology_init(&cpu_topology,(CpuLocation){0});
     for(unsigned i=0;i<3;i++){
+        topology_add(&cpu_topology,(CpuLocation){.core=i+1,.hardware_id=9+i});
         speed[i][AP_ACK/4]=1;
         speed[i][AP_ID/4]=speed[i][AP_EXPECTED_ID/4]=9+i;
     }

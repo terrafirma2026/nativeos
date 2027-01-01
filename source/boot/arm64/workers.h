@@ -1,5 +1,7 @@
 // Each worker owns its stack and counters. Only the foreground submits work.
 #include "core/cpu/samples.h"
+#include "topology.h"
+CpuTopology cpu_topology;
 _Alignas(64) unsigned char arm_stacks[ARM_CPUS-1][16384];
 static struct WorkerPort {
     _Alignas(64) unsigned target,request;
@@ -8,7 +10,7 @@ static struct WorkerPort {
 } ports[ARM_CPUS];
 
 int arm_worker_stats(unsigned id,ArmStats *s){
-    if(!id||id>=ARM_CPUS)return 0;
+    if(!id||id>=cpu_topology.count)return 0;
     struct WorkerPort *p=ports+id;
     if(!__atomic_load_n(&p->target,__ATOMIC_ACQUIRE))return 0;
     s->job=__atomic_load_n(&p->request,__ATOMIC_ACQUIRE);
@@ -18,7 +20,7 @@ int arm_worker_stats(unsigned id,ArmStats *s){
     return 1;
 }
 int arm_work(unsigned id,unsigned op){
-    if(!id||id>=ARM_CPUS||!op||op>JOB_STOP)return 0;
+    if(!id||id>=cpu_topology.count||!op||op>JOB_STOP)return 0;
     struct WorkerPort *p=ports+id;
     unsigned target=__atomic_load_n(&p->target,__ATOMIC_ACQUIRE);
     if(!target)return 0;
@@ -33,8 +35,10 @@ int arm_work(unsigned id,unsigned op){
     return 1;
 }
 
-void arm_worker(unsigned id){
+void arm_worker(unsigned slot){
     enable_memory();
+    unsigned id=arm_logical_id(&cpu_topology,slot);
+    if(!id)return;
     struct WorkerPort *p=ports+id;
     unsigned target=worker_target();
     __atomic_store_n(&p->target,target,__ATOMIC_RELEASE);

@@ -67,9 +67,9 @@ static void sample_workers(uint64_t elapsed);
 #include "ui/adapters/foreground.h"
 static void sample_workers(uint64_t elapsed){
     static uint64_t busy[ARM_CPUS];
-    for(unsigned i=1;i<topology.count;i++){
+    for(unsigned i=1;i<cpu_topology.count;i++){
         ArmStats state;
-        if(!arm_worker_stats(topology.location[i].core,&state)){
+        if(!arm_worker_stats(i,&state)){
             panel.job[i]=4;
             trace_load(&panel,i,0);
             continue;
@@ -176,11 +176,7 @@ void arm_desktop(const ArmBoard *board){
     boot_pages=((uintptr_t)__stack-ARM_RAM_BASE+4095)/4096;
     hardware.installed=board->ram;
     hardware.mapping="Direct";
-    for(unsigned i=0;i<ARM_CPUS;i++){
-        if(!(board->cpu_mask&(1u<<i)))continue;
-        if(i)panel.job[topology.count]=4;
-        topology_add(&topology,(CpuLocation){.core=i,.apic=i});
-    }
+    for(unsigned i=1;i<cpu_topology.count;i++)panel.job[i]=4;
     panel.phase=NET_ABSENT;
     sound_arm_init();
     arm_io_start();

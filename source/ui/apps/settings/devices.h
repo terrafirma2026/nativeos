@@ -121,7 +121,7 @@ static char *hw_pair(char *p,unsigned a,unsigned b){
 }
 #ifdef NATIVE_ARM64
 #define HW_BUS "SoC / PCIe"
-#define HW_ID "Core ID"
+#define HW_ID "Affinity ID"
 static char *hw_address(char *s,unsigned a){
     if(a>=arm_count)return append_text(s,"Unknown");
     uint64_t base=arm_device[a].base;

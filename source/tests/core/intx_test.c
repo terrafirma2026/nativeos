@@ -38,8 +38,8 @@ static struct {int pci_incomplete;} hardware;
 static UINT32 cfg[2][16],regs[256];
 static _Alignas(8) UINT32 worker[256],*speed_pages[]={worker};
 static int worker_online(unsigned k){return k==1;}
-static struct {unsigned b;} mock_bsp;
-#define cpu_leaf(a,b) mock_bsp
+#include "core/cpu/topology.h"
+static CpuTopology cpu_topology={.count=2,.location={[1]={.hardware_id=7}}};
 static UINT32 pci_read(UINT32 key,unsigned off){return cfg[key==devices[1].key][off/4];}
 static void pci_write16(UINT32 key,unsigned off,UINT16 v){cfg[key==devices[1].key][off/4]=v;}
 static PciCaps pci_caps(UINT32 key){Device d=devices[key==devices[1].key];return (PciCaps){1,d.msi,d.msix};}
@@ -113,6 +113,8 @@ static void shared(UINT8 *table){
     d->msix=d->msi=0;cfg[1][1]=0x406;
     table[75]=18;cfg[0][0]=1;cfg[0][1]=0x406;
     IntxSource remote={0};
+    worker[AP_ID/4]=worker[AP_EXPECTED_ID/4]=9;
+    assert(irq_target(1)==255&&irq_target(2)==255);
     worker[AP_ID/4]=worker[AP_EXPECTED_ID/4]=0;
     assert(!intx_claim(devices,&remote,1,&rx,&cause,&mask)&&regs[50]==PIN_MASK);
     worker[AP_ID/4]=worker[AP_EXPECTED_ID/4]=7;

@@ -61,6 +61,7 @@ static void start_io(void){
     if(d||(a&0xc00)!=0x800)return;
     local_apic=(void *)(a&~4095u);
     if(!local_apic)return;
+    cpu_topology.location[0].hardware_id=local_apic[8]>>24;
     local_apic[0xf0/4]=0x100|VECTOR_SPURIOUS;
     local_apic[0x80/4]=0;
     clock_ready=1;

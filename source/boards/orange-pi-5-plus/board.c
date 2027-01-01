@@ -130,7 +130,8 @@ static void board_start(const void *dt){
     thermal_start(dt);
     hdmi_start();
     rx_attach(dt);
-    unsigned mask=start_cores();
+    arm_topology(&cpu_topology,hw.cpus);
+    start_cores();
     rtc_attach(dt);
     ir_discover(dt);
     audio_attach(dt);
@@ -140,6 +141,6 @@ static void board_start(const void *dt){
     sar_attach(dt);
     if(hw.fb.pixels)device("Framebuffer",(uintptr_t)hw.fb.pixels,0x030000,0,"SimpleFB");
     __asm__ volatile("dsb sy; msr daifclr,#2; isb":::"memory");
-    ArmBoard board={hw.fb,hw.ram,mask,{workspace,disk_id}};
+    ArmBoard board={hw.fb,hw.ram,{workspace,disk_id}};
     arm_desktop(&board);
 }

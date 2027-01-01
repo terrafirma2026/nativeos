@@ -32,19 +32,9 @@ static void mb_clock(void){
     }
     mb_fail("TSC calibration failed");
 }
+#include "processors.h"
 static void mb_processors(void){
-    unsigned bsp=cpu_leaf(1,0).b>>24;
-    topology_add(&cpu_topology,(CpuLocation){.apic=bsp});
-    const UINT8 *m=boot_madt;
-    if(!m)return;
-    unsigned n=u32le(m+4);
-    for(unsigned off=44;off+2<=n;){
-        const UINT8 *r=m+off;
-        if(r[1]<2||r[1]>n-off)return;
-        if(!r[0]&&r[1]>=8&&(u32le(r+4)&1)&&r[3]!=bsp)
-            topology_add(&cpu_topology,(CpuLocation){.core=cpu_topology.count,.apic=r[3]});
-        off+=r[1];
-    }
+    madt_processors(&cpu_topology,boot_madt);
     // SIPI vectors have to live in conventional RAM below 1 MiB.
     for(unsigned i=0;i<info.length;i+=info.stride){
         const uint8_t *p=info.map+i;

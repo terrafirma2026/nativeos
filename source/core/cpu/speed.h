@@ -30,7 +30,7 @@ static int worker_page(UINT32 addr){
     UINT32 table=addr+AP_GDT,entry=addr+AP_ENTRY32;
     cp(page+AP_GDTR+2,(UINT8 *)&table,4);
     cp(page+AP_FAR32,(UINT8 *)&entry,4);
-    page[AP_EXPECTED_ID]=cpu_topology.location[i+1].apic;
+    page[AP_EXPECTED_ID]=cpu_topology.location[i+1].hardware_id;
     speed_pages[worker_count++]=(volatile UINT32 *)(UINTN)addr;
     return 1;
 }
@@ -48,7 +48,7 @@ static void speed_deliver(UINT32 dest,UINT32 vector){
     }
 }
 static int speed_ipi(UINT32 dest,UINT32 vector){
-    if(dest>=255||dest==cpu_topology.location[0].apic||!speed_icr_idle())return 0;
+    if(dest>=255||dest==cpu_topology.location[0].hardware_id||!speed_icr_idle())return 0;
     speed_deliver(dest,vector);
     return speed_icr_idle();
 }
@@ -99,7 +99,7 @@ static int worker_mapping(void){
     UINT64 stacks=pages_get(worker_count*WORKER_PAGES,0);
     if(!stacks){if(low!=root)pages_put(low);return 0;}
     if(low!=root)cp((UINT8 *)(UINTN)low,(const UINT8 *)(UINTN)root,4096);
-    UINT32 nx=cpu_counter(0xc0000080)&0x800,bsp=cpu_topology.location[0].apic;
+    UINT32 nx=cpu_counter(0xc0000080)&0x800,bsp=cpu_topology.location[0].hardware_id;
     for(unsigned i=0;i<worker_count;i++){
         volatile UINT32 *p=speed_pages[i];
         p[AP_PML4/4]=(UINT32)low;
