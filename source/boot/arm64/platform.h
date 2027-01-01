@@ -1,0 +1,50 @@
+#pragma once
+#include "board.h"
+#include "../../display/frame.h"
+#include "layout.h"
+_Static_assert(ARM_CPUS>0&&ARM_CPUS<=32,"ARM boot CPU mask");
+typedef struct {
+    Display display;
+    uint64_t ram;
+    unsigned cpu_mask;
+    BoardStorage storage;
+} ArmBoard;
+typedef struct {
+    const char *name,*driver;
+    uintptr_t base;
+    unsigned cls,irq,id;
+} ArmDevice;
+enum { IO_BASE=ARM_DMA_BASE,IO_END=ARM_DMA_END,IO_PAGES=(IO_END-IO_BASE)/4096 };
+static inline int arm_dma_window(const void *p,uint64_t bytes){
+    uintptr_t a=(uintptr_t)p;
+    return a>=IO_BASE&&a<IO_END&&bytes<=IO_END-a;
+}
+extern unsigned arm_count;
+extern ArmDevice arm_device[ARM_DEVICES];
+unsigned arm_temperature(void);
+unsigned arm_clock(unsigned);
+extern volatile unsigned foreground_irqs;
+void arm_desktop(const ArmBoard *);
+void arm_key(unsigned,unsigned);
+void arm_hid_changed(void);
+void arm_keys(const unsigned char report[8]);
+void arm_pointer(int,int,int,int);
+void arm_network(unsigned phase,uint32_t ip,unsigned mbps);
+void arm_log(const char *);
+uint64_t arm_io_deadline(uint64_t now);
+uint64_t arm_ms(void);
+void arm_events(void);
+int arm_transport(int working,int completed);
+void arm_ssh_status(unsigned state);
+uint64_t arm_wait(void);
+// All ARM deadlines use the physical counter. Only uptime needs an epoch.
+static inline uint64_t arm_ticks(void){
+    uint64_t t;
+    __asm__ volatile("isb; mrs %0,cntpct_el0":"=r"(t));
+    return t;
+}
+extern uint64_t hz;
+typedef struct {uint64_t samples,busy;unsigned job,value;} ArmStats;
+int arm_worker_stats(unsigned id,ArmStats *s);
+int arm_work(unsigned id,unsigned op);
+const char *arm_power(int);

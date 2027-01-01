@@ -17,11 +17,12 @@ cc=gcc
 units=("$console"/{commands,store}.c)
 if [[ "${1:-}" == --arm64 ]]; then
     shift
+    board=$1; shift
     cc=clang
     flags+=(-I"$dir/.." "$@")
     set --
     # Keep command parsing compact without changing the transport or crypto flags.
-    units=(-Oz "$dir/../boot/pi/commands.c")
+    units=(-Oz "$board/commands.c")
 fi
 "$cc" "${flags[@]}" -DCONFIGURED=1 -DHAVE_TI_MODE=1 -DNATIVE_LITTLE_ENDIAN=1 -DSODIUM_STATIC=1 -c "${sodium[@]}"
 "$cc" "${flags[@]}" -c "${lwip[@]}"

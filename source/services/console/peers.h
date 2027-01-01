@@ -36,7 +36,7 @@ static err_t accept_peer(void *ctx,struct tcp_pcb *pcb,err_t err){
     return ERR_ABRT;
 }
 static void release_peer(Peer *p){
-#ifndef NATIVE_PI
+#ifndef NATIVE_ARM64
     unsigned power=p->power;
 #endif
     detach(&p->stream,0);
@@ -50,7 +50,7 @@ static void release_peer(Peer *p){
     }
     lab_keep_path(q?lwip_ntohl(q->remote_ip.addr):0,q?q->remote_port:0);
     sodium_memzero(p,sizeof *p);
-#ifndef NATIVE_PI
+#ifndef NATIVE_ARM64
     if(power==1)lab_reboot();
     if(power==2)lab_poweroff();
 #endif

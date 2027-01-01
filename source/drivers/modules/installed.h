@@ -19,8 +19,8 @@ static struct {
 } installed_drivers;
 
 static void driver_restore(void){
-#ifdef NATIVE_PI
-    if(!persistent||!ws_ready())return;
+#ifdef NATIVE_ARM64
+    if(portable_live()||!ws_ready())return;
 #else
 #ifdef NATIVE_PORTABLE
     if(live_mode)return;

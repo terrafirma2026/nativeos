@@ -119,13 +119,13 @@ static char *hw_hex(char *p,unsigned value,int digits){
 static char *hw_pair(char *p,unsigned a,unsigned b){
     p=hw_hex(p,a,4);*p++=':';return hw_hex(p,b,4);
 }
-#ifdef NATIVE_PI
+#ifdef NATIVE_ARM64
 #define HW_BUS "SoC / PCIe"
 #define HW_ID "Core ID"
 static char *hw_address(char *s,unsigned a){
-    if(a>=pi_count)return append_text(s,"Unknown");
-    uint64_t base=pi_device[a].base;
-    if(pi_device[a].id){
+    if(a>=arm_count)return append_text(s,"Unknown");
+    uint64_t base=arm_device[a].base;
+    if(arm_device[a].id){
         char *p=hw_hex(s,base>>8,2);
         return number(append_text(p,":00."),base&7);
     }
@@ -143,8 +143,8 @@ static char *hw_address(char *s,unsigned a){
 #endif
 static const char *device_model(void){return *model_name?model_name:"Computer";}
 static const char *device_pci_type(PciInfo p){
-#ifdef NATIVE_PI
-    if(!p.id&&p.address<pi_count)return pi_device[p.address].name;
+#ifdef NATIVE_ARM64
+    if(!p.id&&p.address<arm_count)return arm_device[p.address].name;
 #endif
     if(p.id==0x816810ec)return "Realtek Ethernet";
     if(p.id==0x24fd8086)return "Intel Wireless";

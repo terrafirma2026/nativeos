@@ -94,7 +94,7 @@ static void device_properties(Bounds b,uint64_t key){
             number(append_text(copy_text(v,64,d.driver),"   #"),d.generation);
             device_prop(b,1,"Driver",v,FG);
         }else device_prop(b,1,"Driver",d.driver?d.driver:"No Native driver",d.driver?FG:DESK_DIM);
-#ifdef NATIVE_PI
+#ifdef NATIVE_ARM64
         hw_address(v,d.address);device_prop(b,2,d.id?"PCI address":"Register base",v,FG);
         if(d.id){hw_pair(v,d.id,d.id>>16);device_prop(b,3,"Vendor / Device",v,FG);}
         else if(d.irq){number(v,d.irq);device_prop(b,3,"GIC interrupt",v,FG);}

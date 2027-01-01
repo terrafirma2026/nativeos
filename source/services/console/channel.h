@@ -149,7 +149,7 @@ static void command_step(void *arg){
     Call *call=arg;
     call->result=console_step(call->cmd,call->line,call->n,call->out);
 }
-#ifndef NATIVE_PI
+#ifndef NATIVE_ARM64
 typedef struct {Byte bytes[65];int ok;} Join;
 static void provision(void *arg){
     Join *j=arg;
@@ -203,7 +203,7 @@ static void serve(void){
             if(mode!=SHELL)channel_exit(&c,1);
             continue;
         }
-#ifndef NATIVE_PI
+#ifndef NATIVE_ARM64
         if(mode==EXEC&&cmd->provision){
             Join join={0};
             if(channel_read(&c,join.bytes,65)==65&&join.bytes[0]&&join.bytes[0]<=32)

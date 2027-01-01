@@ -17,11 +17,11 @@ static inline int dwc_dma_range(const uint8_t *p,unsigned n){
     return (uintptr_t)p<0x40000000u&&n<=0x40000000u-(uintptr_t)p;
 }
 static inline uint32_t dwc_dma(uint8_t *p,unsigned n,int receive){
-    if(pi_dma_window(p,n))dma_release();
+    if(arm_dma_window(p,n))dma_release();
     else pi_dma_sync(p,n,receive?PI_RX_PREPARE:PI_TX);
     return (uint32_t)(uintptr_t)p|0xc0000000u;
 }
 static inline void dwc_dma_complete(uint8_t *p,unsigned n){
-    if(pi_dma_window(p,n))dma_acquire();
+    if(arm_dma_window(p,n))dma_acquire();
     else pi_dma_sync(p,n,PI_RX_COMPLETE);
 }

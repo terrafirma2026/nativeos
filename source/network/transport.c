@@ -208,7 +208,7 @@ void network_run(uint32_t ip,const Byte *keys,const Byte *seed){
     network_close();
 }
 
-#ifdef NATIVE_PI
+#ifdef NATIVE_ARM64
 // Event hosts with their own foreground loop supply completed frames and
 // schedule a one-shot wake using the returned delay. Never run an app in RX.
 void transport_open(uint32_t ip,const Byte *seed,const Byte *keys){

@@ -93,21 +93,21 @@ static int bcm_render(const Display *out,const SceneList *scene,const uint32_t *
         dma_acquire();
         channel_retire(ch,ticket);
         regs[0]=BCM_END|BCM_IRQ;
-        if(!blitter.batches++)pi_log("Framebuffer DMA complete\n");
+        if(!blitter.batches++)arm_log("Framebuffer DMA complete\n");
         return left;
     }
     channel_cancel(ch,ticket);
     regs[0]=1u<<31;
     io_delay(ticks_ms(1));
     if(regs[0]&((1u<<31)|0x40|BCM_ACTIVE)){
-        pi_log("Framebuffer DMA reset failed\n");
+        arm_log("Framebuffer DMA reset failed\n");
         blitter.fault=1;
         return GPU_FAULT;
     }
     gpu_bind((GpuBackend){.name="Linear framebuffer"});
     // Retain the descriptor page on failure. A later interrupt cannot
     // retire a new operation on this channel.
-    pi_log("Framebuffer DMA stopped\n");
+    arm_log("Framebuffer DMA stopped\n");
     *damage=original;
     return GPU_DECLINED;
 }

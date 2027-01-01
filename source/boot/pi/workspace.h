@@ -1,3 +1,4 @@
+#include "drivers/storage/sd/sdhci.h"
 // SD and USB installations share one partition layout. Only the disk
 // whose boot command selected it may supply a persistent workspace.
 enum { DATA_LBA=133120, DATA_MIN=262144 };
@@ -8,6 +9,7 @@ static int is_workspace(unsigned i){return i==boot_usb;}
 static const char *wanted;
 extern int ws_mount(void);
 extern void ws_disable(void);
+const char *board_media(void){return persistent==2?"USB":"microSD";}
 int portable_live(void){return persistent?0:LIVE_DIRECT;}
 unsigned portable_seed(const uint8_t **out){*out=NULL;return 0;}
 unsigned workspace_sector_size(void){return 512;}
@@ -50,14 +52,14 @@ static int claim_workspace(unsigned i){
     io_again=1;
     if(!mounted){persistent=0;boot_usb=X_MOUNTS;return 0;}
     wanted=NULL;
-    pi_log("USB workspace ready\n");
+    arm_log("USB workspace ready\n");
     return 1;
 }
 static void lost_workspace(unsigned i){
     if(i!=boot_usb)return;
     boot_usb=X_MOUNTS;
     ws_disable();
-    pi_log("USB workspace disconnected\n");
+    arm_log("USB workspace disconnected\n");
 }
 // Once the matched disk starts mounting, it owns the filesystem until
 // completion. Never format a RAM workspace underneath an active mount.
@@ -66,14 +68,14 @@ static int workspace_wait(void *ctx,Engine *e){
     if(persistent)return IO_PENDING;
     return delay_step(ctx,e)==IO_DONE?IO_TIMEOUT:IO_PENDING;
 }
-static void open_workspace(const PiBoard *board){
+static void open_workspace(const BoardStorage *board){
     if(board->workspace==1&&sd_start()){
         uint8_t b[512];
         persistent=1;
         // SDSC addresses bytes. Check the last sector before allowing writes.
         if(raw_blocks(0,0,1,b)&&volume_matches(b,1ULL<<(32-block_shift))&&
            lab_blocks(0,data_blocks-1,1,b)&&mount_data()){
-            pi_log("SD workspace ready\n");return;
+            arm_log("SD workspace ready\n");return;
         }
         persistent=0;
     }
@@ -82,7 +84,7 @@ static void open_workspace(const PiBoard *board){
         UINT64 end=ticks()+ticks_seconds(10);
         if(io_await(workspace_wait,&end,NULL)==IO_DONE)return;
         wanted=NULL;
-        pi_log("USB workspace unavailable, using RAM\n");
+        arm_log("USB workspace unavailable, using RAM\n");
     }
-    pi_log(live_mount(ram)?"RAM workspace ready\n":"Workspace unavailable\n");
+    arm_log(live_mount(ram)?"RAM workspace ready\n":"Workspace unavailable\n");
 }

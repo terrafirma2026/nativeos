@@ -24,7 +24,7 @@ static unsigned dwc_ack(unsigned reg){
     return flags;
 }
 static void usb_schedule(unsigned phase,uint64_t us){
-    usb.phase=phase;usb.due=pi_ticks()+hz*us/1000000;
+    usb.phase=phase;usb.due=arm_ticks()+hz*us/1000000;
 }
 #include "dwc2_device.h"
 static void usb_irq(void){
@@ -42,7 +42,7 @@ static void usb_irq(void){
 }
 static void usb_start(void){
     if(!hw.usb||!hw.usb_irq||!hw.gic||!hw.cpu)return;
-    if(pi_controller>=pi_count||usb_read(0x40)>>16!=0x4f54)return;
+    if(pi_controller>=arm_count||usb_read(0x40)>>16!=0x4f54)return;
     if(udc.port.generation){
         if(udc.port.connected||!usb_device_unregister(&udc.port))return;
         usb.phase=OFF;usb.due=0;
@@ -50,7 +50,7 @@ static void usb_start(void){
     if(hw.peripheral){dwc_device_start();return;}
     if(!(usb_read(DWC_STATUS)&1))return;
     gic_enable(hw.usb_irq);
-    pi_device[pi_controller].driver="DWC2";
+    arm_device[pi_controller].driver="DWC2";
     usb_write(DWC_AHB,0x21);
     usb_write(0x418,1);
     usb_write(0x50c,2);
@@ -80,22 +80,22 @@ static void dwc_host_report(void){
     unsigned bytes=usb.iface.bytes,left=usb_read(0x510)&0x7ffff;
     if(left>bytes)return;
     bytes-=left;
-    if(usb.iface.protocol==1&&bytes>=8)pi_keys(packet);
+    if(usb.iface.protocol==1&&bytes>=8)arm_keys(packet);
     if(usb.iface.protocol==2&&bytes>=3)
-        pi_pointer((int8_t)packet[1],(int8_t)packet[2],packet[0]&7,bytes>3?(int8_t)packet[3]:0);
+        arm_pointer((int8_t)packet[1],(int8_t)packet[2],packet[0]&7,bytes>3?(int8_t)packet[3]:0);
     usb.pid^=2;
 }
 static void dwc_host_step(unsigned event){
     // A previous channel halt can arrive during a new port debounce.
     unsigned state=usb.phase;
-    if(!(event&(1u<<31))&&state<=READY&&pi_ticks()<usb.due)return;
+    if(!(event&(1u<<31))&&state<=READY&&arm_ticks()<usb.due)return;
     usb.due=0;usb.phase=OFF;
     if(event&(1u<<31)){
         unsigned channel=usb_read(0x500);
         if(channel&DWC_RUN)usb_write(0x500,channel|DWC_DISABLE);
-        if(pi_hid.role==2)pi_pointer(0,0,0,0);
-        pi_keys((uint8_t[8]){0});
-        pi_hid=(PiHid){0};pi_hid_changed();
+        if(pi_hid.role==2)arm_pointer(0,0,0,0);
+        arm_keys((uint8_t[8]){0});
+        pi_hid=(PiHid){0};arm_hid_changed();
         if(usb_read(0x440)&1)usb_schedule(DEBOUNCE,100000);
         return;
     }
@@ -165,14 +165,14 @@ static void dwc_host_step(unsigned event){
     case SET_CONFIG:dwc_host_control(PROTOCOL,0x0b21,0,usb.iface.number,0);break;
     case PROTOCOL:
         pi_hid.role=usb.iface.protocol;pi_hid.speed=usb.speed;
-        pi_hid.interval=125u<<usb.iface.interval;pi_hid_changed();
-        pi_log(usb.iface.protocol==1?"USB keyboard ready\n":"USB mouse ready\n");
+        pi_hid.interval=125u<<usb.iface.interval;arm_hid_changed();
+        arm_log(usb.iface.protocol==1?"USB keyboard ready\n":"USB mouse ready\n");
         usb.pid=0;usb_schedule(READY,1);break;
     }
 }
 static inline int usb_pending(void){return usb.event||udc.returns.first;}
 static inline void usb_step(void){
-    if(usb.event||(usb.due&&pi_ticks()>=usb.due)){
+    if(usb.event||(usb.due&&arm_ticks()>=usb.due)){
         __asm__ volatile("msr daifset,#2":::"memory");
         unsigned event=usb.event;usb.event=0;
         __asm__ volatile("msr daifclr,#2; isb":::"memory");

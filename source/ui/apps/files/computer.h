@@ -90,8 +90,8 @@ static int drive_rows(Bounds b,int x,int y,int edge){
         const char *media=i>=2?"USB":"NVMe";
 #ifdef NATIVE_PORTABLE
         if(!i&&portable_live())media="RAM";
-#ifdef NATIVE_PI
-        else if(!i)media="microSD";
+#ifdef NATIVE_ARM64
+        else if(!i)media=board_media();
 #elif defined(NATIVE_AHCI_STORAGE_H)
         else if(!i&&ahci.selected)media="SATA";
 #endif

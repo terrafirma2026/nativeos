@@ -35,7 +35,7 @@ DRESULT disk_ioctl(BYTE p,BYTE cmd,void *b){
         return RES_OK;
     }
     (void)b;
-#ifdef NATIVE_PI
+#ifdef NATIVE_ARM64
     extern int workspace_sync(void);
     if(!p&&cmd==CTRL_SYNC)return workspace_sync()?RES_OK:RES_ERROR;
 #endif

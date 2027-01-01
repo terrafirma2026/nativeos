@@ -22,7 +22,7 @@ extern int portable_live(void);
 #endif
 static Activity tasks[APPS+1]; // Last slot owns the desktop compositor and input.
 // Reuse the foreground load sample. No additional deadlines or IRQ work.
-#if defined(NATIVE_OUTPUT) || defined(NATIVE_MULTIBOOT) || defined(NATIVE_PI)
+#if defined(NATIVE_OUTPUT) || defined(NATIVE_MULTIBOOT) || defined(NATIVE_ARM64)
 static void task_sample(uint64_t now){
     static uint64_t previous;
     uint64_t span=now-previous;

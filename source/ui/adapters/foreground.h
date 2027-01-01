@@ -46,7 +46,7 @@ static void foreground_sample(uint64_t *last,uint64_t *idle){
     *last=now;*idle=0;
     for(unsigned j=1;j<HISTORY;j++)panel.ram[j-1]=panel.ram[j];
     trace_load(&panel,0,load);
-#ifdef NATIVE_PI
+#ifdef NATIVE_ARM64
     sample_workers(elapsed);
 #endif
     if(panel.points<HISTORY)panel.points++;

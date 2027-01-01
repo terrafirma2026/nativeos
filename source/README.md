@@ -10,7 +10,7 @@ Both PC targets compile the same [storage, USB, audio and network drivers](boot/
 
 For a USB device on xHCI, implement its interface once in [drivers/usb](drivers/usb). Parse descriptors in [config.h](drivers/usb/host/config.h), bind the selected interface in [driver_bind_usb](drivers/usb/host/bind.h) and handle removal in the shared xHCI path. Use the existing I/O tasks for waits. Test descriptor handling and detach under [tests/usb](tests/usb), then boot each applicable target. No CPU-specific USB registration is needed.
 
-For a new controller, separate device logic from bus discovery, interrupt routing and DMA mapping. A PC discovers PCI functions. Pi 4 also has devices described by its firmware tree. See the [PCI device record](drivers/pci/device.h), [PC interrupt routing](drivers/usb/xhci/irq.h) and [Pi bridge](boot/pi/io.h). A shared source file builds separately for each CPU. An x64 loadable package cannot run on ARM64 or i686.
+For a new controller, separate device logic from bus discovery, interrupt routing and DMA mapping. A PC discovers PCI functions. The [ARM64 runtime](boot/arm64/README.md) shares device tree decoding across board ports. See the [PCI device record](drivers/pci/device.h), [PC interrupt routing](drivers/usb/xhci/irq.h) and [Pi bridge](boot/pi/io.h). A shared source file builds separately for each CPU. An x64 loadable package cannot run on ARM64 or i686.
 
 ## Installation and Debug
 

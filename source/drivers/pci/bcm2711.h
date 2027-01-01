@@ -39,7 +39,7 @@ static void pi_host_map(const void *dt,int node,uintptr_t rc,unsigned slot){
     write32(cfg+16,bus);
     write32(cfg+4,(read32(cfg+4)&65535)|0x402);
     if((read32(cfg+16)&~15u)!=bus)return;
-    PiDevice *d=pi_device+slot;
+    ArmDevice *d=arm_device+slot;
     d->irq=irq;
     pi_host=(PiHost){cfg,cpu,irq,slot,
         {.key=d->base,.id=d->id,.class_rev=read32(cfg+8),.bar={bus},.length={bytes}}};
@@ -54,16 +54,16 @@ static void pi_pcie(const void *dt,int node,uintptr_t rc){
         buses=read32(rc+0x18);bus=(buses>>8)&255;
     }
     if(!bus||bus>((buses>>16)&255))return;
-    unsigned first=pi_count,count=1;
-    for(unsigned fn=0;fn<count&&pi_count<sizeof pi_device/sizeof *pi_device;fn++){
+    unsigned first=arm_count,count=1;
+    for(unsigned fn=0;fn<count&&arm_count<ARM_DEVICES;fn++){
         write32(rc+0x9000,(bus<<20)|(fn<<12));
         unsigned id=read32(rc+0x8000);
         if(!(id&65535)||(id&65535)==65535)continue;
         if(!fn&&(read32(rc+0x800c)&0x800000))count=8;
         unsigned cls=read32(rc+0x8008)>>8;
-        pi_device[pi_count++]=(PiDevice){NULL,NULL,(bus<<8)|fn,cls,0,id};
-        if(cls==0x0c0330)pi_log("PCIe xHCI detected\n");
+        arm_device[arm_count++]=(ArmDevice){NULL,NULL,(bus<<8)|fn,cls,0,id};
+        if(cls==0x0c0330)arm_log("PCIe xHCI detected\n");
     }
-    if(pi_count==first+1&&count==1&&pi_device[first].cls==0x0c0330)
+    if(arm_count==first+1&&count==1&&arm_device[first].cls==0x0c0330)
         pi_host_map(dt,node,rc,first);
 }

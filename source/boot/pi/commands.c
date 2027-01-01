@@ -1,6 +1,6 @@
 // Board-specific reports. Transfers use the same parked file task as SFTP.
 #include "arguments.h"
-#include "board.h"
+#include "../arm64/platform.h"
 #include "services/reports/format.h"
 #include "network/host.h"
 
@@ -25,15 +25,15 @@ int console_step(Command *c,const uint8_t *line,unsigned len,uint8_t *out){
     case FILES:return file_step(c,line,len,out);
     case HELP:SAY("status net irq gpu help exit | cores | core ID status/start/start fir/benchmark/stop | ls cat write save | SFTP");break;
     case ALL:case CPU:
-        if(c->arg>=PI_CPUS||(!c->arg&&c->op)){SAY("Use cores to list available workers.");c->status=2;break;}
-        if(c->op&&!pi_work(c->arg,c->op)){SAY("Worker busy or unavailable");c->status=1;break;}
+        if(c->arg>=ARM_CPUS||(!c->arg&&c->op)){SAY("Use cores to list available workers.");c->status=2;break;}
+        if(c->op&&!arm_work(c->arg,c->op)){SAY("Worker busy or unavailable");c->status=1;break;}
         if(!c->arg)SAY("Core 0 foreground");
-        for(unsigned id=1;id<PI_CPUS;id++){
+        for(unsigned id=1;id<ARM_CPUS;id++){
             if(c->kind==CPU&&c->arg!=id)continue;
             if(c->kind==ALL)ENDL();
-            PiStats state;
+            ArmStats state;
             SAY("Core ");DEC(id);
-            if(!pi_worker_stats(id,&state)){SAY(" offline");}
+            if(!arm_worker_stats(id,&state)){SAY(" offline");}
             else{
                 SAY(state.job?" running":" idle");SAY(" samples ");DEC(state.samples);
                 SAY(" value ");DEC(state.value);
@@ -41,8 +41,8 @@ int console_step(Command *c,const uint8_t *line,unsigned len,uint8_t *out){
         }
         break;
     case STATUS:
-        SAY("Raspberry Pi 4 | ARM64 | uptime ");DEC(pi_ms()/1000);SAY(" s");
-        unsigned temp=pi_temperature();
+        SAY("Raspberry Pi 4 | ARM64 | uptime ");DEC(arm_ms()/1000);SAY(" s");
+        unsigned temp=arm_temperature();
         if(temp){SAY(" | ");DEC(temp);SAY(" C");}
         break;
     case NET:{

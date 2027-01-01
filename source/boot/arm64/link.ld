@@ -1,6 +1,7 @@
+#include "layout.h"
 ENTRY(_start)
 SECTIONS {
-    . = 0x80000;
+    . = ARM_IMAGE_BASE;
     .text : { KEEP(*(.text.entry)) *(.text .text.*) }
     .rodata : { *(.rodata .rodata.*) }
     .data : { *(.data .data.*) }
@@ -12,6 +13,6 @@ SECTIONS {
         . += 0x80000;
         __stack = .;
     }
-    ASSERT(__stack < 0x3c00000, "NativeOS Pi image exceeds its low memory range")
+    ASSERT(__stack < ARM_DMA_BASE, "ARM64 image overlaps the DMA pool")
     /DISCARD/ : { *(.comment .note* .eh_frame*) }
 }

@@ -25,7 +25,7 @@ static UsbInfo xhci_device(unsigned i){
     }
     return u;
 }
-#ifndef NATIVE_PI
+#ifndef BOARD_USB_INVENTORY
 static unsigned hw_usb_count(void){return xhci_count();}
 static UsbInfo hw_usb(unsigned i){return xhci_device(i);}
 #endif

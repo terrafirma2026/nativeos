@@ -156,7 +156,7 @@ static void dwc_finish(unsigned i,enum UsbDeviceEvent event,unsigned bytes){
 static int dwc_stop(unsigned i){
     unsigned bit=1u<<i;
     if(!udc.ep[i].busy||(dwc.stopping&bit))return 0;
-    if(!dwc.stopping){dwc.timeout=pi_ticks()+hz/100;dwc_alarm();}
+    if(!dwc.stopping){dwc.timeout=arm_ticks()+hz/100;dwc_alarm();}
     if(i<16){
         if(!(dwc.stopping&DWC_IN_BITS))usb_write(DWC_IN_MASK,DWC_EP_EVENTS|DWC_IN_NAK);
         dwc_update(dwc_reg(i),0,DWC_SNAK);

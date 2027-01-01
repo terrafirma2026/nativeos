@@ -1,7 +1,5 @@
-// Decode simple-bus register windows from the firmware description.
-// PCI ranges are a separate address space. Do not treat them as CPU addresses.
-#include <libfdt.h>
-#include <string.h>
+#include "../arm64/tree.h"
+#include "layout.h"
 typedef struct {
     uintptr_t mbox,uart,gic,cpu,sd,pm,usb,genet,avs,gpio,rng,i2c,spi;
     unsigned i2c_irq,spi_irq,act_pin,act_low;
@@ -14,49 +12,10 @@ typedef struct {
     uint8_t mac[6],keys[64];
     unsigned console;
     unsigned cpu_mask,workspace;
-    uintptr_t release[4];
+    uintptr_t release[ARM_CPUS];
     char usb_id[16];
     uint64_t ram;
 } PiDevices;
-static uint64_t cells(const fdt32_t *p,int n){
-    return n==2?((uint64_t)fdt32_to_cpu(p[0])<<32)|fdt32_to_cpu(p[1]):fdt32_to_cpu(p[0]);
-}
-static uintptr_t reg_address(const void *dt,int node,int index){
-    if(node<0)return 0;
-    int bus=fdt_parent_offset(dt,node),len;
-    if(bus<0)return 0;
-    int a=fdt_address_cells(dt,bus),s=fdt_size_cells(dt,bus);
-    const fdt32_t *r=fdt_getprop(dt,node,"reg",&len);
-    if(!r||a<1||a>2||s<1||s>2||len<4*(index+1)*(a+s))return 0;
-    r+=index*(a+s);
-    uint64_t addr=cells(r,a),bytes=cells(r+a,s);
-    if(!bytes||addr+bytes<addr)return 0;
-    if(!bus)return addr;
-    if(fdt_parent_offset(dt,bus)!=0)return 0;
-    int b=fdt_address_cells(dt,0);
-    const fdt32_t *p=fdt_getprop(dt,bus,"ranges",&len);
-    if(!p||b<1||b>2)return 0;
-    if(!len)return addr;
-    int stride=a+b+s;
-    for(int i=0;i+stride<=len/4;i+=stride){
-        uint64_t start=cells(p+i,a),base=cells(p+i+a,b),size=cells(p+i+a+b,s);
-        if(addr>=start&&bytes<=size&&addr-start<=size-bytes&&addr-start<=UINT64_MAX-base)
-            return base+(addr-start);
-    }
-    return 0;
-}
-static unsigned spi(const void *dt,int node){
-    if(node<0)return 0;
-    int len;
-    const fdt32_t *r=fdt_getprop(dt,node,"interrupts",&len);
-    return r&&len>=12&&!r[0]&&fdt32_to_cpu(r[1])<988?32+fdt32_to_cpu(r[1]):0;
-}
-static int enabled_node(const void *dt,int node){
-    if(node<0)return 0;
-    int n;
-    const char *s=fdt_getprop(dt,node,"status",&n);
-    return !s||(n==5&&!memcmp(s,"okay",5))||(n==3&&!memcmp(s,"ok",3));
-}
 // Only claim ALT0 groups on the standard connector. Skip remapped buses.
 static int header_pins(const void *dt,int bus,unsigned first,unsigned count){
     int n;
@@ -218,7 +177,7 @@ static int pi_discover(const void *dt,PiDevices *d){
             d->usb=reg_address(dt,usb,0);d->usb_irq=spi(dt,usb);
         }
     }
-    int a=fdt_address_cells(dt,0),s=fdt_size_cells(dt,0),node,len;
+    int node,len;
     d->cpu_mask=1; // Core 0 is already running.
     int cpus=fdt_path_offset(dt,"/cpus");
     if(cpus>=0)fdt_for_each_subnode(node,dt,cpus){
@@ -236,13 +195,6 @@ static int pi_discover(const void *dt,PiDevices *d){
         // Only the reserved BCM2711 firmware mailbox for this CPU is writable.
         if(slot&&len==8&&cells(slot,2)==0xd8+8*id)d->release[id]=cells(slot,2);
     }
-    if(a==2&&(s==1||s==2)){
-        fdt_for_each_subnode(node,dt,0){
-            const char *kind=fdt_getprop(dt,node,"device_type",&len);
-            if(!kind||len!=7||memcmp(kind,"memory",7))continue;
-            const fdt32_t *p=fdt_getprop(dt,node,"reg",&len);
-            for(int j=0;p&&j+a+s<=len/4;j+=a+s)d->ram+=cells(p+j+a,s);
-        }
-    }
+    d->ram=tree_ram(dt);
     return 1;
 }

@@ -140,7 +140,7 @@ static int dwc_connect(int on){
     return 1;
 }
 static int dwc_wake(void){
-    uint64_t now=pi_ticks();
+    uint64_t now=arm_ticks();
     if(!udc.port.connected||!udc.port.suspended||!udc.port.wakeup||dwc.pulse||now-dwc.sleep<hz/200)return 0;
     dwc_update(DWC_CTL,0,1);
     dwc.pulse=now+hz/500;dwc_alarm();return 1;
@@ -163,8 +163,8 @@ static void dwc_ready(void){
         .endpoint=dwc_endpoint,.submit=dwc_submit,.enqueue=dwc_enqueue,.frame=dwc_frame,.cancel=dwc_cancel,.halt=dwc_halt,.wake=dwc_wake};
     if(!usb_device_register(&udc.port))return;
     usb.phase=DWC_READY;
-    pi_device[pi_controller].driver="DWC2 device";
-    pi_log("DWC2 device ready\n");
+    arm_device[pi_controller].driver="DWC2 device";
+    arm_log("DWC2 device ready\n");
     if(!hw.usb_vid)return;
     id[8]=hw.usb_vid;id[9]=hw.usb_vid>>8;id[10]=hw.usb_pid;id[11]=hw.usb_pid>>8;
     if(dwc_configure(&(UsbDeviceProfile){.device=id,.full=&tree,.high=&tree,.count=1}))dwc_connect(1);
@@ -222,14 +222,14 @@ static void dwc_device_step(unsigned irq){
         unsigned phase=usb.phase,reset=usb_read(DWC_RST);
         usb.phase=OFF;usb.due=0;
         if((usb_read(DWC_STATUS)&1)||!(reset&(1u<<31))||(reset&1)){
-            pi_log("DWC2 peripheral unavailable\n");return;
+            arm_log("DWC2 peripheral unavailable\n");return;
         }
         if(phase==DWC_ROLE){usb_write(DWC_RST,1);usb_schedule(DWC_RESET,10000);}
         else if(phase==DWC_RESET)dwc_ready();
         return;
     }
     if(!udc.port.connected)return;
-    uint64_t now=pi_ticks();
+    uint64_t now=arm_ticks();
     if(irq)dwc_events(now);
     if(dwc.flush)dwc_flush(now);
     if(udc.action&&!(dwc.pending&dwc.stopping))dwc_apply();
@@ -240,9 +240,9 @@ static void dwc_device_step(unsigned irq){
         usb_write(DWC_MASK,0);usb_write(DWC_CTL,DWC_DISCONNECT);
         usb_device_unregister(&udc.port);
         usb.due=0;usb.phase=OFF;
-        pi_device[pi_controller].driver="DWC2 unavailable";
+        arm_device[pi_controller].driver="DWC2 unavailable";
         udc.port.connected=0;
-        pi_log("DWC2 endpoint stop timeout\n");
+        arm_log("DWC2 endpoint stop timeout\n");
         usb_notify(&udc,USB_DEV_ERROR,0,0);return;
     }
     dwc_alarm();

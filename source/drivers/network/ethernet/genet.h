@@ -55,10 +55,10 @@ static void genet_start(void){
     genet_ring(RX,rx_mem);genet_ring(TX,tx_mem);
     gic_enable(hw.genet_irq);
     gen_set(0x214,EVENTS);
-    for(unsigned i=0;i<pi_count;i++)if(pi_device[i].base==hw.genet)pi_device[i].driver="GENET";
+    for(unsigned i=0;i<arm_count;i++)if(arm_device[i].base==hw.genet)arm_device[i].driver="GENET";
     // Inspect a link that was already established before interrupts were enabled.
     net.active=1;net.event|=UP;
-    pi_log("GENET ready\n");
+    arm_log("GENET ready\n");
 }
 static uint8_t *tx_slot(void){return tx_mem[net.producer%COUNT]+STATUS;}
 static uint8_t *tx_buffer(void){
@@ -111,16 +111,16 @@ static int negotiated(void){
     return 1;
 }
 static void genet_step(void){
-    if(!net.active||(!net.event&&(!net.due||pi_ticks()<net.due)))return;
+    if(!net.active||(!net.event&&(!net.due||arm_ticks()<net.due)))return;
     __asm__ volatile("msr daifset,#2":::"memory");
     unsigned event=net.event;net.event=0;
     __asm__ volatile("msr daifclr,#2; isb":::"memory");
-    uint64_t now=pi_ticks();
+    uint64_t now=arm_ticks();
     if(event&(UP|DOWN)){
         pi_link_lost();forget_lease();net.due=0;net.reg=0;net.mbps=0;
         gen_set(0x808,0);
         if(event&UP){net.latched=0;phy_read(1);}
-        else pi_log("Ethernet link down\n");
+        else arm_log("Ethernet link down\n");
     }else if((event&MDIO)&&net.reg&&negotiated())net.due=now;
     if(net.due&&now>=net.due){
         if(wired.phase==NET_ONLINE){pi_link_lost();forget_lease();}
@@ -147,7 +147,7 @@ static void genet_step(void){
                 net.due=wired.deadline;
                 if(wired.phase==NET_ONLINE){
                     net.due=now+hz*(wired.lease/2);
-                    pi_log("Ethernet DHCP bound\n");
+                    arm_log("Ethernet DHCP bound\n");
                 }
             }
         }
@@ -155,5 +155,5 @@ static void genet_step(void){
         gen_set(RX+RING+12,++net.consumer);
     }
     int up=wired.phase==NET_ONLINE;
-    pi_network(wired.phase,up?wired.addr:0,net.mbps);
+    arm_network(wired.phase,up?wired.addr:0,net.mbps);
 }

@@ -5,14 +5,14 @@
 typedef struct {unsigned vendor,product,role,speed,interval;} PiHid;
 static struct {unsigned usb_irq,usb_vid,usb_pid,usb,gic,cpu,peripheral;} hw={
     .usb_irq=105,.usb=0x1000,.gic=1,.cpu=1,.peripheral=1};
-static struct {const char *driver;} pi_device[1];
-static unsigned pi_controller,pi_count=1,irqs,keycode;
-static void pi_keys(const uint8_t *p){keycode=p[2];}
-static void pi_pointer(int x,int y,int b,int w){(void)x;(void)y;(void)b;(void)w;}
-static void pi_hid_changed(void){}
+static struct {const char *driver;} arm_device[1];
+static unsigned pi_controller,arm_count=1,irqs,keycode;
+static void arm_keys(const uint8_t *p){keycode=p[2];}
+static void arm_pointer(int x,int y,int b,int w){(void)x;(void)y;(void)b;(void)w;}
+static void arm_hid_changed(void){}
 static uint8_t arena[65536] __attribute__((aligned(64)));
 static uint64_t clock_us,hz=1000000;
-static uint64_t pi_ticks(void){return clock_us;}
+static uint64_t arm_ticks(void){return clock_us;}
 static int dwc_dma_range(uint8_t *p,unsigned n){return !n||((uintptr_t)p-(uintptr_t)arena<=sizeof arena&&n<=sizeof arena-(p-arena));}
 static uint32_t regs[0xd00/4];
 static unsigned status_reads;
@@ -27,7 +27,7 @@ static void write32(unsigned addr,uint32_t v){
     else regs[off/4]=v;
 }
 static void gic_enable(unsigned n){assert(n==105);irqs++;}
-static void pi_log(const char *s){(void)s;}
+static void arm_log(const char *s){(void)s;}
 static uint32_t dwc_dma(uint8_t *,unsigned,int);
 static void dwc_dma_complete(uint8_t *,unsigned);
 #include "drivers/usb/device/dwc2.h"
@@ -87,7 +87,7 @@ static void start(void){
     assert(!usb_device_port()&&usb.phase==DWC_RESET&&usb.due);
     regs[DWC_RST/4]=1u<<31;
     dwc_device_step(0);
-    assert(usb.phase==DWC_READY&&!usb.due&&pi_device[0].driver);
+    assert(usb.phase==DWC_READY&&!usb.due&&arm_device[0].driver);
     assert(usb_device_port()==&udc.port&&!usb_device_next(&udc.port));
 }
 static void composite(void);
@@ -98,7 +98,7 @@ int main(void){
     dwc_device_start();assert(usb.phase==OFF);
     regs[0x48/4]=0x50;
     dwc_device_start();dwc_device_step(0);
-    assert(!usb_device_port()&&!usb.due&&!irqs&&!pi_device[0].driver);
+    assert(!usb_device_port()&&!usb.due&&!irqs&&!arm_device[0].driver);
     start();
     assert(!irqs&&(usb_read(DWC_CTL)&DWC_DISCONNECT));
     hw.usb_vid=0x1234;hw.usb_pid=0x5678;

@@ -5,7 +5,7 @@
 // These optional header devices are read once. The board timer keeps
 // time afterwards. Absent devices leave uptime as the desktop clock.
 static unsigned rtc_phase,nor_active,clock_offset;
-unsigned pi_clock(unsigned up){return (up+clock_offset)%86400;}
+unsigned arm_clock(unsigned up){return (up+clock_offset)%86400;}
 
 int pi_header_start(void){
     if(!hw.gic||!hw.cpu)return 0;
@@ -44,10 +44,10 @@ int pi_header_done(int timeout){
         }else{
             int sec=rtc_phase==2&&bsc.result>0?rtc_seconds(bsc.data):-1;
             if(sec>=0){
-                clock_offset=(unsigned)sec+86400-pi_ms()/1000%86400;
+                clock_offset=(unsigned)sec+86400-arm_ms()/1000%86400;
                 device("Real-time clock",hw.i2c,0x080300,hw.i2c_irq,"DS13xx");
-                pi_log("I2C clock ready\n");
-            }else pi_log("I2C clock unavailable\n");
+                arm_log("I2C clock ready\n");
+            }else arm_log("I2C clock unavailable\n");
             rtc_phase=0;
         }
     }
@@ -57,8 +57,8 @@ int pi_header_done(int timeout){
             for(unsigned i=0;i<6;i++)
                 name[8+i]="0123456789ABCDEF"[(spi0.data[1+i/2]>>(i&1?0:4))&15];
             device(name,hw.spi,0x058000,hw.spi_irq,"JEDEC ID");
-            pi_log(name);pi_log("\n");
-        }else pi_log("SPI device unavailable\n");
+            arm_log(name);arm_log("\n");
+        }else arm_log("SPI device unavailable\n");
         nor_active=0;
     }
     return !rtc_phase&&!nor_active;

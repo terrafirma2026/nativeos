@@ -1,31 +1,28 @@
 // Firmware passes the flattened device tree in x0. All native code runs at EL1.
+#include "layout.h"
 .section .text.entry,"ax"
 .global _start
 _start:
-    // The same entry works with Pi firmware and the ARM64 Image loader.
     b start
     .long 0
-    .quad 0x80000
-    .quad 0x3b80000
+    .quad ARM_IMAGE_BASE - ARM_RAM_BASE
+    .quad ARM_DMA_BASE - ARM_IMAGE_BASE
     .quad 8
     .space 24
     .ascii "ARM\x64"
     .long 0
 start:
     msr daifset,#15
-    mrs x1,mpidr_el1
-    tst x1,#0xffffff
-    b.ne park
-    mov x3,xzr
+    board_cpu x3
+    cbnz x3,park
     b setup_el
-.global pi_secondary
-pi_secondary:
+.global arm_secondary
+arm_secondary:
     msr daifset,#15
-    mrs x3,mpidr_el1
-    and x3,x3,#0xffffff
+    board_cpu x3
     cbz x3,park
-    cmp x3,#3
-    b.hi park
+    cmp x3,#ARM_CPUS
+    b.hs park
 setup_el:
     mrs x1,CurrentEL
     cmp x1,#8
@@ -48,14 +45,14 @@ el1:
     msr vbar_el1,x1
     isb
     cbz x3,primary
-    ldr x1,=pi_stacks
+    ldr x1,=arm_stacks
     add x1,x1,x3,lsl #14
     mov sp,x1
     mov x0,x3
-    bl pi_worker
+    bl arm_worker
     b park
 primary:
-    // Cortex-A72 Advanced SIMD is used only by the foreground pixel kernels.
+    // Advanced SIMD is used only by the foreground pixel kernels.
     mrs x1,cpacr_el1
     orr x1,x1,#(3<<20)
     msr cpacr_el1,x1
@@ -67,7 +64,7 @@ primary:
 1:  stp xzr,xzr,[x1],#16
     cmp x1,x2
     b.lo 1b
-    bl pi_main
+    bl arm_main
 park:
     wfe
     b park
@@ -96,7 +93,7 @@ irq:
     stp x14,x15,[sp,#112]
     stp x16,x17,[sp,#128]
     stp x18,x30,[sp,#144]
-    bl pi_irq
+    bl arm_irq
     ldp x18,x30,[sp,#144]
     ldp x16,x17,[sp,#128]
     ldp x14,x15,[sp,#112]

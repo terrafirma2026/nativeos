@@ -1,0 +1,61 @@
+// Decode simple-bus register windows from the firmware description.
+// PCI ranges are a separate address space. Do not treat them as CPU addresses.
+#include <libfdt.h>
+#include <string.h>
+static uint64_t cells(const fdt32_t *p,int n){
+    return n==2?((uint64_t)fdt32_to_cpu(p[0])<<32)|fdt32_to_cpu(p[1]):fdt32_to_cpu(p[0]);
+}
+static uintptr_t reg_address(const void *dt,int node,int index){
+    if(node<0||index<0)return 0;
+    int bus=fdt_parent_offset(dt,node),len;
+    if(bus<0)return 0;
+    int a=fdt_address_cells(dt,bus),s=fdt_size_cells(dt,bus);
+    const fdt32_t *r=fdt_getprop(dt,node,"reg",&len);
+    if(!r||a<1||a>2||s<1||s>2||len/4/(a+s)<=index)return 0;
+    r+=index*(a+s);
+    uint64_t addr=cells(r,a),bytes=cells(r+a,s);
+    if(!bytes||addr+bytes<addr)return 0;
+    if(!bus)return addr;
+    if(fdt_parent_offset(dt,bus)!=0)return 0;
+    int b=fdt_address_cells(dt,0);
+    const fdt32_t *p=fdt_getprop(dt,bus,"ranges",&len);
+    if(!p||b<1||b>2)return 0;
+    if(!len)return addr;
+    int stride=a+b+s;
+    for(int i=0;i+stride<=len/4;i+=stride){
+        uint64_t start=cells(p+i,a),base=cells(p+i+a,b),size=cells(p+i+a+b,s);
+        if(addr>=start&&bytes<=size&&addr-start<=size-bytes&&addr-start<=UINT64_MAX-base)
+            return base+(addr-start);
+    }
+    return 0;
+}
+static unsigned spi(const void *dt,int node){
+    if(node<0)return 0;
+    int len;
+    const fdt32_t *r=fdt_getprop(dt,node,"interrupts",&len);
+    return r&&len>=12&&!r[0]&&fdt32_to_cpu(r[1])<988?32+fdt32_to_cpu(r[1]):0;
+}
+static int enabled_node(const void *dt,int node){
+    if(node<0)return 0;
+    int n;
+    const char *s=fdt_getprop(dt,node,"status",&n);
+    return !s||(n==5&&!memcmp(s,"okay",5))||(n==3&&!memcmp(s,"ok",3));
+}
+static uint64_t tree_ram(const void *dt){
+    uint64_t bytes=0;
+    int a=fdt_address_cells(dt,0),s=fdt_size_cells(dt,0),node,len;
+    if((a==1||a==2)&&(s==1||s==2)){
+        fdt_for_each_subnode(node,dt,0){
+            const char *kind=fdt_getprop(dt,node,"device_type",&len);
+            if(!kind||len!=7||memcmp(kind,"memory",7)||!enabled_node(dt,node))continue;
+            const fdt32_t *p=fdt_getprop(dt,node,"reg",&len);
+            if(!p||len%(4*(a+s)))continue;
+            for(int j=0;j<len/4;j+=a+s){
+                uint64_t base=cells(p+j,a),size=cells(p+j+a,s);
+                if(size>UINT64_MAX-base||size>UINT64_MAX-bytes)return 0;
+                bytes+=size;
+            }
+        }
+    }
+    return bytes;
+}

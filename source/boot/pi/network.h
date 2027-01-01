@@ -2,7 +2,7 @@
 // only after the ring has returned its borrowed descriptors.
 #include "network/host.h"
 NetworkHost net_host;
-static uint64_t ticks(void){return pi_ticks();}
+static uint64_t ticks(void){return arm_ticks();}
 static int tick_before(uint64_t a,uint64_t b){return (int64_t)(a-b)<0;}
 #include "network/routes.h"
 
@@ -10,7 +10,7 @@ static unsigned disconnected,seed_words,attempts;
 static uint32_t seed[8];
 static uint64_t transport_due;
 unsigned pi_address(void){return wired.addr;}
-uint64_t lab_time(void){return pi_ms();}
+uint64_t lab_time(void){return arm_ms();}
 uint8_t *lab_tx(void){
     uint8_t *p=tx_buffer();
     return p?p+14:NULL;
@@ -43,7 +43,7 @@ static int seed_ready(uint64_t now){
         else{
             clear_seed();
             transport_due=UINT64_MAX;
-            pi_log("Transport unavailable until next lease (RNG200)\n");
+            arm_log("Transport unavailable until next lease (RNG200)\n");
         }
         return 0;
     }
@@ -51,28 +51,28 @@ static int seed_ready(uint64_t now){
 }
 // After an unplug wait for a parked file operation to return before
 // retiring its peer. The desktop and SD controller keep making progress.
-int pi_transport(int working,int completed){
+int arm_transport(int working,int completed){
     if(disconnected){
         if(working)return 0;
         disconnected=0;
         if(net_host.api){
             transport_close();
             lab_listen();
-            pi_ssh_status(0);
+            arm_ssh_status(0);
             return 1;
         }
     }
     if(wired.phase!=NET_ONLINE)return 0;
-    uint64_t now=pi_ticks();
+    uint64_t now=arm_ticks();
     if(!completed&&now<transport_due)return 0;
     if(!net_host.api){
         if(!seed_ready(now))return 0;
         route_start();
         transport_open(wired.addr,(uint8_t *)seed,hw.console?hw.keys:NULL);
         clear_seed();
-        pi_log("IPv4 transport ready\n");
+        arm_log("IPv4 transport ready\n");
     }
     uint64_t delay=transport_turn();
-    transport_due=pi_ticks()+delay*hz/1000000;
+    transport_due=arm_ticks()+delay*hz/1000000;
     return 0;
 }
