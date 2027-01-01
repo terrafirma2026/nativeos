@@ -1,6 +1,6 @@
 # NativeOS.iso
 
-**Raspberry Pi 4 Model B** offers ARM64 Live, Debug and Install on the same image. See [Pi 4 instructions](../../../boards/raspberry-pi-4/README.md) or /pi4/README.md on the ISO. The [Orange Pi 5 Plus](../../../boards/orange-pi-5-plus/README.md) uses existing RK3588 U-Boot for Live and Install to NVMe or USB. Physical ARM boot is untested.
+**Raspberry Pi 4 Model B** offers ARM64 Live, Debug and Install on the same image. See [Pi 4 instructions](../../../boards/raspberry-pi-4/README.md) or /pi4/README.md on the ISO. The [Orange Pi 5 Plus](../../../boards/orange-pi-5-plus/README.md) uses existing RK3588 U-Boot for Live and Install to NVMe, eMMC or USB. Physical ARM boot is untested.
 
 ## BIOS and UEFI
 

@@ -1,4 +1,4 @@
-// QEMU virt highmem=off. Slot 1 is xHCI, slot 2 is NVMe (INTA on SPI 5).
+// QEMU virt highmem=off. Slots 1/2/3 route xHCI, NVMe and SDHCI to SPI 4/5/6.
 #include "drivers/storage/nvme/platform.h"
 static uint32_t virt_pci(unsigned slot,unsigned cls,uint32_t bar){
     uintptr_t cfg=0x3f000000+slot*0x8000;

@@ -16,7 +16,7 @@ def publish(f, boot, transport, sectors, *, orange=False):
     require(128*MIB <= sectors*512 <= size-DATA and size <= 1 << 41,
             "Workspace outside the Pi drive.")
     files = ("boot.scr", "opi5plus/native.img") if orange else ("config.txt", "kernel8.img")
-    require(transport=="usb" or transport==("nvme" if orange else "sd"), "Unsupported installation drive.")
+    require(transport in (("nvme","emmc","usb") if orange else ("sd","usb")), "Unsupported installation drive.")
     require(all((boot/name).is_file() and (boot/name).stat().st_size for name in files),
             "Missing board boot files.")
 

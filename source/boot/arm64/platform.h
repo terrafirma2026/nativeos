@@ -1,5 +1,6 @@
 #pragma once
 #include "board.h"
+#include "drivers/storage/sd/platform.h"
 #include "../../display/frame.h"
 #include "layout.h"
 _Static_assert(ARM_CPUS>0&&ARM_CPUS<=32,"ARM boot CPU mask");

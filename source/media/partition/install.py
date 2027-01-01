@@ -788,7 +788,7 @@ def main():
     heading("Install and maintenance")
     say("Install and maintenance   /   " + ("Orange Pi 5 Plus" if ORANGE else "Pi 4" if ARM else "BIOS" if BIOS else "UEFI"))
     if ORANGE:
-        say("Choose an M.2 NVMe SSD or a USB 3 drive. Keep the existing U-Boot firmware.")
+        say("Choose NVMe, eMMC or USB 3. Keep U-Boot on SPI or another drive.")
     say("[d] Install to drive")
     if not ARM:
         say("[p] Manage partitions")

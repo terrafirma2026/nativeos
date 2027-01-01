@@ -113,8 +113,8 @@ static inline unsigned tree_workspace(const void *dt,char disk_id[16]){
             if(workspace){workspace=0;break;}
             if(n==sizeof key+1&&!memcmp(v,"sd",2))workspace=1;
             else if((n==sizeof key+19&&!memcmp(v,"usb-",4))||
-                    (n==sizeof key+20&&!memcmp(v,"nvme-",5))){
-                workspace=v[0]=='u'?2:3;
+                    (n==sizeof key+20&&(!memcmp(v,"nvme-",5)||!memcmp(v,"emmc-",5)))){
+                workspace=v[0]=='u'?2:v[0]=='n'?3:4;
                 memcpy(disk_id,cmd+n-16,16);
                 for(unsigned j=0;j<16;j++){
                     char c=disk_id[j];

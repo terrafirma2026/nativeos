@@ -94,6 +94,15 @@ def arm_target(info, board):
         return False
     if bus == "sd":
         return board=="PI4"
+    if bus == "emmc":
+        if board!="OPI5PLUS" or info["size"]<=2*(1<<30):
+            return False
+        # Only the user area on the soldered bus or the matching QEMU slot.
+        path = Path("/sys/dev/block", info["maj:min"]).resolve()
+        return any((p.name=="fe2e0000.mmc" and (p/"driver").resolve().name=="sdhci-dwcmshc")
+                   or (p.name=="0000:00:03.0" and (p/"driver").resolve().name=="sdhci-pci"
+                       and any((a/"driver").resolve().name=="pci-host-generic" for a in p.parents))
+                   for p in path.parents)
     if bus == "usb":
         path = Path("/sys/dev/block", info["maj:min"]).resolve()
         return info["size"] < 1<<41 and any((p/"driver").resolve().name in
@@ -136,7 +145,7 @@ def locked_disk(disk, writing=False):
 
 def hardware(disk, number=None, *, board=None):
     """Reject any use of the entire disk, including other mounted partitions."""
-    disk_path(disk, sd=board=="PI4")
+    disk_path(disk, sd=board in ("PI4","OPI5PLUS"))
     tree = json.loads(tool("lsblk", "-JbT", "-o", COLUMNS, disk))["blockdevices"]
     require(len(tree) == 1, "Cannot uniquely identify this disk.")
     dev = tree[0]
@@ -144,12 +153,13 @@ def hardware(disk, number=None, *, board=None):
     if not dev.get("tran"):
         route = str((Path("/sys/dev/block") / dev["maj:min"]).resolve())
         dev["tran"] = next((t for t in ("usb", "nvme", "ata") if "/"+t in route), None)
-    if board=="PI4" and disk.startswith("/dev/mmcblk"):
-        require(Path("/sys/block",Path(disk).name,"device/type").read_text().strip()=="SD","Requires an SD card.")
-        dev["tran"]="sd"
+    if board and disk.startswith("/dev/mmcblk"):
+        kind=Path("/sys/block",Path(disk).name,"device/type").read_text().strip()
+        require(kind in ("SD","MMC"),"Unsupported card.")
+        dev["tran"]="sd" if kind=="SD" else "emmc"
     internal = not dev["rm"] and dev["tran"] in ("ata", "sata", "nvme")
     usb = number is None and dev["tran"] == "usb"
-    supported = (internal or usb or (board=="PI4" and dev["tran"]=="sd")) and sector in SECTORS
+    supported = (internal or usb or (board and dev["tran"] in ("sd","emmc"))) and sector in SECTORS
     require(dev["type"] == "disk" and dev["path"] == disk and supported,
             "Requires a fixed SATA or NVMe disk with a supported logical sector size.")
     swaps = {os.path.realpath(x.split()[0]) for x in Path("/proc/swaps").read_text().splitlines()[1:]}

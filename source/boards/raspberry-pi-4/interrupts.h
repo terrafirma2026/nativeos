@@ -17,6 +17,6 @@ static inline void board_irq(unsigned id){
     else if(id==hw.usb_irq)usb_irq();
     else if(id==hw.i2c_irq&&rtc_phase)bsc_irq();
     else if(id==hw.spi_irq&&nor_active)spi_irq();
-    else if(id==hw.sd_irq)pi_sd_irq(hw.sd);
+    else card_irq(id);
 }
 #include "../../boot/arm64/events.h"

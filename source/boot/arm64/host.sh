@@ -32,7 +32,7 @@ cp "$base/boot/vmlinuz-rpi" "$out/host.img"
     base=$(realpath "$4")
     cd "$base"
     k=$(basename lib/modules/*-lts)
-    mods=(nvme phy_rockchip_snps_pcie3 evdev usbhid hid_generic hid_logitech_dj hid_logitech_hidpp
+    mods=(nvme mmc_block sdhci_pci sdhci_of_dwcmshc phy_rockchip_snps_pcie3 evdev usbhid hid_generic hid_logitech_dj hid_logitech_hidpp
           xhci_pci xhci_plat_hcd usb_storage uas sd_mod dwc3 dwc3_of_simple dwc3_generic_plat
           ohci_platform ehci_platform phy_rockchip_inno_usb2 phy_rockchip_usbdp
           phy_rockchip_naneng_combphy phy_rockchip_samsung_hdptx spi_rockchip rk8xx_spi

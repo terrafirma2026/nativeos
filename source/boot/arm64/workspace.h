@@ -1,6 +1,4 @@
-#ifdef BOARD_SD_WORKSPACE
 #include "drivers/storage/sd/sdhci.h"
-#endif
 // ARM installations share one partition layout. Only the disk
 // whose boot command selected it may supply a persistent workspace.
 enum { DATA_LBA=133120, DATA_MIN=262144 };
@@ -11,7 +9,7 @@ static int is_workspace(unsigned i){return i==boot_usb;}
 static const char *wanted;
 extern int ws_mount(void);
 extern void ws_disable(void);
-const char *board_media(void){return persistent==3?"NVMe":persistent==2?"USB":persistent?"microSD":"RAM";}
+const char *board_media(void){return persistent==CARD_EMMC?"eMMC":persistent==3?"NVMe":persistent==2?"USB":persistent?"microSD":"RAM";}
 int portable_live(void){return persistent?0:LIVE_DIRECT;}
 unsigned portable_seed(const uint8_t **out){*out=NULL;return 0;}
 unsigned workspace_sector_size(void){return 512;}
@@ -20,9 +18,7 @@ int workspace_sync(void){return persistent!=2||usb_flush(boot_usb);}
 #include "drivers/storage/nvme/arm.h"
 #endif
 static int raw_blocks(int wr,uint32_t s,unsigned n,uint8_t *b){
-#ifdef BOARD_SD_WORKSPACE
-    if(persistent==1)return pi_blocks(wr,s,n,b);
-#endif
+    if(persistent==card.kind)return card_blocks(wr,s,n,b);
     return usb_transfer(boot_usb,s,n,b,wr);
 }
 int lab_blocks(int wr,uint32_t s,unsigned n,uint8_t *b){
@@ -31,12 +27,12 @@ int lab_blocks(int wr,uint32_t s,unsigned n,uint8_t *b){
 #ifdef BOARD_NVME_WORKSPACE
     if(persistent==3)return nv_blocks(wr?LAB_WRITE:LAB_READ,s,n,b);
 #endif
-#ifdef BOARD_SD_WORKSPACE
-    pi_activity(1);
+#ifdef BOARD_ACTIVITY
+    BOARD_ACTIVITY(1);
 #endif
     int ok=raw_blocks(wr,DATA_LBA+s,n,b);
-#ifdef BOARD_SD_WORKSPACE
-    pi_activity(0);
+#ifdef BOARD_ACTIVITY
+    BOARD_ACTIVITY(0);
 #endif
     return ok;
 }
@@ -81,18 +77,21 @@ static int workspace_wait(void *ctx,Engine *e){
     return delay_step(ctx,e)==IO_DONE?IO_TIMEOUT:IO_PENDING;
 }
 static void open_workspace(const BoardStorage *board){
-#ifdef BOARD_SD_WORKSPACE
-    if(board->workspace==1&&sd_start()){
+    if(card.base&&board->workspace==card.kind){
         uint8_t b[512];
-        persistent=1;
-        // SDSC addresses bytes. Check the last sector before allowing writes.
-        if(raw_blocks(0,0,1,b)&&volume_matches(b,1ULL<<(32-block_shift))&&
-           lab_blocks(0,data_blocks-1,1,b)&&mount_data()){
-            arm_log("SD workspace ready\n");return;
+        int emmc=card.kind==CARD_EMMC;
+        if(sd_start()&&card_blocks(0,0,1,b)&&
+           (!emmc||!memcmp(b+400,board->disk_id,16))&&volume_matches(b,card_sectors)){
+            persistent=card.kind;
+            if(lab_blocks(0,data_blocks-1,1,b)&&mount_data()){
+                arm_device[card.slot].driver="SDHCI";
+                arm_log(emmc?"eMMC workspace ready\n":"SD workspace ready\n");
+                return;
+            }
+            persistent=0;
         }
-        persistent=0;
+        arm_log(emmc?"eMMC workspace unavailable, using RAM\n":"SD workspace unavailable, using RAM\n");
     }
-#endif
 #ifdef BOARD_NVME_WORKSPACE
     if(board->workspace==3){
         const uint8_t *mbr=nv_boot_sector();

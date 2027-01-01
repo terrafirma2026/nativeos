@@ -6,6 +6,7 @@
 
 static RkBoard hw;
 #include "drivers/board/gicv3.h"
+#include "drivers/storage/sd/arm.h"
 #include "drivers/board/psci.h"
 #include "drivers/board/entropy_smccc.h"
 #include "drivers/board/rk3588.h"
@@ -22,6 +23,7 @@ static unsigned timer_seen,usb_seen_irq;
 #include "drivers/storage/nvme/platform.h"
 #include "drivers/board/dw_uart.h"
 #include "drivers/pci/rk3588.h"
+#include "drivers/storage/sd/rk3588.h"
 #endif
 #include "drivers/network/ethernet/rtl8125.h"
 static inline int board_irq_ready(void){return 1;}
@@ -49,7 +51,7 @@ static inline void virt_irq_trace(unsigned id){
 }
 #endif
 static inline void board_irq(unsigned id){
-    if(!arm_nvme_irq(id)&&!hdmi_irq(id)&&!thermal_irq(id)&&!rtl_irq(id))usb_host_irq(id);
+    if(!card_irq(id)&&!arm_nvme_irq(id)&&!hdmi_irq(id)&&!thermal_irq(id)&&!rtl_irq(id))usb_host_irq(id);
 }
 #include "../../boot/arm64/events.h"
 unsigned arm_clock(unsigned seconds){return seconds%86400;}
@@ -78,7 +80,12 @@ static void board_start(const void *dt){
     arm_nvme_discover(dt,workspace==3);
 #ifndef ARM_VIRT_TEST
     rk_ethernet(dt,rtl_attach);
+    rk_card(dt);
+#else
+    if(virt_pci(3,0x080501,0x12000000))
+        card_register((CardHost){.base=0x12000000,.irq=38,.kind=CARD_EMMC});
 #endif
+    if(card.base)arm_log("eMMC controller detected\n");
     thermal_start(dt);
     hdmi_start();
     rx_attach(dt);

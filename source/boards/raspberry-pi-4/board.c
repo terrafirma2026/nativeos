@@ -7,6 +7,7 @@ static PiDevices hw;
 #include "drivers/board/pl011.h"
 #include "drivers/board/arm_serial.h"
 #include "drivers/board/gicv2.h"
+#include "drivers/storage/sd/arm.h"
 #include "drivers/board/spin_table.h"
 #include "../../boot/arm64/workers.h"
 #include "drivers/board/bcm2711.h"
@@ -31,7 +32,7 @@ static void inventory(const void *dt){
     device("SoC temperature",hw.avs,0x118000,0,"AVS");
     if(arm_temperature())arm_log("Thermal sensor ready\n");
     device("VideoCore mailbox",hw.mbox,0x030000,0,"VideoCore");
-    device("microSD",hw.sd,0x080500,hw.sd_irq,"SDHCI");
+    card_register((CardHost){.base=hw.sd,.irq=hw.sd_irq,.kind=CARD_SD});
     pi_controller=arm_count;
     device("USB OTG",hw.usb,0x0c0380,hw.usb_irq,NULL);
     device("Broadcom GENET",hw.genet,0x020000,hw.genet_irq,NULL);
@@ -44,9 +45,6 @@ static void inventory(const void *dt){
 #include "drivers/usb/device/dwc2.h"
 #include "drivers/network/ethernet/genet.h"
 #include "interrupts.h"
-uintptr_t pi_sd_port(void){
-    return hw.workspace==1&&hw.sd&&gic_route(hw.sd_irq,1)?hw.sd:0;
-}
 static void board_start(const void *tree){
     if(!pi_discover(tree,&hw))return;
     if(hw.uart){

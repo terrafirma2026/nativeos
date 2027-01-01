@@ -1,5 +1,5 @@
 #pragma once
-#define BOARD_SD_WORKSPACE
+#define BOARD_ACTIVITY pi_activity
 #include "platform/types.h"
 #include "drivers/pci/device.h"
 #define ARM_DEVICES 24
@@ -19,8 +19,6 @@ unsigned pi_display_batches(void);
 void pi_activity(int);
 int pi_header_start(void);
 int pi_header_done(int);
-uintptr_t pi_sd_port(void);
-void pi_sd_irq(uintptr_t base);
 typedef struct {
     uintptr_t cfg,mmio;
     unsigned irq,index;

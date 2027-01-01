@@ -22,7 +22,7 @@ Each hardware queue belongs to one core. On x86-64, [a worker can finish an NVMe
 
 [Build NativeOS.iso](GUIDE.md#build-nativeosiso) once for PCs and ARM64 boards.
 
-**[Orange Pi 5 Plus](source/boards/orange-pi-5-plus/)** uses existing U-Boot for Live or [installation to NVMe or USB](https://terrafirma2026.github.io/nativeos/install.html#orange). The installer and persistent workspace have run on virtual ARM hardware. Physical boot is untested.
+**[Orange Pi 5 Plus](source/boards/orange-pi-5-plus/)** uses existing U-Boot for Live or [installation to NVMe, eMMC or USB](https://terrafirma2026.github.io/nativeos/install.html#orange). The installer and persistent workspace have run on virtual ARM hardware. Physical boot is untested.
 
 **Pi 4** offers Live, Debug and Install on the same image. [Pi installation](https://terrafirma2026.github.io/nativeos/install.html#pi4) uses a second microSD card or USB drive and **erases that destination**. Physical boot still needs a board test.
 

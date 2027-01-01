@@ -29,8 +29,9 @@ bash boot/arm64/build.sh "$here" cortex-a55 "$out/opi5plus" native.img -DARM_VIR
 python3 -B "$here/check.py" "$out/opi5plus/native.img"
 if (($#)); then
     python3 -B "$here/install_test.py" "$1" "$out/opi5plus/native.img"
+    python3 -B "$here/install_test.py" "$1" "$out/opi5plus/native.img" --emmc
     python3 -B "$here/install_test.py" "$1" "$out/opi5plus/native.img" --nvme
-    # A separate virt firmware lets U-Boot discover the emulated SSD,
+    # A separate virt firmware lets U-Boot discover the emulated SSD or eMMC,
     # execute its installed boot.scr and pass the workspace tag to Native.
     cp -a "$ub" "$out/uboot"
     (
@@ -40,12 +41,15 @@ if (($#)); then
         export LD_LIBRARY_PATH="$tools/cross/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}"
         make -s mrproper
         make -s qemu_arm64_defconfig
-        scripts/config --enable CMD_NVME --enable CMD_SOURCE --enable CMD_BOOTI --enable CMD_IMPORTENV \
+        scripts/config --enable MMC --enable DM_MMC --enable MMC_SDHCI --enable MMC_PCI --enable CMD_MMC \
+            --enable CMD_NVME --enable CMD_SOURCE --enable CMD_BOOTI --enable CMD_IMPORTENV \
             --enable CMD_FAT --disable TOOLS_MKEFICAPSULE --disable ENV_IS_IN_FLASH --enable ENV_IS_NOWHERE \
             --set-val BOOTDELAY -2 --enable USE_BOOTCOMMAND --set-str BOOTCOMMAND \
-            'nvme scan;setenv fdtfile rockchip/rk3588-orangepi-5-plus.dtb;setenv devtype nvme;setenv devnum 0;setenv distro_bootpart 1;setenv kernel_addr_r 0x40080000;fatload nvme 0:1 0x48000000 boot.scr;source 0x48000000'
+            'pci enum;mmc list;if mmc dev 0; then setenv devtype mmc; else nvme scan;setenv devtype nvme; fi;setenv fdtfile rockchip/rk3588-orangepi-5-plus.dtb;setenv devnum 0;setenv distro_bootpart 1;setenv kernel_addr_r 0x40080000;fatload ${devtype} 0:1 0x48000000 boot.scr;source 0x48000000'
         make -s olddefconfig
         make -s -j"${JOBS:-4}"
     )
-    NATIVE_ARM_VIRT_UBOOT="$out/uboot/u-boot.bin" python3 -B "$here/install_test.py" "$1" "$out/opi5plus/native.img" --nvme --all
+    export NATIVE_ARM_VIRT_UBOOT="$out/uboot/u-boot.bin"
+    python3 -B "$here/install_test.py" "$1" "$out/opi5plus/native.img" --nvme --all
+    python3 -B "$here/install_test.py" "$1" "$out/opi5plus/native.img" --emmc --all
 fi
