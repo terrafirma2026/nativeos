@@ -149,6 +149,9 @@ static inline int queue_run_tracked(TimerQueue *q,uint64_t (*stamp)(void),TimerC
             if(worst)*worst=fire;
         }
         if(!delivered)fire(t,late);
+#if defined(NATIVE_TRACE) && defined(NATIVE_BSP_QUEUE)
+        if(capture.active)store_gap(&capture.path[delivered?TR_DIRECT:TR_DEFERRED],late);
+#endif
     }
     q->dispatching=0;
     return result;

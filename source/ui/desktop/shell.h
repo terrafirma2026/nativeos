@@ -7,6 +7,10 @@ static void desktop_present(int result){
     desk.frame=0;
     panel_valid=result;
     if(panel_valid)graphics_present();
+#ifdef NATIVE_TRACE
+    if(panel_valid)trace_end(TR_POINTER,capture.pointer);
+    capture.pointer=0;
+#endif
     if(panel_valid)desk.presents++;else desk.errors++;
 }
 // Record the next scene in small pieces. A pending frame holds the input
@@ -157,7 +161,11 @@ static inline void desktop_reclaim(void){
 }
 static void dispatch_input(void){
     LIFE_SCOPE(tasks+APPS);
-    UiInput e=desk.queue[desk.head];desk.head=(desk.head+1)%INPUT_QUEUE;
+    UiInput e=desk.queue[desk.head];
+#ifdef NATIVE_TRACE
+    if(!e.key&&!capture.pointer)capture.pointer=pointer_stamps[desk.head];
+#endif
+    desk.head=(desk.head+1)%INPUT_QUEUE;
     int repaint=1;
     if(e.key)repaint=key_event(e.key,e.mods);
     else{

@@ -9,6 +9,11 @@ case "$#:${1:-}" in
   1:--dell-debug) D=${BUILD_DIR:-build/dell-debug} ;;
   *) echo "Usage: bash build.sh [--dell-debug]" >&2; exit 2 ;;
 esac
+trace=()
+if [[ ${NATIVE_TRACE:-0} == 1 ]]; then
+    [[ $# == 1 ]] || { echo "Tracing requires --dell-debug" >&2; exit 2; }
+    trace=(-DNATIVE_TRACE=1)
+fi
 if (($#==0)); then
     : "${LIMINE_DIR:?Set LIMINE_DIR to the Limine binary distribution. See GUIDE.md}"
 fi
@@ -33,7 +38,7 @@ for unit in worker simd; do
   gcc "${native_flags[@]}" -c "core/cpu/$unit.c" -o "$D/$unit.o"
 done
 for unit in core/cpu/speed core/interrupts/irq boot/x86/stack; do
-  gcc -c "$unit.S" -o "$D/${unit##*/}.o"
+  gcc "${trace[@]}" -c "$unit.S" -o "$D/${unit##*/}.o"
 done
 name=native
 platform=("${profile[@]}" -I. -I"$D" -I"$I" -I"$I/x86_64" -DGNU_EFI_USE_MS_ABI -fshort-wchar
@@ -46,7 +51,7 @@ if (($#==0)); then
     BUILD_DIR="$D" bash media/pack.sh --pack-only
     exit 0
 fi
-gcc "${native_flags[@]}" "${platform[@]}" -g -c "$name.c" -o "$D/$name.o"
+gcc "${native_flags[@]}" "${platform[@]}" "${trace[@]}" -g -c "$name.c" -o "$D/$name.o"
 # The ELF is a link intermediate. Nothing imports from the EFI image.
 # Keep local names in the debug file and drop the unused export table.
 echo '{ local: *; };' > "$D/private.map"

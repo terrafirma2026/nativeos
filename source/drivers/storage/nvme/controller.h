@@ -184,6 +184,10 @@ static UINT32 nv_begin_group(NvGroup *g,enum Operation op,UINT64 lba,unsigned n,
     g->seen=nv_irqs-1;
     g->cid=c->cid;
     unsigned db=0x1000+2*q*nv.stride;
+#ifdef NATIVE_TRACE
+    if(capture.active&&op==READ_SECTOR&&g==&nv_io&&capture.path[TR_READ].count<GAP_SAMPLES)
+        trace_submit(id,nv_irqs);
+#endif
     dma_publish32((volatile UINT32 *)(UINTN)(nv.mmio+db),c->tail);
     return id;
 }
@@ -219,6 +223,10 @@ static int nv_collect(NvGroup *g,Engine *e){
             nv.err=0x10001;rc=IO_FAILED;break;
         }
         to->pending&=~bit;
+#ifdef NATIVE_TRACE
+        if(to==&nv_io&&capture.request&&capture.ticket==channel_ticket(&to->lease)&&!(info>>17))
+            trace_completion(nv_irqs);
+#endif
         if(to==peer&&!peer->pending){e->delay=0;io_signal(nv_slot(peer));}
         // Keep the first command error and drain its siblings before
         // releasing any page. An untrusted or missing CQE quarantines all.
@@ -302,6 +310,9 @@ static int nv_poll(NvGroup *g,UINT32 id,Engine *e){
 static int nv_step(void *ctx,Engine *e){
     int rc=nv_poll(&nv_io,*(const UINT32 *)ctx,e);
     if(rc&&nv.first)nv_notify();
+#ifdef NATIVE_TRACE
+    if(rc)trace_retire(*(const UINT32 *)ctx,rc==IO_DONE);
+#endif
     return rc;
 }
 // Two clients may be parked over the same idle interval. Charge it once.

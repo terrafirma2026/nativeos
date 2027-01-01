@@ -6,6 +6,9 @@
 #endif
 #include "reports/format.h"
 #include "reports/monitor.h"
+#ifdef NATIVE_TRACE
+#include "reports/trace.h"
+#endif
 #include "reports/store.h"
 #include "reports/storage.h"
 #include "reports/dma.h"
@@ -118,6 +121,9 @@ __attribute__((cold)) int lab_board(unsigned code,unsigned char *dst,unsigned ca
 #ifndef NATIVE_PORTABLE
     case 71:desktop_bench(r);break;
     case 72:cycle_report(r);break;
+#ifdef NATIVE_TRACE
+    case 79:case 80:case 81:case 82:trace_report(r,code);break;
+#endif
 #endif
     case 30:case 31:case 32:case 33:case 34:case 35:desktop_report(r,code-30);break;
     case 36:if(!latency_report(r))return -(int)r->n;break;

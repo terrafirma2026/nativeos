@@ -11,6 +11,9 @@
 #include "core/engine.h"
 #include "core/timers/tsc.h"
 #include "core/timers/ordered.h"
+#ifdef NATIVE_TRACE
+#include "core/trace.h"
+#endif
 #define NATIVE_BSP_QUEUE
 #include "core/timers/timer.h"
 #include "core/io.h"

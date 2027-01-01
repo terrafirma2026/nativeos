@@ -26,11 +26,19 @@ int lab_read(const UINT8 **dst){
     UINT8 *packet;
     int n=wired_receive(&packet,dst!=NULL);
     if(n<=0)return n;
+#ifdef NATIVE_TRACE
+    uint64_t start=trace_begin(TR_ECHO);
+    unsigned replies=icmp_out;
+#endif
     if(dst){
         int len=route_input(packet,n);
         if(len){*dst=packet+14;return len;}
     }
-    return wired_reply(packet,n);
+    int result=wired_reply(packet,n);
+#ifdef NATIVE_TRACE
+    if(icmp_out!=replies)trace_end(TR_ECHO,start);
+#endif
+    return result;
 }
 void lab_release(void){release_rx();}
 UINT8 *lab_tx(void){

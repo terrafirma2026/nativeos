@@ -50,6 +50,19 @@ clock_vector:
 .macro device name, mask=0
 \name\()_vector:
     sti
+#ifdef NATIVE_TRACE
+    .ifc \name,nv
+    cmpl $0,trace_nv_armed(%rip)
+    je 1f
+    push %rax
+    push %rdx
+    timer_stamp
+    movq %rax,trace_nv_stamp(%rip)
+    pop %rdx
+    pop %rax
+1:
+    .endif
+#endif
     incq \name\()_irqs(%rip)
     .if \mask
     orl $\mask,io_notices(%rip)

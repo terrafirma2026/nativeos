@@ -571,6 +571,38 @@ It converts the 1, 10 and 100 microsecond thresholds to ticks independently
 at the start of each window. The 100 microsecond threshold matches the period
 even when the clock has a fractional number of ticks per microsecond.
 
+### Optional x64 path tracing
+
+Build with `NATIVE_TRACE=1 bash build.sh --dell-debug` from `source`.
+The regular build omits the probes, IRQ stamp, report commands and sample buffers.
+On the diagnostic build use the existing operator SSH console.
+
+| Command | Effect |
+|---|---|
+| `trace start` | Clear previous counts and collect elapsed time using ordered TSC reads. |
+| `trace cycles` | Start a fresh run using APERF on supported CPUs for same-core spans. |
+| `trace` | Show the current sample counts, median, p99 and maximum. |
+| `trace stop` | Freeze and print the report. Repeat to read it again. |
+
+Each row keeps the first 1,000 samples. The counter pair row measures the cost
+of the probe itself. Values include probe overhead. IRQ, worker and timer rows
+use elapsed nanoseconds. APERF runs omit IRQ pairing to avoid MSR reads in the
+device interrupt. Unsupported cycle requests leave any active run intact.
+
+* Run `io test` with idle NVMe and a mounted USB volume. The BSP records
+  single-sector submission, validated completion and driver return. Its
+  paired read callback consumes the IRQ stamp once. Ambiguous or missing
+  stamps increase the unmatched count and stay out of the IRQ rows.
+* Ping the wired address to time received ICMP frames through reply submission.
+  Move the mouse to time queued input through the presentation call. Coalesced
+  motion uses the latest queued position, and a frame uses the first consumed
+  mouse event. Cable transit and physical display scanout are outside these spans.
+* Start a worker job to measure posting through the worker's published start
+  time. This requires aligned TSCs across cores. Backwards intervals are rejected.
+* Timer rows use existing queue lateness stamps. Direct means IRQ delivery.
+  Foreground includes direct jobs claimed before their IRQ. Use `irq direct`
+  for direct callback entry measurements.
+
 ## Independent device work
 
 Each [work record](work.h) belongs to one resource. The caller checks

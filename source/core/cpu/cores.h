@@ -52,10 +52,22 @@ int lab_core(unsigned k,unsigned op,uint64_t *v,uint64_t *ticket){
             return -1;
         }
         UINT32 word=((*command+256)&~255u)|op;
+#ifdef NATIVE_TRACE
+        if(capture.active&&op!=JOB_STOP){
+            capture.worker[k]=ordered_time();
+            capture.command[k]=word;
+        }
+#endif
         if(!worker_post(p,JOB_REQUEST,word))return await_worker(ticks(),ticket,0);
         ticket[1]=word;
     }
     if(op&&w.ack!=ticket[1])return await_worker(ticks(),ticket,1);
+#ifdef NATIVE_TRACE
+    if(op&&op!=JOB_STOP&&capture.command[k]==w.ack){
+        trace_interval(TR_WORKER,capture.worker[k],w.started);
+        capture.worker[k]=0;
+    }
+#endif
     if(*ticket)timer_cancel(&command_wake);
     v[2]=w.active;v[3]=w.last;v[4]=w.samples;v[5]=w.elapsed;
     v[6]=w.worst;v[7]=w.value;v[8]=hz;

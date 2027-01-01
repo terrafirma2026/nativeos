@@ -24,6 +24,9 @@ typedef struct {IoWork read,*waiter;UINT32 ticket;} IoPair;
 static int paired_sector(void *ctx,Engine *e){
     IoPair *pair=ctx;
     int rc=nv_step(&pair->ticket,e);
+#ifdef NATIVE_TRACE
+    if(rc==IO_DONE)trace_callback(pair->ticket);
+#endif
     if(rc&&pair->waiter)io_signal(&pair->waiter);
     return rc==IO_DONE&&u16le(nv.dma->data+510)!=0xaa55?IO_FAILED:rc;
 }
