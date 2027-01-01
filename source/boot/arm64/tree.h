@@ -35,40 +35,43 @@ static uintptr_t reg_range(const void *dt,int node,int index,uint64_t *length){
 static inline uintptr_t reg_address(const void *dt,int node,int index){
     return reg_range(dt,node,index,NULL);
 }
-static unsigned spi(const void *dt,int node){
+static int enabled_node(const void *dt,int node){
     if(node<0)return 0;
-    int len;
-    const fdt32_t *r=fdt_getprop(dt,node,"interrupts",&len);
-    return r&&len>=12&&!r[0]&&fdt32_to_cpu(r[1])<988?32+fdt32_to_cpu(r[1]):0;
+    int n;
+    const char *s=fdt_getprop(dt,node,"status",&n);
+    return !s||(n==5&&!memcmp(s,"okay",5))||(n==3&&!memcmp(s,"ok",3));
 }
-// A GIC binding can append a fourth cell for PPI partitions.
-static inline unsigned named_spi(const void *dt,int node,const char *name){
-    if(node<0)return 0;
-    int index=fdt_stringlist_search(dt,node,"interrupt-names",name);
-    if(index<0)return 0;
+// GIC shared peripherals use one level-high route. Four-cell bindings
+// reserve their last cell for PPI partitions and must leave it zero here.
+static unsigned spi_at(const void *dt,int node,int index){
+    if(node<0||index<0)return 0;
     int bus=node,len;
     while(bus>=0){
         const fdt32_t *ph=fdt_getprop(dt,bus,"interrupt-parent",&len);
-        if(ph&&len==4){bus=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(*ph));break;}
+        if(ph){
+            if(len!=4)return 0;
+            bus=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(*ph));
+            break;
+        }
         bus=fdt_parent_offset(dt,bus);
     }
-    if(bus<0)return 0;
+    if(!enabled_node(dt,bus)||(fdt_node_check_compatible(dt,bus,"arm,gic-v3")&&
+       fdt_node_check_compatible(dt,bus,"arm,gic-400")))return 0;
     const fdt32_t *v=fdt_getprop(dt,bus,"#interrupt-cells",&len);
     if(!v||len!=4)return 0;
     unsigned stride=fdt32_to_cpu(*v);
     const fdt32_t *r=fdt_getprop(dt,node,"interrupts",&len);
     if(!r||(stride!=3&&stride!=4)||len%(4*stride)||index>=len/(4*stride))return 0;
     r+=index*stride;
-    // Named peripheral routes currently require a level-high GIC SPI.
     if(r[0]||fdt32_to_cpu(r[2])!=4||(stride==4&&r[3]))return 0;
-    unsigned spi=fdt32_to_cpu(r[1]);
-    return spi<988?32+spi:0;
+    unsigned line=fdt32_to_cpu(r[1]);
+    return line<988?32+line:0;
 }
-static int enabled_node(const void *dt,int node){
-    if(node<0)return 0;
-    int n;
-    const char *s=fdt_getprop(dt,node,"status",&n);
-    return !s||(n==5&&!memcmp(s,"okay",5))||(n==3&&!memcmp(s,"ok",3));
+static inline unsigned spi(const void *dt,int node){
+    return spi_at(dt,node,0);
+}
+static inline unsigned named_spi(const void *dt,int node,const char *name){
+    return node<0?0:spi_at(dt,node,fdt_stringlist_search(dt,node,"interrupt-names",name));
 }
 // A total byte count cannot establish that the image and DMA pool fit in a bank.
 static uint64_t tree_ram_span(const void *dt,uint64_t begin,uint64_t end){

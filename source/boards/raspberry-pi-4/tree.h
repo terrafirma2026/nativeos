@@ -89,10 +89,8 @@ static int pi_discover(const void *dt,PiDevices *d){
             d->dma=reg_address(dt,dma,0);
             const fdt32_t *mask=fdt_getprop(dt,dma,"brcm,dma-channel-mask",&n);
             unsigned allowed=mask&&n==4?fdt32_to_cpu(*mask):0;
-            const fdt32_t *irqs=fdt_getprop(dt,dma,"interrupts",&n);
-            for(int i=0;irqs&&i<7&&n>=12*(i+1);i++){
-                const fdt32_t *irq=irqs+3*i;
-                if(!(allowed&(1u<<i))||irq[0]||cells(irq+1,1)!=80u+i||cells(irq+2,1)!=4)continue;
+            for(unsigned i=0;i<7;i++){
+                if(!(allowed&(1u<<i))||spi_at(dt,dma,i)!=112+i)continue;
                 d->dma_irq[i]=112+i;
                 d->dma_mask|=1u<<i;
             }
