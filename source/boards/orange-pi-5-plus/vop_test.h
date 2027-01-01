@@ -30,8 +30,16 @@ static void vop_reject(void){
     board_video(&out,dma_pages);
     assert(!out.pixels&&!video_writes&&available==before);
 }
-static void check_vop(const void *dt){
+static void check_vop(void *dt){
     rk_resources(dt);
+    int node=fdt_path_offset(dt,"/vop@fdd90000");
+    int ep=fdt_path_offset(dt,"/vop@fdd90000/ports/port@0/endpoint@2");
+    int sink=fdt_node_offset_by_phandle(dt,prop(dt,ep,"remote-endpoint"));
+    unsigned src=prop(dt,sink,"remote-endpoint");
+    assert(src&&vop_wired(dt,node,0));
+    assert(!fdt_setprop_inplace_u32(dt,sink,"remote-endpoint",0));
+    assert(!vop_wired(dt,node,0)&&vop_wired(dt,node,1));
+    assert(!fdt_setprop_inplace_u32(dt,sink,"remote-endpoint",src));
     vop_discover(dt);
     assert(vop.base==0xfdd90000&&rk.cru==0xfd7c0000&&rk.pmu==0xfd8d8000);
     vop_mode(0,0,0,1920,1080,0);
@@ -220,9 +228,161 @@ static void check_phy(void){
     hz=1000;now=saved;
     puts("PASS HDPTX two cold links, cancellation at six deadlines, lock faults and isolated retry");
 }
+static void blank_controller(void){
+    vop_mode(0,0,0,0,0,0);
+    for(unsigned vp=0;vp<4;vp++)display_regs[(0xc00+256*vp)/4]=1u<<31;
+    display_regs[0x1810/4]=display_regs[0x28/4]=display_regs[0x604/4]=0;
+    display_regs[0x608/4]=0x8888;
+    display_regs[8/4]=1u<<31;
+    cru[0x4c0/4]=0x8001;
+    vop_grf=0x100;
+    vop.owned=0;
+    for(unsigned i=0;i<2;i++){
+        arm_ports[i].present=1;arm_ports[i].sink=100+i;
+        ddc[i].video=0;
+    }
+}
+static void frame_irq(unsigned i){
+    display_regs[0]=0;display_regs[(0xa8+16*i)/4]=32;
+    assert(hdmi_irq(188)&&!hdmi_irq(188));
+    hdmi_service();
+}
+static void check_routes(const GpuTimings *modes){
+    hdptx_pll(hdptx[0],148500);
+    blank_controller();
+    struct {unsigned *reg,mask;} busy[]={
+        {&vop.wired,1},{cru+0x8d0/4,8},{cru+0xad4/4,8},
+        {display_regs+0x28/4,0x10},{display_regs+0x28/4,0x100},
+        {display_regs+0xf00/4,1u<<31},{display_regs+0x40/4,1},
+        {display_regs+0x1500/4,1},{display_regs+0x1ea0/4,1},
+        {display_regs+0x1810/4,1},{display_regs,4},{display_regs+0xd0/4,4}
+    };
+    for(unsigned j=0;j<sizeof busy/sizeof *busy;j++){
+        *busy[j].reg^=busy[j].mask;
+        vop_offer(0,modes);
+        assert(!vop.owner&&!vop.work&&!video_writes&&vop_grf==0x100);
+        *busy[j].reg^=busy[j].mask;
+    }
+    // Failed GIC setup or an unresponsive GRF cannot strand a switched clock.
+    for(unsigned k=0;k<2;k++){
+        route_fail=!k;drop_pin=k;
+        vop_offer(0,modes);hdmi_service();
+        assert(!vop.armed&&!vop.owner&&!vop.due&&!vop.work&&!video_writes);
+        assert(cru[0x4c0/4]==0x8001&&cru[0x8d0/4]==0&&vop_grf==0x100);
+    }
+    route_fail=drop_pin=0;
+    // Do not touch gated windows. Open only local gates after EDID,
+    // preserving cluster power and all clocks on a failed handoff.
+    Display empty={0};
+    cru[0x8d0/4]=0x1308;
+    display_regs[0x34/4]=0x8f;
+    unsigned before=video_reads;
+    board_video(&empty,dma_pages);
+    assert(vop.wake&&video_reads==before&&!video_writes);
+    display_regs[0x7e04/4]=1;
+    vop_offer(0,modes);
+    assert(vop.wake&&cru[0x8d0/4]==0x1308&&!video_writes);
+    display_regs[0x7e04/4]=0;
+    display_regs[0x28/4]=32;
+    vop_offer(0,modes);
+    assert(vop.wake&&cru[0x8d0/4]==0x1308&&!video_writes);
+    display_regs[0x28/4]=0;
+    vop_offer(0,modes);
+    assert(!vop.wake&&cru[0x8d0/4]==0x1000&&display_regs[0x34/4]==15);
+    assert(vop.work==1&&video_writes==1);
+    arm_ports[0].sink=0;hdmi_service();
+    assert(!vop.work&&!vop.owner&&!vop.due);
+    cru[0x8d0/4]=0;
+    // Reject port or layer writes that never latched. Timing can run
+    // during these stages, but no addresses may be handed to the DMA.
+    for(unsigned fault=0;fault<4;fault++){
+        blank_controller();
+        vop_offer(0,modes);hdmi_service();
+        assert(vop.owner==1&&vop.armed==1&&vop.start[0].frame==VOP_SPLIT);
+        if(fault==0)display_regs[0x608/4]^=1;
+        if(fault==2){now=vop.due;hdmi_service();}
+        else frame_irq(0);
+        if(fault==1||fault==3){
+            assert(vop.start[0].frame==VOP_LAYER&&vop.armed==1);
+            if(fault==1)display_regs[0x604/4]^=1;
+            else arm_ports[0].sink=0;
+            frame_irq(0);
+        }
+        assert(!vop.armed&&!vop.due&&!vop.owner&&!vop.owned);
+        assert(!display_regs[0x1814/4]&&!display_regs[0x1810/4]);
+        assert(!(display_regs[0x28/4]&8));
+    }
+    for(unsigned i=0;i<2;i++){
+        unsigned j=1-i;
+        blank_controller();
+        vop_offer(i,modes);vop_offer(j,modes);hdmi_service();
+        assert(vop.owner==i+1&&vop.armed==(1u<<i)&&!vop.work);
+        assert(display_regs[0x608/4]==0xf4ff7810&&!display_regs[0x604/4]);
+        assert(!display_regs[0x1814/4]&&!display_regs[0x1a14/4]);
+        frame_irq(i);
+        assert(display_regs[0x604/4]==0x76541032&&vop.start[i].frame==VOP_LAYER);
+        assert(!display_regs[0x1814/4]&&!display_regs[0x1a14/4]);
+        frame_irq(i);
+        assert(vop.start[i].frame==VOP_PIXELS&&!arm_ports[i].mode.pixels);
+        assert(display_regs[(0x1810+512*i)/4]==1&&!display_regs[(0x1810+512*j)/4]);
+        frame_irq(i);
+        if(vop.work)hdmi_service();
+        assert(arm_ports[i].mode.pixels&&!arm_ports[j].mode.pixels);
+        assert(vop.armed==(1u<<j)&&!vop.work&&!vop.owner);
+        frame_irq(j);
+        assert(!vop.armed&&!vop.due&&vop.owned==0x28);
+        assert(arm_ports[0].mode.width==1920&&arm_ports[1].mode.width==1280);
+        assert(display_regs[0x28/4]==0x40028&&display_regs[0x2c/4]==0x660000);
+        assert(display_regs[0x6f8/4]==0x1717&&!display_regs[2]);
+        assert(vop_grf==0x112&&cru[0x4c0/4]==0x8481);
+    }
+    vop.owned=0;
+    ddc[0].video=ddc[1].video=0;
+    puts("PASS unconfigured VOP2 split, both startup orders, busy paths, lost IRQ and latch faults");
+}
+// Run the whole path with both transmitters stopped and no prior buffers.
+static void check_unrouted(void){
+    blank_controller();
+    memset(txphy,0,sizeof txphy);memset(phygrf,0,sizeof phygrf);
+    cru[0x8d0/4]=0x2308;cru[0x8d4/4]=1;
+    cru[0x920/4]=0x60;cru[0x8f0/4]=0x800;cru[0x8f4/4]=0x85;
+    display_regs[0x34/4]=0x8f;
+    Display out={0};
+    board_video(&out,dma_pages);
+    assert(!out.pixels&&!video_writes&&vop.wake);
+    for(unsigned i=0;i<2;i++){
+        hdmi_level(i);
+        for(unsigned j=0;j<128;j++)ddc_byte(i,j,edid[j]);
+    }
+    hdmi_service();
+    for(unsigned i=0;i<2;i++){
+        for(unsigned n=0;vop.work&&n<130;n++)hdmi_service();
+        assert(!vop.work&&vop.due&&vop.start[i].phy.phase==PHY_APB);
+        for(unsigned j=0;j<6;j++){
+            if(j==4)phygrf[i][32]=4;
+            if(j==5)phygrf[i][32]=14;
+            now=vop.due;hdmi_service();
+        }
+        assert(vop.armed==(1u<<i)&&!arm_ports[i].mode.pixels);
+        if(!i){frame_irq(0);frame_irq(0);}
+        frame_irq(i);
+        assert(arm_ports[i].mode.width==1920);
+    }
+    assert(arm_ports[0].mode.pixels!=arm_ports[1].mode.pixels);
+    assert(!vop.work&&!vop.armed&&!vop.due&&!vop.owner&&vop.owned==0x28);
+    for(unsigned i=0;i<2;i++){
+        assert(pages_put((uintptr_t)vop.start[i].fb.pixels));
+        ddc[i].video=0;
+        tx[i][0x968/4]=0;
+    }
+    vop.owned=0;
+    memset(cru,0,sizeof cru);
+    memset(vop.start,0,sizeof vop.start);
+    puts("PASS dual EDID to independent DMA planes from stopped PHYs, gates and unrouted mixer");
+}
 // Firmware left two independent TMDS clocks running but no active pixels.
 static void check_wake(void){
-    assert(hdptx[0]&&hdptx[1]&&vop.irq==188);
+    assert(hdptx[0]&&hdptx[1]&&vop.irq==188&&vop.wired==3);
     memset(cru,0,sizeof cru);memset(pmuclk,0,sizeof pmuclk);
     pmu[0x290/4]=0x50000;
     grf[0x384/4]=0x1010000;
@@ -314,8 +474,11 @@ static void check_wake(void){
         display_regs[(0xc00+256*i)/4]=1u<<31;
     }
     check_phy();
+    check_routes(&modes);
     assert(pages_put((uintptr_t)vop.start[0].fb.pixels)&&pages_put((uintptr_t)vop.start[1].fb.pixels));
-    memset(vop.start,0,sizeof vop.start);vop.allocate=NULL;
+    memset(vop.start,0,sizeof vop.start);
+    check_unrouted();
+    vop.allocate=NULL;
     memset(arm_ports,0,sizeof arm_ports);pmu[0x290/4]=0;
     puts("PASS dual HDMI standby, EDID clocks, queued clears, first frame and lost IRQ fencing");
 }

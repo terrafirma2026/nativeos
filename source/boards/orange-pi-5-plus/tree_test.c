@@ -8,7 +8,7 @@ static RkBoard hw;
 static unsigned arm_count;
 static struct {unsigned irq,id;uintptr_t base;const char *name,*driver;} arm_device[ARM_DEVICES];
 static uint32_t grf[1024],gpio[64],display_regs[0x8000/4],pmu[256],cru[1024];
-static unsigned video_writes,video_reads;
+static unsigned video_writes,video_reads,vop_grf,drop_pin;
 static uint32_t tx[2][0x3030/4],tx_vo[10],ddc_mux[3];
 static unsigned tx_access;
 static uint32_t txphy[2][0x800],phygrf[2][33];
@@ -46,6 +46,7 @@ static uint32_t *mock_reg(uintptr_t addr){
     if(addr-0xfe2e0000<sizeof emmc)return emmc+(addr-0xfe2e0000)/4;
     if(addr==0xfd5f8074)return ddc_mux;
     if(addr-0xfd5f808c<8)return ddc_mux+1+(addr-0xfd5f808c)/4;
+    if(addr==0xfd5a4008)return &vop_grf;
     if(addr==0xfd5a8000)return tx_vo;
     if(addr-0xfd5a800c<28)return tx_vo+(addr-0xfd5a8000)/4;
     for(unsigned i=0;i<2;i++){
@@ -96,6 +97,11 @@ static uint32_t *mock_reg(uintptr_t addr){
 }
 static void write32(uintptr_t addr,uint32_t value){
     uint32_t *r=mock_reg(addr),mask=value>>16;
+    if(addr==0xfd5a4008&&drop_pin)return;
+    if(addr==0xfd7c04c0){
+        if(mask&0x180)assert(cru[0x8d0/4]&0x2000);
+        if(mask&0x600)assert(cru[0x8d4/4]&1);
+    }
     if(addr-0xfed60000<0x20000){
         unsigned i=addr>=0xfed70000;
         assert(value<256&&!(cru[0xb20/4]&(32u<<i)));
@@ -186,7 +192,11 @@ static unsigned read32(uintptr_t addr){
     if(addr-0xfcd0c000<sizeof usb_regs[2])return usb_regs[2][(addr-0xfcd0c000)/4];
     if(addr-0xfdee0000<sizeof input)input_reads++;
     if(addr-0xfec00000<sizeof ts)sensor_reads++;
-    if(addr-0xfdd90000<sizeof display_regs)video_reads++;
+    if(addr-0xfdd90000<sizeof display_regs){
+        assert(!(cru[0x8d0/4]&0x305));
+        if(addr>=0xfdd91800&&addr<0xfdd92000)assert(!(display_regs[0x34/4]&128));
+        video_reads++;
+    }
     return *mock_reg(addr);
 }
 #include "drivers/board/rk3588.h"

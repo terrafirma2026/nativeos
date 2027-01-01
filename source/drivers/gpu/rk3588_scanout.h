@@ -1,5 +1,4 @@
-// The board wires VP0 to TX0 and VP1 to TX1. Only start an idle,
-// independently routed RGB path. Running pipelines use board_video().
+// Native and firmware routes share timing, DMA, frame IRQ and publication.
 enum { VOP_FRAME=1u<<5 }; // VP_INT_FS_FIELD
 static uintptr_t vop_idle_plane(unsigned i){
     unsigned sel=read32(vop.base+0x608),layers=read32(vop.base+0x604);
@@ -20,17 +19,19 @@ static uintptr_t vop_idle_plane(unsigned i){
     return p;
 }
 static unsigned vop_dclk(unsigned i){return i?1:0x2000;}
+static int vop_present(unsigned i){
+    return arm_ports[i].present&&!hdmi[i].masked&&arm_ports[i].sink&&
+           vop_ready()&&!(read32(rk.cru+0xad0+4*i)&vop_dclk(i))&&
+           !(read32(rk.cru+0xad0)&(0x4000u<<i))&&
+           (read32(hdmi[i].regs+0x384)&(1u<<(16+8*i)));
+}
 static int vop_route(unsigned i){
-    unsigned mask=1u<<i,clk=vop_dclk(i);
-    if(!arm_ports[i].present||hdmi[i].masked||!arm_ports[i].sink||
-       !vop_ready()||(read32(rk.cru+0xad0+4*i)&clk)||
-       (read32(rk.cru+0xad0)&(0x4000u<<i))||
-       ((read32(rk.cru+0x4c0)>>(7+2*i))&3)!=i+1)return 0;
+    if(((read32(rk.cru+0x4c0)>>(7+2*i))&3)!=i+1)return 0;
     unsigned route=read32(vop.base+0x28);
     if(((read32(vop.base+0x2c)>>(16+4*i))&7)!=6||
        (route&0xd7)||!(route&(8u<<(2*i)))||((route>>(16+2*i))&3)!=i||
        ((route&(32u>>(2*i)))&&((route>>(18-2*i))&3)==i)||
-       (read32(vop.base+0x600)&mask)||!(read32(hdmi[i].regs+0x384)&(1u<<(16+8*i))))return 0;
+       (read32(vop.base+0x600)&(1u<<i)))return 0;
     return 1;
 }
 static int vop_idle(unsigned i,uintptr_t plane){
@@ -43,6 +44,7 @@ static int vop_idle(unsigned i,uintptr_t plane){
     }
     return 1;
 }
+#include "rk3588_route.h"
 static unsigned vop_active(unsigned total,unsigned sync,unsigned length){
     unsigned start=total-sync;
     return (start<<16)|(start+length);
@@ -70,11 +72,13 @@ static int vop_tx_idle(uintptr_t tx){
 static void vop_offer(unsigned i,const GpuTimings *modes){
     VopStart *s=vop.start+i;
     if(!vop.allocate||vop.irq!=188||arm_ports[i].mode.pixels||s->sink)return;
-    if(!vop_route(i))return;
+    if(!modes->count||!arm_ports[i].sink||!rk_powered(RK_VO1))return;
     unsigned rate=hdptx_hz(i);
     if(!rate&&!hdptx_available(i))return;
-    uintptr_t p=vop_idle_plane(i);
-    if(!vop_idle(i,p))return;
+    if((vop.wake&&!vop_wake(i))||!vop_present(i))return;
+    int connect=!vop_route(i);
+    uintptr_t p=vop_target(i,connect);
+    if(!p)return;
     for(unsigned n=0;n<modes->count;n++){
         const GpuTiming *m=modes->mode+n;
         if(!rate&&!hdptx_rate(m->clock_khz))continue;
@@ -88,6 +92,8 @@ static void vop_offer(unsigned i,const GpuTimings *modes){
             if(!pixels)continue;
             s->fb=(Display){pixels,w,h,pitch,0};
         }
+        s->connect=connect;
+        if(connect&&!vop.owned&&!vop.owner)vop.owner=i+1;
         ddc[i].video=1;
         s->cold=!rate;
         s->mode=*m;
@@ -97,9 +103,21 @@ static void vop_offer(unsigned i,const GpuTimings *modes){
         return;
     }
 }
+static void vop_pixels(VopStart *s){
+    uintptr_t p=s->plane;
+    unsigned w=s->mode.width,h=s->mode.height;
+    // Independent AXI read IDs per eSmart window. RGB uses YRGB only.
+    unsigned win=(p-vop.base-0x1800)>>9;
+    write32(p+4,(read32(p+4)&~0x1f0u)|((10+2*(win&1))<<4));
+    write32(p+8,(read32(p+8)&~2u)|(win&2));
+    unsigned dims=((h-1)<<16)|(w-1);
+    write32(p+0x20,dims);write32(p+0x24,dims);
+    write32(p+0x28,0);write32(p+0x30,0);
+    vop_address(p,&s->fb,0);
+}
 static void vop_program(unsigned i,VopStart *s){
     const GpuTiming *m=&s->mode;
-    uintptr_t t=vop.base+0xc00+i*256,p=s->plane;
+    uintptr_t t=vop.base+0xc00+i*256;
     unsigned w=m->width,h=m->height,hs=m->hsync_end-m->hsync_start;
     unsigned x=vop_active(m->htotal,m->hsync_start,w),y=vop_active(m->vtotal,m->vsync_start,h);
     write32(t+12,2); // four pixels per core clock
@@ -111,14 +129,8 @@ static void vop_program(unsigned i,VopStart *s){
     write32(t+0x30,((53+w/2)<<16)|hs);
     write32(t+0x34,x);write32(t+0x38,y);
     write32(t+0x3c,0x10001000);write32(t+0x40,0);
-    // Independent AXI read IDs per eSmart window. RGB uses YRGB only.
-    unsigned win=(p-vop.base-0x1800)>>9;
-    write32(p+4,(read32(p+4)&~0x1f0u)|((10+2*(win&1))<<4));
-    write32(p+8,(read32(p+8)&~2u)|(win&2));
-    unsigned dims=((h-1)<<16)|(w-1);
-    write32(p+0x20,dims);write32(p+0x24,dims);
-    write32(p+0x28,0);write32(p+0x30,0);
-    vop_address(p,&s->fb,0);
+    if(s->connect)vop_output(i,s);
+    if(s->frame==VOP_PIXELS)vop_pixels(s);
     vop_commit(1u<<i);
     write32(t,15); // full-width VOP bus feeding the RGB8 transmitter
 }
@@ -138,6 +150,13 @@ static int vop_irq(unsigned id){
     if(done)__atomic_fetch_or(&vop.work,done,__ATOMIC_RELEASE);
     return done!=0;
 }
+static void vop_arm(unsigned i,VopStart *s){
+    uintptr_t reg=vop.base+0xa0+i*16;
+    s->deadline=arm_ticks()+hz/4;
+    rk_bits(reg+4,VOP_FRAME,VOP_FRAME);
+    __atomic_fetch_or(&vop.armed,1u<<i,__ATOMIC_RELAXED);
+    rk_bits(reg,VOP_FRAME,VOP_FRAME);
+}
 static int vop_start(unsigned i,VopStart *s){
     // Clear in bounded foreground slices before making RAM visible.
     unsigned left=s->fb.pitch*s->fb.height*4-s->cleared;
@@ -147,7 +166,7 @@ static int vop_start(unsigned i,VopStart *s){
         s->cleared+=bytes;
         if(bytes<left){__atomic_fetch_or(&vop.work,1u<<i,__ATOMIC_RELAXED);return 1;}
     }
-    if(!vop_route(i)||vop_idle_plane(i)!=s->plane||!vop_idle(i,s->plane))return 0;
+    if(!vop_present(i)||vop_target(i,s->connect)!=s->plane)return 0;
     if(s->cold&&s->phy.phase!=PHY_LANES){
         unsigned us=hdptx_step(i,&s->phy,s->mode.clock_khz);
         if(!us)return 0;
@@ -156,9 +175,9 @@ static int vop_start(unsigned i,VopStart *s){
     }
     uintptr_t tx=ddc[i].base;
     if(!vop_timing(i,&s->mode,hdptx_hz(i))||(s->cold&&!vop_tx_idle(tx)))return 0;
-    unsigned gate=rk_ungate(52+i,vop_dclk(i));
-    if(!rk_clocks(52+i,vop_dclk(i))||(!vop.armed&&!gic_route(vop.irq,1))){
-        rk_regate(52+i,gate);
+    if(!vop.armed&&!gic_route(vop.irq,1))return 0;
+    if(!vop_clock(i,s->connect)){
+        if(!vop.armed)gic_route(vop.irq,0);
         return 0;
     }
     // Ownership transfers to the plane, even if its first IRQ is lost.
@@ -168,14 +187,62 @@ static int vop_start(unsigned i,VopStart *s){
         write32(tx+0x968,read32(tx+0x968)|16);
         write32(tx+0x44,read32(tx+0x44)&~64u);
     }
-    uintptr_t reg=vop.base+0xa0+i*16;
-    s->frame=1;
-    s->deadline=arm_ticks()+hz/4;
-    rk_bits(reg+4,VOP_FRAME,VOP_FRAME);
-    __atomic_fetch_or(&vop.armed,1u<<i,__ATOMIC_RELAXED);
-    rk_bits(reg,VOP_FRAME,VOP_FRAME);
+    s->frame=VOP_PIXELS;
+    vop_arm(i,s);
     vop_program(i,s);
     return 1;
+}
+// The interrupt only schedules work. Check the active registers before
+// progressing from port assignment to layer selection to actual pixels.
+static int vop_latched(unsigned i,VopStart *s){
+    unsigned bit=1u<<i;
+    uintptr_t b=vop.base;
+    if(!vop_present(i)||!vop_route(i)||!rk_clocks(52+i,vop_dclk(i))||
+       !vop_timing(i,&s->mode,hdptx_hz(i))||(read32(b)&bit)||
+       (read32(b+0xc00+i*256)&0x80000000))return 0;
+    if(s->frame==VOP_PIXELS){
+        if(!(read32(s->plane+0x10)&1)||read32(s->plane+0x14)!=(uintptr_t)s->fb.pixels||
+           vop_idle_plane(i)!=s->plane)return 0;
+        arm_ports[i].mode=s->fb;
+        arm_device[vop.index].driver="VOP2";
+        arm_port_revision++;
+        arm_display_changed();
+        return 1;
+    }
+    if(read32(b+0x608)!=VOP_PORTS)return 0;
+    if(s->frame==VOP_SPLIT){
+        write32(b+0x604,VOP_LAYERS);
+        s->frame=VOP_LAYER;
+    }else{
+        if(!vop_split_ready()||vop_idle_plane(i)!=s->plane)return 0;
+        vop_pixels(s);
+        s->frame=VOP_PIXELS;
+    }
+    vop_arm(i,s);
+    vop_commit(bit);
+    return 2; // Next frame armed. An IRQ may already have arrived.
+}
+static void vop_finish(unsigned i,VopStart *s,int ok){
+    if(!s->frame){
+        hdptx_stop(i,&s->phy);
+        ddc[i].video=0;
+        ddc_release(ddc+i);
+    }else{
+        // Keep clocks and RAM pinned if a plane may still fetch.
+        if(!ok&&vop_ready())write32(vop.base+0xc00+i*256,1u<<31);
+        if(s->connect){
+            unsigned enable=8u<<(2*i);
+            if(s->frame==VOP_PIXELS)vop.owned|=enable;
+            else if(vop_ready())write32(vop.base+0x28,read32(vop.base+0x28)&~enable);
+        }
+        if(!vop.armed)gic_route(vop.irq,0);
+    }
+    s->frame=s->phy.phase=s->deadline=s->sink=0;
+    if(vop.owner==i+1){
+        vop.owner=0;
+        // VP1 is visited next in this turn. VP0 needs another turn.
+        if(i&&vop.start[0].sink)__atomic_fetch_or(&vop.work,1,__ATOMIC_RELEASE);
+    }
 }
 static void vop_service(void){
     if(!vop.work&&arm_ticks()<vop.due&&!hdmi_due)return;
@@ -187,29 +254,15 @@ static void vop_service(void){
         unsigned bit=1u<<i;
         int same=!hdmi[i].masked&&s->sink==arm_ports[i].sink;
         if(!s->frame){
-            if(!same||(arm_ticks()>=s->deadline&&!vop_start(i,s))){
-                hdptx_stop(i,&s->phy);
-                ddc[i].video=0;
-                ddc_release(ddc+i);
-                s->deadline=s->sink=0;
+            if(same&&s->connect&&!vop.owned){
+                if(vop.owner&&vop.owner!=i+1)continue;
+                vop.owner=i+1;
             }
+            if(!same||(arm_ticks()>=s->deadline&&!vop_start(i,s)))vop_finish(i,s,0);
         }else if((work&bit)||!same||arm_ticks()>=s->deadline){
             if(vop.armed&bit)vop_mask(i);
-            if(!vop.armed)gic_route(vop.irq,0);
-            if(same&&(work&bit)&&vop_route(i)&&rk_clocks(52+i,vop_dclk(i))&&
-               vop_timing(i,&s->mode,hdptx_hz(i))&&
-               !(read32(vop.base)&bit)&&!(read32(vop.base+0xc00+i*256)&0x80000000)&&
-               (read32(s->plane+0x10)&1)&&
-               read32(s->plane+0x14)==(uintptr_t)s->fb.pixels){
-                arm_ports[i].mode=s->fb;
-                arm_device[vop.index].driver="VOP2";
-                arm_port_revision++;
-                arm_display_changed();
-            }else if(vop_ready())write32(vop.base+0xc00+i*256,1u<<31);
-            // The plane may still fetch. Keep the buffer and clocks pinned.
-            s->frame=0;
-            s->phy.phase=PHY_OFF;
-            s->deadline=s->sink=0;
+            int result=same&&(work&bit)?vop_latched(i,s):0;
+            if(result!=2)vop_finish(i,s,result);
         }
         if(s->deadline&&(!vop.due||s->deadline<vop.due))vop.due=s->deadline;
     }

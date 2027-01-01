@@ -4,7 +4,7 @@ The shared ISO contains an ARM64 image and installer for the RK3588. This is a d
 
 Write the ISO as a raw image to spare USB media. This erases the destination. Select the USB device in U-Boot. The FAT partition contains boot.scr and opi5plus/native.img. The script checks the firmware board filename and passes the firmware device tree to NativeOS. A board without U-Boot script discovery can load the same file at 0x02000000 and use booti with its own Orange Pi 5 Plus control tree. Do not use a different model's device tree.
 
-Live uses RAM storage that clears at shutdown. Use the firmware debug UART (normally serial2 at 1500000 8N1). For a visible desktop, enable HDMI in U-Boot. NativeOS can also start an idle HDMI transmitter if firmware has set up the display path. Without an active display the desktop runs offscreen. No Linux or vendor application runs in Live.
+Live uses RAM storage that clears at shutdown. Use the firmware debug UART (normally serial2 at 1500000 8N1). For a visible desktop, enable HDMI in U-Boot. NativeOS can route both HDMI outputs from an idle display controller when the firmware provides the resources listed [below](#hdmi-and-graphics). Without an active display the desktop runs offscreen. No Linux or vendor application runs in Live.
 
 ## Install to NVMe, eMMC, microSD or USB
 
@@ -57,12 +57,14 @@ In **Settings → Display**, drag independent screens together at an edge or sel
 
 The [framebuffer driver](../../drivers/gpu/simplefb.h) accepts up to two independent 32-bit firmware surfaces with matching channel order and disjoint memory. Where possible, the [VOP2 driver](../../drivers/gpu/rk3588_vop.h) matches the address, stride, size and format to an HDMI route. Without a firmware framebuffer, it can take over two running progressive RGB eSmart planes. Each may be up to 4096 × 2160, with a combined limit of 34 MiB for scanout. Reconnecting a cable can restore a running route.
 
-On a standby port, the [scanout driver](../../drivers/gpu/rk3588_scanout.h) needs one idle eSmart layer routed to the port, powered VOP and VO1 domains, a working reference clock and the matching pixel clock source selected. It uses the monitor’s advertised progressive RGB8 timings with positive sync.
+The [scanout driver](../../drivers/gpu/rk3588_scanout.h) can reuse a standby route. When all four video ports are in standby, the [routing driver](../../drivers/gpu/rk3588_route.h) can instead assign independent eSmart layers to HDMI 0 and HDMI 1. It checks the device tree connections in both directions, enables local clocks and selects each transmitter’s pixel clock. Two blank frame interrupts confirm the shared port and layer assignments before pixel DMA starts. A later connection uses its reserved layer without moving the first display.
+
+Firmware must supply powered VOP and VO1 domains, working parent clocks, released resets, HDMI pin routing and direct DMA addressing. NativeOS leaves a busy mixer alone. It uses progressive RGB8 timings with positive sync advertised by the monitor.
 
 - With a running link, the driver matches the existing pixel clock up to 340 MHz. Active AVI packets require the original timing.
 - With the HDMI PHY off, the [HDPTX driver](../../drivers/gpu/rk3588_link.h) can start a 74.25, 148.5 or 297 MHz link. It uses video-only TMDS, leaves DisplayPort and busy transmitters alone and waits for lock using one-shot deadlines.
 
-Both paths clear the buffer in 64 KiB steps. The screen joins the desktop after the first frame interrupt. If the interrupt is lost, the driver retains the buffer and clocks because the hardware may still be reading. [Register simulations](vop_test.h) cover disconnects during startup, clock failure on one port, recovery, a missed frame interrupt and independent 1080p and 720p outputs.
+Both paths clear the buffer in 64 KiB steps. The screen joins the desktop once an interrupt confirms the frame uses the requested buffer. If the interrupt is lost, the driver retains the buffer and clocks because the hardware may still be reading. [Register simulations](vop_test.h) cover disconnects during startup, clock failure on one port, recovery, a missed frame interrupt and independent 1080p and 720p outputs.
 
 The [RGA2E driver](../../drivers/gpu/rk3588_rga.h) can accelerate solid fills and unscaled, opaque copies from the DMA pool across two independent screens. It splits a window at the screen edge and uses each framebuffer’s own address and row stride. Several changed regions can share one submission. A screen outside the accelerator’s address range stays on the CPU. It needs the VDPU power domain and shared clock roots active, resets released, a direct 32-bit scanout and the supported 3.2.63318 revision. The [shared renderer](../../drivers/gpu/tiles.h) leaves text, blends, scaling and cached images to the CPU. The [command encoder](../../drivers/gpu/rga2.h) reserves 12 KiB on attachment. It submits a batch only for eligible damage and wakes the waiting job on completion or timeout.
 
@@ -101,4 +103,4 @@ The first command builds the board payload. The second compiles the Orange Pi de
 
 Pass the built ISO path to test.sh to exercise disposable NVMe, eMMC, microSD and USB installations, drive exclusion, the installed U-Boot script and file persistence in QEMU. QEMU models both card slots with SDHCI. The [DesignWare simulation](../../tests/storage/dw_mmc_test.c) exercises DMA descriptors, interrupt ordering, removal and failed transfers separately. The test builds a temporary virt U-Boot and replaces the installed payload on a disposable SSD with the virt build. It boots the SSD twice and checks for a real NVMe interrupt. The RK3588 PCIe link, address windows and SMMU state are tested separately with simulated registers.
 
-Debug is unavailable on this board. An inventory entry without a bound driver does not enable the hardware. Starting an unconfigured display pipeline, HDMI FRL and Mali acceleration remain unavailable. HDMI electrical behavior, incoming pixel order and real DMA completion still require board validation.
+Debug is unavailable on this board. An inventory entry without a bound driver does not enable the hardware. Powering up the main display domains, HDMI FRL and Mali acceleration remain unavailable. HDMI electrical behavior, incoming pixel order and real DMA completion still require board validation.
