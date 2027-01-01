@@ -28,6 +28,8 @@ extern unsigned mali_targets;
 extern int mali_frames; // 0 inactive, 1 ready, 2 submitted, -1 unsafe
 const char *board_csf_start(const uint8_t *data,unsigned size,int job);
 unsigned board_gpu_report(unsigned char *out,unsigned cap,int check);
+#define BOARD_IR
+const char *board_ir(int action);
 #define BOARD_HDMI_INPUT
 const char *board_hdmi(int action);
 const char *board_grab(void *(*allocate)(uint32_t,unsigned));

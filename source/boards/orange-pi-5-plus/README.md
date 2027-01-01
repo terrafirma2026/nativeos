@@ -41,6 +41,16 @@ For a keyboard or mouse, you can also use a USB 2 port wired to a ready [OHCI co
 
 A ready [EHCI controller](../../drivers/usb/ehci/ehci.h) can mount a directly connected high-speed storage drive using USB bulk-only transport, LUN 0 and 512-byte sectors. Use xHCI for high-speed hubs and audio. USB 2 has been tested in QEMU and register simulations only.
 
+## Infrared remote
+
+The [infrared driver](../../drivers/input/rk3588_ir.h) accepts NEC remotes with standard or extended addresses. The receiver stays off until you enable it in the local Console.
+
+1. Run `ir learn`. On one remote, tap **Up**, **Down**, **Left**, **Right**, **OK** and **Back** in that order. Use six distinct buttons.
+2. Run `ir` to see the next button or confirm that navigation is ready. The desktop receives arrow keys, Enter and Esc. Only arrows respond to NEC hold codes.
+3. Use `ir off` to release the interrupt and forget the buttons. Reboot also clears the mapping.
+
+The receiver shares the [GPIO interrupt driver](../../drivers/board/rk3588_gpio.h) with HDMI input detection. It requires the board’s active-low GPIO4_B3 pin in input mode and an available bank interrupt. [Simulation](ir_test.h) covers timing errors, held keys, competing GPIO owners and teardown. Physical reception remains untested.
+
 ## Desktop clock
 
 NativeOS reads the onboard [HYM8563](../../drivers/board/rtc_hym8563.h) once at startup through [I²C6](../../drivers/board/i2c_rk3588.h). The [controller](../../drivers/board/i2c_rk3x.h) uses interrupts and a 25 ms deadline. It leaves alarms and the USB-C controller on the same bus untouched. The [ARM clock](../../drivers/board/arm_rtc.h) advances from that reading using the system timer. It shows uptime if the bus is busy, the clock is stopped, voltage was lost or the reading is invalid.

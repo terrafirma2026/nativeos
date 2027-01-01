@@ -82,6 +82,9 @@ static const struct {char name[10];uint8_t target;} terminal_commands[]={
 #if defined(NATIVE_X64_HOST)||defined(NATIVE_USB_MODULES)
     {"driver",0},
 #endif
+#ifdef BOARD_IR
+    {"ir",0},
+#endif
     {"dma",0},{"board",0},{"usb",0},{"audio",0},{"wifi",0},{"pci",0},{"rtc",0},{"sensors",0},
     {"sata",0},{"watchdog",0},{"clear",0},{"exit",0}
 };
@@ -102,6 +105,9 @@ static void terminal_run(void){
         terminal_line(panel.freq_limit?"status   net   cpu   temp   freq [percent|max]   mem   fs   ls [path]":
                                      "status   net   cpu   temp   freq   mem   fs   ls [path]");
         terminal_line("board    usb   gpu   audio   wifi   pci   rtc    sensors    sata   watchdog");
+#ifdef BOARD_IR
+        terminal_line("ir [learn | off]    Infrared navigation");
+#endif
 #ifdef BOARD_HDMI_INPUT
         terminal_line("hdmi [on | grab | save | off]    HDMI input and snapshots");
 #endif
@@ -124,6 +130,11 @@ static void terminal_run(void){
 #ifdef NATIVE_ELAPSED_HOST_H
     else if(same_text(s,"elapsed stats"))terminal_elapsed();
     else if(begins(s,"store "))terminal_store(s+6);
+#endif
+#ifdef BOARD_IR
+    else if(same_text(s,"ir"))terminal_line(board_ir(0));
+    else if(same_text(s,"ir learn"))terminal_line(board_ir(1));
+    else if(same_text(s,"ir off"))terminal_line(board_ir(-1));
 #endif
 #ifdef BOARD_HDMI_INPUT
     else if(same_text(s,"hdmi"))terminal_line(board_hdmi(0));

@@ -1,5 +1,5 @@
 // Cable sensing runs independently of the video and capture engines.
-#include "drivers/board/rk3588_pins.h"
+#include "drivers/board/rk3588_gpio.h"
 #include "drivers/board/rk3588_power.h"
 static const RkPins hpd_pins[2]={
     {1,5,1,{{5,0}}},{1,5,1,{{6,0}}}
@@ -105,44 +105,23 @@ static void hdmi_start(void){
         HdmiPort *p=hdmi+i;
         uintptr_t base=p->regs;
         if(!base)continue;
-        unsigned gate=0;
         if(i==2){
-            if(!rk_gpio_live(1)||rk_mux(1,22))continue;
-            gate=rk_ungate(16,0x4000);
-            if(!rk_clocks(16,0x4000))goto release;
-            unsigned v=read32(base+0x78);
-            if(v!=0x01000c2b&&v!=0x0101157c&&v!=0x010219c8)goto release;
-            // Leave a shared GPIO bank alone if any line has another owner.
-            if((read32(base+0x0c)&64)||read32(base+0x10)||read32(base+0x14))goto release;
-        }
-        RkPinChange change={0};
-        unsigned mask=i==2?64:2u<<(12+2*i);
-        if(!rk_field(&change,base+(i==2?0x1c:0x308),mask,mask)||
-           !gic_route(p->irq,1)){
-            rk_pins_undo(&change);
-            goto release;
-        }
-        if(i==2){
-            rk_bits(base+0x64,64,64);
-            rk_bits(base+0x24,64,64);
-            rk_bits(base+0x34,64,64);
-            rk_bits(base+0x14,64,64);
+            RkEdge sense={0};
+            if(!rk_edge_start(&sense,1,22,p->irq))continue;
         }else{
-            unsigned sense=1u<<(12+i);
-            if((!rk_pins_ready(hpd_pins+i)&&(!p->hpd||!rk_pins_apply(&change,hpd_pins+i)))||
-               !rk_field(&change,base+0x31c,sense,sense)){
+            RkPinChange change={0};
+            unsigned mask=2u<<(12+2*i),sense=1u<<(12+i);
+            if(!rk_field(&change,base+0x308,mask,mask)||
+               (!rk_pins_ready(hpd_pins+i)&&(!p->hpd||!rk_pins_apply(&change,hpd_pins+i)))||
+               !rk_field(&change,base+0x31c,sense,sense)||!gic_route(p->irq,1)){
                 rk_pins_undo(&change);
-                gic_route(p->irq,0);
                 continue;
             }
+            hdmi_mask(i,0);
         }
         arm_device[p->index].irq=p->irq;
         arm_device[p->index].driver=i==2?"5V sense":"HPD";
-        hdmi_mask(i,0);
         hdmi_level(i);
-        continue;
-release:
-        rk_regate(16,gate);
     }
 }
 static int hdmi_irq(unsigned id){

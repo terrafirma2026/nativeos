@@ -19,7 +19,7 @@ static uint32_t txphy[2][0x800],phygrf[2][33];
 static uint32_t input[0x6000/4],mux_d[2],vo_grf;
 static uint8_t edid[128];
 static unsigned input_reads,input_writes,edid_bytes,phy_writes;
-static uint32_t ts[256],pwm[4],pmuclk[1024],mux3,pull3,gpio3[6],gpio4[6],pads[0x10000/4],drop_pad;
+static uint32_t ts[256],pwm[4],pmuclk[1024],mux3,pull3,gpio3[6],gpio4[64],pads[0x10000/4],drop_pad;
 static unsigned sensor_reads,sensor_writes,pwm_writes,no_alarm;
 static uint32_t dbi[16],pcie[256],smmu[32],atu[0x224/4],config[1024];
 static uint32_t bar_mask[6],endpoint_regs[32];
@@ -144,6 +144,7 @@ static void write32(uintptr_t addr,uint32_t value){
     }
     uint32_t *r=mock_reg(addr),mask=value>>16;
     if(addr==drop_pad)return;
+    if(addr==0xfec50060){gpio4[0x50/4]&=~(mask&value);return;}
     if(addr==0xfd5a4008&&drop_pin)return;
     if(addr==0xfd7c04c0){
         if(mask&0x180)assert(cru[0x8d0/4]&0x2000);
@@ -241,8 +242,8 @@ static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,con
     arm_device[arm_count++].irq=irq;
 }
 volatile uint64_t usb_irqs;
-static int route_fail;
-static int gic_route(unsigned id,int on){if(route_fail)return 0;if(id==432){random_route=on;return 1;}if(id>=124&&id<=126){
+static int route_fail,ir_route;
+static int gic_route(unsigned id,int on){if(route_fail)return 0;if(id==313){ir_route=on;return 1;}if(id==432){random_route=on;return 1;}if(id>=124&&id<=126){
     if(mc_fail==id)return 0;
     if(on)mc_route|=1u<<(126-id);
     else gic_mask(id);
@@ -305,6 +306,7 @@ unsigned ohci_count;
 #include "drivers/gpu/rk3588_hdmi.h"
 #include "drivers/board/rk3588_thermal.h"
 #include "thermal_test.h"
+#include "ir_test.h"
 static void check_capture(void);
 #include "rx_test.h"
 #include "ddc_test.h"
@@ -514,6 +516,7 @@ int main(int argc,char **argv){
     assert(!rk_domain(dt,tx0,RK_VO1));
     rk.power_id=owner;
     assert(!rk_powered(0));
+    check_ir(dt);
     check_hdmi(dt);
     check_power(dt);
     check_vop(dt);
@@ -594,6 +597,7 @@ int main(int argc,char **argv){
         check_mali(dt);
         check_rtc(dt);
         check_rng(dt);
+        check_ir(dt);
         hdmi_discover(dt);hdmi_start();rx_attach(dt);
         assert(rx.base==0xfdee0000&&rx.phase==RX_OFF);
         check_power(dt);
