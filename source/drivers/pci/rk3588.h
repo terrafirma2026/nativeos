@@ -1,0 +1,74 @@
+// U-Boot initialized the M.2 link to read the OS. Keep its memory window,
+// inspect the direct endpoint through CFG0 and restore the firmware I/O window.
+static int rk_direct_dma(const void *dt,int n){
+    int len;
+    const fdt32_t *map=fdt_getprop(dt,n,"iommu-map",&len);
+    if(!map||len!=16||map[0]||map[2]||fdt32_to_cpu(map[3])<=256||
+       fdt_getprop(dt,n,"dma-ranges",NULL))return 0;
+    int node=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(map[1]));
+    uintptr_t smmu=rk_window(dt,node,0,0xfc900000,0x48);
+    if(!smmu||fdt_node_check_compatible(dt,node,"arm,smmu-v3"))return 0;
+    // This driver has direct DMA pages. Never change a firmware translation
+    // or submit a transfer while enable or global bypass is being updated.
+    return !((read32(smmu+0x20)|read32(smmu+0x24))&1)&&
+           !(read32(smmu+0x44)&0x80100000);
+}
+static int rk_endpoint(uintptr_t cfg,uintptr_t mem,ArmNvme *out){
+    uint32_t id=read32(cfg),cmd=read32(cfg+4);
+    if(!(id&65535)||(id&65535)==65535||read32(cfg+8)>>8!=0x010802||
+       (cmd&0x406)!=6||((read32(cfg+0x3c)>>8)&255)!=1)return 0;
+    // A configured MSI or MSI-X route would suppress INTA.
+    unsigned ptr=cmd&(1<<20)?read32(cfg+0x34)&255:0;
+    for(unsigned i=0;ptr;i++){
+        if(i>=48||ptr<64||(ptr&3))return 0;
+        uint32_t cap=read32(cfg+ptr);
+        if(((cap&255)==5&&(cap&(1u<<16)))||((cap&255)==17&&(cap>>31)))return 0;
+        ptr=cap>>8&255;
+    }
+    uint32_t bar=read32(cfg+16);
+    if((bar&3)||((bar&4)&&read32(cfg+20)))return 0;
+    uint32_t addr=bar&~15u;
+    if(addr<0xf0200000||addr>0xf0ffe000||(addr&4095))return 0;
+    // Region zero must map the complete register and doorbell window 1:1.
+    if(read32(mem+4)!=0x80000000u||(read32(mem)&31)||read32(mem+12)||
+       read32(mem+24)||read32(mem+8)!=read32(mem+20)||
+       read32(mem+8)>addr||read32(mem+16)<addr+8191)return 0;
+    *out=(ArmNvme){addr,id,292,arm_count};
+    return 1;
+}
+static int pci_nvme_endpoint(const void *dt,ArmNvme *out){
+    int n=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-pcie");
+    while(n>=0&&reg_address(dt,n,1)!=0xfe150000)
+        n=fdt_node_offset_by_compatible(dt,n,"rockchip,rk3588-pcie");
+    uintptr_t dbi=rk_window(dt,n,0,0xa40000000ULL,0x300224);
+    uintptr_t apb=rk_window(dt,n,1,0xfe150000,0x304);
+    uintptr_t cfg=rk_window(dt,n,2,0xf0000000,0x100000);
+    if(!dbi||!apb||!cfg||prop(dt,n,"num-lanes")!=4||named_spi(dt,n,"legacy")!=292||
+       !rk_powered(1u<<20,1u<<21)||!rk_clocks(32,0x21c1)||!rk_clocks(33,0x1084)||
+       !rk_clocks(34,0x82)||!rk_clocks(39,1)||!rk_direct_dma(dt,n))return 0;
+    if((read32(apb+0x300)&0x3003f)!=0x30011||(read32(dbi+4)&6)!=6||
+       (read32(dbi+0x18)&65535)!=0x100)return 0;
+    uintptr_t mem=dbi+0x300000,atu=mem+0x200;
+    uint32_t saved[7];
+    for(unsigned i=0;i<7;i++)saved[i]=read32(atu+4*i);
+    if((saved[1]>>31)&&(saved[0]&31)!=2)return 0;
+    write32(atu+4,0);
+    if(read32(atu+4)>>31)return 0;
+    write32(atu+8,cfg);
+    write32(atu+12,0);
+    write32(atu+16,cfg+0xfffff);
+    write32(atu+20,1u<<24); // bus 1, device 0, function 0
+    write32(atu+24,0);
+    write32(atu,4);
+    write32(atu+4,0x80000000);
+    int ok=(read32(atu+4)>>31)&&rk_endpoint(cfg,mem,out);
+    write32(atu+4,0);
+    if(read32(atu+4)>>31)return 0;
+    for(unsigned i=2;i<7;i++)write32(atu+4*i,saved[i]);
+    write32(atu,saved[0]);
+    write32(atu+4,saved[1]);
+    return read32(atu+4)==saved[1]&&ok;
+}
+static void pci_nvme_unmask(void){
+    write32(0xfe15001c,1u<<16); // legacy INTA on the direct M.2 link
+}

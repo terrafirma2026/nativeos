@@ -38,6 +38,7 @@ with tempfile.TemporaryDirectory() as tmp:
         source="usb 0 1" if installed else "${bus} ${unit} 2"
         harness.write_text("".join(f"setenv {k} {v}\n" for k,v in zip(
             ("devtype","devnum","distro_bootpart"),source.split()))+"""
+setenv kernel_addr_r 0x02000000
 setenv fdtfile wrong.dtb
 load ${devtype} ${devnum}:${distro_bootpart} 0x00c00000 boot.scr
 source 0x00c00000
@@ -90,7 +91,7 @@ echo BOOT FAILURE
             if mode in ("arm-handoff","arm-installer"):
                 wait("Unrelated board skipped",35)
                 if not installed:
-                    wait("Install to USB",10)
+                    wait("Install to drive",10)
                     if mode=="arm-installer":keys("down","ret")
                     else:keys("ret")
                 wait("Starting kernel",110 if mode=="arm-installer" else 30)
@@ -107,8 +108,9 @@ echo BOOT FAILURE
                     args=subprocess.check_output(["fdtget","-t","s",dt,"/chosen","bootargs"])
                     with installed.open("rb") as disk:
                         disk.seek(400)
-                        assert b"native.workspace=usb-"+disk.read(16) in args,args
-                    print("PASS installed USB boot.scr selects its paired workspace through U-Boot")
+                        key=disk.read(16)
+                        assert any(b"native.workspace="+bus+b"-"+key in args for bus in (b"usb",b"nvme")),args
+                    print("PASS installed boot.scr selects its paired workspace through U-Boot")
                 else:
                     print("PASS U-Boot filter, ISO load, booti and GICv2 rejection")
                 sys.exit(0)

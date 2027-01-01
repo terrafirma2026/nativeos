@@ -7,6 +7,7 @@
 #define BOARD_PROCESSOR "RK3588 Cortex-A55 / A76"
 #define ARM_DEVICES 32
 #define USB_WORKSPACE
+#define BOARD_NVME_WORKSPACE
 const char *board_media(void);
 enum { USB_PORTS=3 };
 void board_video(Display *out,void *(*allocate)(uint32_t,unsigned));

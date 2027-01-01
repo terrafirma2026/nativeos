@@ -73,8 +73,53 @@ def save(path, body):
         os.close(fd)
 
 
-def disk_path(disk, *, pi=False):
-    require(isinstance(disk, str) and re.fullmatch(r"/dev/(sd[a-z]+|mmcblk[0-9]+)" if pi else r"/dev/(sd[a-z]+|nvme[0-9]+n[0-9]+)", disk),
+def pci_controller(info):
+    """Resolve the PCI function behind both direct and multipath namespaces."""
+    name = Path(info["path"]).name
+    nvme = info["transport"] == "nvme"
+    path = Path("/sys/class/block", name).resolve()
+    pci = next((p for p in path.parents if p.name.startswith("0000:") and (p/"class").exists()), None)
+    if nvme and pci is None:
+        pci = Path("/sys/class/nvme", name.rsplit("n", 1)[0], "device").resolve()
+    require(pci and pci.name.startswith("0000:") and
+            int((pci/"class").read_text(),16)==(0x010802 if nvme else 0x010601),
+            "Requires direct AHCI or NVMe.")
+    return pci
+
+
+def arm_target(info, board):
+    """Check the actual route. Linux may have bound a driver Native cannot use."""
+    bus = info["transport"]
+    if info["sector"] != 512 or not 256*MIB <= info["size"] <= 1<<41:
+        return False
+    if bus == "sd":
+        return board=="PI4"
+    if bus == "usb":
+        path = Path("/sys/dev/block", info["maj:min"]).resolve()
+        return info["size"] < 1<<41 and any((p/"driver").resolve().name in
+            ("xhci-hcd", "xhci_hcd", "xhci-pci") for p in path.parents)
+    if board!="OPI5PLUS" or bus != "nvme":
+        return False
+    name = Path(info["path"]).name
+    if Path("/sys/block", name, "nsid").read_text().strip() != "1":
+        return False
+    pci = pci_controller(info)
+    with (pci/"config").open("rb") as config:
+        header=config.read(64)
+    if len(header)!=64 or header[61]!=1:
+        return False
+    # QEMU virt has a direct ECAM endpoint. The board has one x4 M.2 root.
+    # Leave downstream switches and add-in slots unclaimed. The boot
+    # driver can access only the endpoint immediately below this root.
+    if pci.name=="0000:01:00.0" and pci.parent.name=="0000:00:00.0":
+        return any(p.name=="fe150000.pcie" for p in pci.parents)
+    return pci.name=="0000:00:02.0" and any(
+        (p/"driver").resolve().name=="pci-host-generic" for p in pci.parents)
+
+
+def disk_path(disk, *, sd=False):
+    require(isinstance(disk, str) and (re.fullmatch(r"/dev/(sd[a-z]+|nvme[0-9]+n[0-9]+)", disk) or
+            (sd and re.fullmatch(r"/dev/mmcblk[0-9]+",disk))),
             "Choose a whole internal SATA or NVMe disk by its current /dev name.")
     require(stat.S_ISBLK(os.lstat(disk).st_mode), "Expected a block device.")
     return disk
@@ -89,9 +134,9 @@ def locked_disk(disk, writing=False):
         yield lock
 
 
-def hardware(disk, number=None, *, pi=False):
+def hardware(disk, number=None, *, board=None):
     """Reject any use of the entire disk, including other mounted partitions."""
-    disk_path(disk, pi=pi)
+    disk_path(disk, sd=board=="PI4")
     tree = json.loads(tool("lsblk", "-JbT", "-o", COLUMNS, disk))["blockdevices"]
     require(len(tree) == 1, "Cannot uniquely identify this disk.")
     dev = tree[0]
@@ -99,12 +144,12 @@ def hardware(disk, number=None, *, pi=False):
     if not dev.get("tran"):
         route = str((Path("/sys/dev/block") / dev["maj:min"]).resolve())
         dev["tran"] = next((t for t in ("usb", "nvme", "ata") if "/"+t in route), None)
-    if pi and disk.startswith("/dev/mmcblk"):
+    if board=="PI4" and disk.startswith("/dev/mmcblk"):
         require(Path("/sys/block",Path(disk).name,"device/type").read_text().strip()=="SD","Requires an SD card.")
         dev["tran"]="sd"
     internal = not dev["rm"] and dev["tran"] in ("ata", "sata", "nvme")
     usb = number is None and dev["tran"] == "usb"
-    supported = (dev["tran"] in ("sd","usb") and sector==512) if pi else (internal or usb) and sector in SECTORS
+    supported = (internal or usb or (board=="PI4" and dev["tran"]=="sd")) and sector in SECTORS
     require(dev["type"] == "disk" and dev["path"] == disk and supported,
             "Requires a fixed SATA or NVMe disk with a supported logical sector size.")
     swaps = {os.path.realpath(x.split()[0]) for x in Path("/proc/swaps").read_text().splitlines()[1:]}
@@ -133,6 +178,8 @@ def hardware(disk, number=None, *, pi=False):
     require(number is None or number in parts, "Partition number is missing.")
     identity = {k: dev[k] for k in ("path", "size", "serial", "wwn", "maj:min")}
     identity.update(mbr=dev.get("pttype") == "dos", transport=dev["tran"], sector=sector, diskseq=sequence, boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip())
+    if board:
+        require(arm_target(identity,board),"No bootable controller for this ARM board.")
     return identity, parts
 
 

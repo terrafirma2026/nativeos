@@ -1,7 +1,7 @@
 #ifdef BOARD_SD_WORKSPACE
 #include "drivers/storage/sd/sdhci.h"
 #endif
-// SD and USB installations share one partition layout. Only the disk
+// ARM installations share one partition layout. Only the disk
 // whose boot command selected it may supply a persistent workspace.
 enum { DATA_LBA=133120, DATA_MIN=262144 };
 static uint32_t data_blocks;
@@ -11,11 +11,14 @@ static int is_workspace(unsigned i){return i==boot_usb;}
 static const char *wanted;
 extern int ws_mount(void);
 extern void ws_disable(void);
-const char *board_media(void){return persistent==2?"USB":persistent?"microSD":"RAM";}
+const char *board_media(void){return persistent==3?"NVMe":persistent==2?"USB":persistent?"microSD":"RAM";}
 int portable_live(void){return persistent?0:LIVE_DIRECT;}
 unsigned portable_seed(const uint8_t **out){*out=NULL;return 0;}
 unsigned workspace_sector_size(void){return 512;}
 int workspace_sync(void){return persistent!=2||usb_flush(boot_usb);}
+#ifdef BOARD_NVME_WORKSPACE
+#include "drivers/storage/nvme/arm.h"
+#endif
 static int raw_blocks(int wr,uint32_t s,unsigned n,uint8_t *b){
 #ifdef BOARD_SD_WORKSPACE
     if(persistent==1)return pi_blocks(wr,s,n,b);
@@ -25,6 +28,9 @@ static int raw_blocks(int wr,uint32_t s,unsigned n,uint8_t *b){
 int lab_blocks(int wr,uint32_t s,unsigned n,uint8_t *b){
     if(!persistent)return live_blocks(wr,s,n,b);
     if(!b||!n||s>=data_blocks||n>data_blocks-s)return 0;
+#ifdef BOARD_NVME_WORKSPACE
+    if(persistent==3)return nv_blocks(wr?LAB_WRITE:LAB_READ,s,n,b);
+#endif
 #ifdef BOARD_SD_WORKSPACE
     pi_activity(1);
 #endif
@@ -35,21 +41,18 @@ int lab_blocks(int wr,uint32_t s,unsigned n,uint8_t *b){
     return ok;
 }
 int esp_blocks(int wr,uint32_t s,unsigned n,uint8_t *b){(void)wr;(void)s;(void)n;(void)b;return 0;}
-static uint32_t little32(const uint8_t *p){
-    uint32_t n;memcpy(&n,p,4);return n;
-}
 static int volume_matches(const uint8_t *b,uint64_t capacity){
-    uint32_t blocks=little32(b+474);
+    uint32_t blocks=u32le(b+474);
     if(memcmp(b+384,"NativeOS Pi v1",14)||b[510]!=85||b[511]!=170||
-       b[450]!=12||b[466]!=12||little32(b+454)!=2048||little32(b+458)!=131072||
-       little32(b+470)!=DATA_LBA||blocks<DATA_MIN||(uint64_t)DATA_LBA+blocks>capacity)return 0;
+       b[450]!=12||b[466]!=12||u32le(b+454)!=2048||u32le(b+458)!=131072||
+       u32le(b+470)!=DATA_LBA||blocks<DATA_MIN||(uint64_t)DATA_LBA+blocks>capacity)return 0;
     for(int i=478;i<510;i++)if(b[i])return 0;
     data_blocks=blocks;
     return 1;
 }
 static int mount_data(void){
     uint8_t b[512];
-    return lab_blocks(0,0,1,b)&&!memcmp(b+71,"NATIVEPI   ",11)&&little32(b+32)==data_blocks&&
+    return lab_blocks(0,0,1,b)&&!memcmp(b+71,"NATIVEPI   ",11)&&u32le(b+32)==data_blocks&&
         !b[11]&&b[12]==2&&b[510]==85&&b[511]==170&&ws_mount();
 }
 static int claim_workspace(unsigned i){
@@ -90,8 +93,25 @@ static void open_workspace(const BoardStorage *board){
         persistent=0;
     }
 #endif
+#ifdef BOARD_NVME_WORKSPACE
+    if(board->workspace==3){
+        const uint8_t *mbr=nv_boot_sector();
+        if(mbr&&!memcmp(mbr+400,board->disk_id,16)&&volume_matches(mbr,nv.vol.disk.blocks)){
+            persistent=3;
+            nv.stage=20;
+            lab_enabled=1;
+            if(mount_data()){
+                arm_device[board_nvme.slot].driver="NVMe";
+                arm_log("NVMe workspace ready\n");return;
+            }
+            lab_enabled=0;
+            persistent=0;
+        }
+        arm_log("NVMe workspace unavailable, using RAM\n");
+    }
+#endif
     if(board->workspace==2&&xhost_count){
-        wanted=board->usb_id;
+        wanted=board->disk_id;
         UINT64 end=ticks()+ticks_seconds(10);
         if(io_await(workspace_wait,&end,NULL)==IO_DONE)return;
         wanted=NULL;

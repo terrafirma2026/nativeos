@@ -3,7 +3,7 @@
 #include "../../display/frame.h"
 #include "layout.h"
 _Static_assert(ARM_CPUS>0&&ARM_CPUS<=32,"ARM boot CPU mask");
-typedef struct {unsigned workspace;const char *usb_id;} BoardStorage;
+typedef struct {unsigned workspace;const char *disk_id;} BoardStorage;
 typedef struct {
     Display display;
     uint64_t ram;

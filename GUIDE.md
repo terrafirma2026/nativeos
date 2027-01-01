@@ -33,7 +33,7 @@ For subsequent builds, run one command from `source` with `LIMINE_DIR` set.
 bash build.sh
 ```
 
-For Orange Pi 5 Plus, see [Live and USB installation](source/boards/orange-pi-5-plus/README.md). The ISO uses existing U-Boot. If your build cache predates this installer, rerun the ARM preparation command above to add the Rockchip kernel.
+For Orange Pi 5 Plus, see [Live and NVMe or USB installation](source/boards/orange-pi-5-plus/README.md). The ISO uses existing U-Boot. If your build cache predates this installer, rerun the ARM preparation command above to add the Rockchip kernel.
 
 For Pi 4, see the [Pi 4 instructions](source/boards/raspberry-pi-4/README.md#use-the-universal-iso). The ISO includes the Pi boot menu, ARM64 Linux host and optional offline card builder.
 

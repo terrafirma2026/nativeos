@@ -16,7 +16,7 @@ def publish(f, boot, transport, sectors, *, orange=False):
     require(128*MIB <= sectors*512 <= size-DATA and size <= 1 << 41,
             "Workspace outside the Pi drive.")
     files = ("boot.scr", "opi5plus/native.img") if orange else ("config.txt", "kernel8.img")
-    require(transport=="usb" or (transport=="sd" and not orange), "Unsupported installation drive.")
+    require(transport=="usb" or transport==("nvme" if orange else "sd"), "Unsupported installation drive.")
     require(all((boot/name).is_file() and (boot/name).stat().st_size for name in files),
             "Missing board boot files.")
 
@@ -26,9 +26,9 @@ def publish(f, boot, transport, sectors, *, orange=False):
     ident = uuid.uuid4()
     mbr[440:444] = ident.bytes[:4]
     workspace = "sd"
-    if transport == "usb":
+    if transport != "sd":
         mbr[400:416] = ident.hex[:16].encode()
-        workspace = "usb-" + ident.hex[:16]
+        workspace = transport + "-" + ident.hex[:16]
     first = MIB//512
     data = DATA//512
     chs = b"\xfe\xff\xff"
@@ -71,7 +71,7 @@ def publish(f, boot, transport, sectors, *, orange=False):
 
 def install(info, parts, sectors, *, orange=False):
     path=info["path"]
-    require(hardware(path,pi=True)==(info,parts),"Drive changed. Rescan.")
+    require(hardware(path,board="OPI5PLUS" if orange else "PI4")==(info,parts),"Drive changed. Rescan.")
     with os.fdopen(os.open(path,os.O_RDWR|os.O_EXCL|os.O_NOFOLLOW),"r+b",buffering=0) as f:
         fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
         dev=os.fstat(f.fileno()).st_rdev

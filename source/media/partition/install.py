@@ -19,7 +19,7 @@ from resize import MIB, Refused, require, tool
 
 CMD = Path("/proc/cmdline").read_text().split()
 ORANGE = "native_fw=OPI5PLUS" in CMD
-ARM = ORANGE or "native_fw=PI4" in CMD
+ARM = "OPI5PLUS" if ORANGE else "PI4" if "native_fw=PI4" in CMD else None
 BIOS = "native_fw=BIOS" in CMD
 ROOT = Path("/mnt")
 BOOT = ROOT / "boot"
@@ -166,10 +166,8 @@ def drive_label(info):
 
 
 def controller(info, ns):
+    pci = r.pci_controller(info)
     route = Path("/sys/class/block", Path(info["path"]).name).resolve()
-    pci = next((p for p in route.parents if p.name.startswith("0000:") and (p/"class").exists()), None)
-    require(pci and int((pci/"class").read_text(), 16) == (0x010802 if ns else 0x010601),
-            "Requires direct AHCI or NVMe.")
     bus, slot, fn = (int(v, 16) for v in pci.name[5:].replace(".", ":").split(":"))
     key = 0x80000000 | bus << 16 | slot << 11 | fn << 8
     device = int((pci/"device").read_text(), 16) << 16 | int((pci/"vendor").read_text(), 16)
@@ -187,25 +185,17 @@ def disks(installing=False):
     for dev in sorted(Path("/sys/block").iterdir()):
         path = "/dev/" + dev.name
         try:
-            info, parts = r.hardware(path, pi=ARM)
+            info, parts = r.hardware(path, board=ARM)
+            if b"CD001" in r.read(path,32768,8):
+                continue
             if ARM:
-                if ORANGE:
-                    # Native mounts USB storage through xHCI. Linux also exposes
-                    # EHCI/OHCI drives, which would lose the workspace at reboot.
-                    route=Path("/sys/dev/block",info["maj:min"]).resolve()
-                    if info["transport"]!="usb" or not any((p/"driver").resolve().name in
-                        ("xhci-hcd","xhci_hcd","xhci-pci") for p in route.parents):
-                        continue
-                if info["size"] > 1<<41 or (info["transport"]=="usb" and info["size"]==1<<41):
-                    continue  # READ(10) and the native capacity probe use 32-bit LBAs.
-                if info["size"] >= 256*MIB and b"CD001" not in r.read(path,32768,8):
-                    yield drive_label(info), (info, parts, {}, 0)
+                yield drive_label(info), (info, parts, {}, 0)
                 continue
             if (BIOS and info["transport"] == "usb") or (info["mbr"] and not BIOS and not installing):
                 continue
             rows = layout(info, parts)
             # Skip hybrid ISO and multiboot USB media, including virtual CD sources.
-            if b"CD001" in r.read(path, 32768, 8) or any(
+            if any(
                     v[56:].decode("utf-16le", "ignore").rstrip("\0").upper() == "VTOYEFI"
                     for v in rows.values()):
                 continue
@@ -798,7 +788,7 @@ def main():
     heading("Install and maintenance")
     say("Install and maintenance   /   " + ("Orange Pi 5 Plus" if ORANGE else "Pi 4" if ARM else "BIOS" if BIOS else "UEFI"))
     if ORANGE:
-        say("Use a separate USB drive on the USB 3 host. Keep the existing U-Boot firmware.")
+        say("Choose an M.2 NVMe SSD or a USB 3 drive. Keep the existing U-Boot firmware.")
     say("[d] Install to drive")
     if not ARM:
         say("[p] Manage partitions")

@@ -49,13 +49,13 @@
 <div class="pi-steps">
 <section class="page" id="orange"><div>
 <p class="eyebrow">ARM64 &nbsp; / &nbsp; RK3588</p><h2>Orange Pi 5 Plus</h2>
-<p>Use a board with working U-Boot, a Live drive and a separate USB destination. Back up both drives. The installer leaves the board firmware in place.</p>
+<p>Boot the installer from one USB stick and install to the onboard M.2 NVMe SSD. A second USB drive is optional. Back up the destination and keep a working U-Boot installation on separate media or SPI flash.</p>
 <p><a href="https://github.com/terrafirma2026/nativeos/tree/main/source/boards/orange-pi-5-plus">Board and display requirements</a></p>
 </div><div>
-<p><strong>1. Start the ISO.</strong> Write it as a raw image to the Live drive. Select USB in U-Boot. Choose <strong>Install to USB</strong> within five seconds. If U-Boot has no menu command, enter <code>setenv native_mode install</code> at its prompt before booting the ISO.</p>
-<p><strong>2. Choose the destination.</strong> Plug a second drive into a USB 3 host port. Press <kbd>d</kbd>, select its number and press <kbd>f</kbd>. Choose a workspace size or press <kbd>a</kbd> for all available space. Check the drive before typing <strong>ERASE</strong>. This deletes every partition on the destination.</p>
-<p><strong>3. Boot the installed drive.</strong> Wait for completion, remove the Live drive and press <kbd>r</kbd>. Keep the destination connected. NativeOS loads directly from USB and stores files on that drive.</p>
-<p>Tested on virtual ARM hardware. Physical RK3588 boot is untested.</p>
+<p><strong>1. Start the ISO.</strong> Write it as a raw image to the Live drive. Select USB in U-Boot. Choose <strong>Install to drive</strong> within five seconds. If U-Boot has no menu command, enter <code>setenv native_mode install</code> at its prompt before booting the ISO.</p>
+<p><strong>2. Choose the destination.</strong> Press <kbd>d</kbd>, select the number of the M.2 SSD or a separate USB 3 drive and press <kbd>f</kbd>. Choose a workspace size or press <kbd>a</kbd> for all available space. Check the drive before typing <strong>ERASE</strong>. This deletes every partition on the destination.</p>
+<p><strong>3. Boot the installed drive.</strong> Wait for completion, remove the Live drive and press <kbd>r</kbd>. Keep the destination connected. Select the destination in U-Boot. NativeOS keeps your files on that drive.</p>
+<p>The SSD needs U-Boot NVMe support, namespace 1, 512-byte logical sectors and at most 2 TiB. Tested in QEMU. Physical RK3588 boot is untested.</p>
 </div></section>
 <p class="notice"><strong>Raspberry Pi 4 Model B · Installation steps below</strong><br>Live, Debug and Install have run in QEMU. Physical boot and USB input still need a board test. Keep a <a href="https://github.com/terrafirma2026/nativeos/tree/main/source/boards/raspberry-pi-4#board-bring-up">serial console</a> available for first boot.</p>
 <section class="page"><div>

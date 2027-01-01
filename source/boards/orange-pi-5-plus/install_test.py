@@ -1,7 +1,11 @@
 """Boot the packaged ARM installer on QEMU virt. Only temporary disk files are writable."""
 from pathlib import Path
-import re, shutil, struct, subprocess, sys, tempfile, time
+import os, re, shutil, struct, subprocess, sys, tempfile, time
 
+nvme="--nvme" in sys.argv
+if nvme:sys.argv.remove("--nvme")
+transport="nvme" if nvme else "usb"
+endpoint="nvme,drive=disk,serial=NativeSSD,addr=2" if nvme else "usb-storage,bus=x.0,drive=disk"
 whole="--all" in sys.argv
 if whole:sys.argv.remove("--all")
 size=191 if whole else 160
@@ -36,10 +40,14 @@ with tempfile.TemporaryDirectory() as folder:
          "-display","none","-serial","stdio","-monitor","none","-nic","none","-no-reboot",
          "-kernel",tmp/"install.img","-initrd",tmp/"host.cpio",
          "-append","quiet console=ttyAMA0,115200 native_mode=install native_fw=OPI5PLUS native_serial",
-         "-device","qemu-xhci,id=x","-drive",f"if=none,file={target},format=raw,id=disk",
-         "-device","usb-storage,bus=x.0,drive=disk",
+         "-device","qemu-xhci,addr=1,id=x","-drive",f"if=none,file={target},format=raw,id=disk",
+         "-device",endpoint,
          "-drive",f"if=none,file={source},format=raw,id=live",
          "-device","usb-storage,bus=x.0,drive=live"]
+    if nvme:
+        spare=tmp/"spare.img"
+        with spare.open("xb") as f:f.truncate(384<<20)
+        cmd+=["-drive",f"if=none,file={spare},format=raw,id=spare","-device","usb-storage,bus=x.0,drive=spare"]
     with log.open("wb") as out,subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=out) as vm:
         try:
             for prompt,keys in [("Install to drive","d"),("Attached drives","1"),
@@ -48,6 +56,8 @@ with tempfile.TemporaryDirectory() as folder:
                 if prompt=="Attached drives":
                     rows=log.read_text(errors="replace").split(prompt)[0]
                     assert "256 MiB" in rows and "512 MiB" not in rows,rows[-800:]
+                    if nvme:
+                        assert "384 MiB" in rows and rows.index("256 MiB")<rows.index("384 MiB"),rows[-800:]
                 vm.stdin.write(keys.encode())
                 vm.stdin.flush()
             wait("Orange Pi 5 Plus installation complete")
@@ -55,6 +65,8 @@ with tempfile.TemporaryDirectory() as folder:
         finally:
             vm.terminate()
             vm.wait(timeout=8)
+    if nvme:
+        with spare.open("rb") as f:assert not any(f.read(512))
     with target.open("rb") as f:
         b=f.read(512)
     ident=b[400:416].decode()
@@ -63,14 +75,15 @@ with tempfile.TemporaryDirectory() as folder:
     system=f"{target}@@{1<<20}"
     data=f"{target}@@{65<<20}"
     env=subprocess.check_output(["mtype","-i",system,"::opi5plus/workspace.env"])
-    assert env.strip()==f"bootargs=native.workspace=usb-{ident}".encode()
+    assert env.strip()==f"bootargs=native.workspace={transport}-{ident}".encode()
     for path in ("boot.scr","opi5plus/native.img"):
         subprocess.run(["mdir","-i",system,"::"+path],check=True,stdout=subprocess.DEVNULL)
     subprocess.run(["mdir","-i",data,"::workspace"],check=True,stdout=subprocess.DEVNULL)
-    print(f"PASS Orange Pi USB installer, Live media excluded, {size} MiB workspace")
+    print(f"PASS Orange Pi {transport} installer, Live media excluded, {size} MiB workspace")
 
-    subprocess.run([sys.executable,"-B",Path(__file__).parents[1]/"raspberry-pi-4/menu_test.py",
-                    iso,"arm-handoff",target],check=True)
+    if not nvme:
+        subprocess.run([sys.executable,"-B",Path(__file__).parents[1]/"raspberry-pi-4/menu_test.py",
+                        iso,"arm-handoff",target],check=True)
     if len(sys.argv)>2:
         # Only the load address, UART and emulated buses differ on Arm virt.
         image=Path(sys.argv[2]).resolve()
@@ -86,13 +99,44 @@ with tempfile.TemporaryDirectory() as folder:
                 "-m","256M","-smp","8","-display","none","-serial","stdio","-monitor","none","-nic","none",
                 "-kernel",image,"-dtb",dt,"-append",env.decode().strip().split("=",1)[1],
                 "-device","qemu-xhci,addr=1,id=x","-drive",f"if=none,file={target},format=raw,id=disk",
-                "-device","usb-storage,bus=x.0,drive=disk"]
+                "-device",endpoint]
+        # Optional virt firmware exercises actual NVMe lookup and boot.scr.
+        # Substitute only the virt image, keeping the installed selection file.
+        firmware=os.getenv("NATIVE_ARM_VIRT_UBOOT")
+        if firmware and nvme:
+            subprocess.run(["mcopy","-oi",system,image,"::opi5plus/native.img"],check=True)
+            kernel=native.index("-kernel")
+            native[kernel:kernel+6]=["-bios",firmware]
         read_file=["mtype","-i",data,"::workspace/Documents/Untitled.txt"]
+        if nvme and not firmware:
+            boot=native.index("-append")+1
+            tagged=native[boot]
+            bad=tagged[:-1]+("0" if tagged[-1]!="0" else "1")
+            for which in ("native.workspace=ram",bad):
+                trial=native.copy()
+                trial[boot]=which
+                with log.open("wb") as out,subprocess.Popen(trial,stdin=subprocess.DEVNULL,stdout=out) as vm:
+                    try:
+                        wait("Desktop ready",24)
+                        state=log.read_text()
+                        assert "NVMe controller detected" in state and "RAM workspace ready" in state
+                        assert ("NVMe workspace unavailable" in state)==(which==bad)
+                        assert "NVMe workspace ready" not in state
+                    finally:
+                        vm.terminate()
+                        vm.wait(timeout=8)
+            print("PASS Live discovers NVMe without claiming it, unrelated workspace rejected")
         for first in (True,False):
             with log.open("wb") as out,subprocess.Popen(native,stdin=subprocess.PIPE,stdout=out) as vm:
                 try:
                     wait("Desktop ready",24)
-                    assert "USB workspace ready" in log.read_text(),log.read_text()
+                    if firmware and nvme:
+                        assert "Starting kernel" in log.read_text()
+                    assert ("NVMe" if nvme else "USB")+" workspace ready" in log.read_text(),log.read_text()
+                    if nvme:
+                        vm.stdin.write(b"\x14")
+                        vm.stdin.flush()
+                        wait("NVMe interrupt received",6)
                     if first:
                         for keys in (b"\x07",b"hello",b"\x13",b"\r"):
                             vm.stdin.write(keys)
@@ -111,4 +155,5 @@ with tempfile.TemporaryDirectory() as folder:
                     vm.terminate()
                     vm.wait(timeout=8)
         assert subprocess.check_output(read_file)==b"hello"
-        print("PASS NativeOS saved from Notepad and remounted the installed USB disk after restart")
+        if nvme:print("PASS NVMe IRQ and", "U-Boot SSD startup" if firmware else "direct kernel handoff")
+        print("PASS NativeOS saved from Notepad and remounted the installed disk after restart")

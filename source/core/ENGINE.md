@@ -623,7 +623,7 @@ Paths are relative to `source`.
 | Worker-local scheduling and publication | `core/cpu/worker.c`, `core/cpu/speed.S`, `core/cpu/mailbox.h` | `tests/cpu/worker_test.c`, `tests/cpu/mailbox_test.c` |
 | Worker DMA, local IRQ, admission and retirement | `core/owner.h`, `core/cpu/port.h`, `drivers/storage/nvme/reader.h`, `drivers/storage/nvme/owners.h` | `tests/cpu/port_test.c`, `tests/cpu/owner_test.c`, `tests/storage/nvme_setup_test.c`, `tests/vm/owner.h` |
 | Channel batches, late retirement and DMA32 memory | `core/dma.h`, `core/memory/dma_pages.h` | `tests/core/channel_test.c`, `tests/memory/dma_pages_test.c` |
-| Deadline fold, completion and quarantine | `core/engine.h`, `core/io.h`, `core/dma.h`, `drivers/storage/nvme/storage.h` | `tests/core/io_test.c` |
+| Deadline fold, completion and quarantine | `core/engine.h`, `core/io.h`, `core/dma.h`, `drivers/storage/nvme/controller.h` | `tests/core/io_test.c` |
 | Call suspension and stack lifetime | `core/continuation.h`, `core/reactor.h`, `boot/x86/stack.S` | `tests/vm/boot.h`, `services/console/check-dual.sh` |
 | IRQ delivery and independent device progress | `core/interrupts/irq.S`, `core/devices.h`, `core/dispatch.h` | `tests/vm/boot.h`, `services/console/check.sh` |
 | Input during storage waits | `ui/input/progress.h`, `ui/desktop/shell.h` | `tests/ui/progress_test.c`, `tests/vm/boot.h` |

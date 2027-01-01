@@ -9,12 +9,21 @@ static unsigned arm_count,ip,role;
 static struct {unsigned irq;const char *name,*driver;} arm_device[ARM_DEVICES];
 static uint32_t grf[1024],gpio[64],display_regs[0x8000/4],pmu[256],cru[1024];
 static unsigned video_writes,video_reads;
+static uint32_t dbi[16],pcie[256],smmu[32],atu[0x224/4],config[1024];
 static unsigned changed;
 static uint64_t now,hz=1000;
 static uint64_t arm_ticks(void){return now;}
 static void arm_display_changed(void){changed++;}
 static uint32_t *mock_reg(uintptr_t addr){
     assert(!(addr&3));
+    if(addr-0xa40000000ULL<sizeof dbi)return dbi+(addr-0xa40000000ULL)/4;
+    if(addr-0xa40300000ULL<sizeof atu)return atu+(addr-0xa40300000ULL)/4;
+    if(addr-0xfe150000<sizeof pcie)return pcie+(addr-0xfe150000)/4;
+    if(addr-0xfc900000<sizeof smmu)return smmu+(addr-0xfc900000)/4;
+    if(addr-0xf0000000<sizeof config){
+        assert(atu[128]==4&&atu[129]==0x80000000&&atu[130]==0xf0000000&&atu[133]==1u<<24);
+        return config+(addr-0xf0000000)/4;
+    }
     if(addr-0xfd8d8000<sizeof pmu)return pmu+(addr-0xfd8d8000)/4;
     if(addr-0xfd7c0000<sizeof cru)return cru+(addr-0xfd7c0000)/4;
     if(addr-0xfdd90000<sizeof display_regs)return display_regs+(addr-0xfdd90000)/4;
@@ -24,6 +33,7 @@ static uint32_t *mock_reg(uintptr_t addr){
 }
 static void write32(uintptr_t addr,uint32_t value){
     uint32_t *r=mock_reg(addr),mask=value>>16;
+    if(addr-0xa40300200ULL<0x24){*r=value;return;}
     if(addr-0xfdd90000<sizeof display_regs){
         assert(addr<0xfdd92000&&video_writes<4);
         *r=value;
@@ -42,7 +52,7 @@ static void device(const char *name,uintptr_t base,unsigned cls,unsigned irq,con
 static int gic_route(unsigned id,int on){return id==253||id==310||id==392||id==393;}
 static unsigned read32(uintptr_t addr){
     if(addr-0xfdd90000<sizeof display_regs)video_reads++;
-    if(addr>=0xfd000000)return *mock_reg(addr);
+    if(addr!=0xfc40c120&&addr!=0xfc40c110)return *mock_reg(addr);
     assert(addr==0xfc40c120||addr==0xfc40c110);
     return addr==0xfc40c120?ip:role;
 }
@@ -112,6 +122,36 @@ static void check_hdmi(void *dt){
 #include "drivers/board/rk3588.h"
 #include "drivers/gpu/rk3588_vop.h"
 #include "vop_test.h"
+#include "drivers/storage/nvme/platform.h"
+#include "drivers/pci/rk3588.h"
+static void check_m2(const void *dt){
+    ArmNvme dev;
+    pmu[0x290/4]=1u<<20;
+    pcie[0x300/4]=0x30011;
+    dbi[1]=6;dbi[6]=0xff0100;
+    atu[1]=0x80000000;atu[2]=atu[5]=0xf0200000;atu[4]=0xf0ffffff;
+    uint32_t io[7]={2,0x80000000,0xf0100000,0,0xf01fffff,0xf0100000,0};
+    memcpy(atu+128,io,sizeof io);
+    config[0]=0x12348086;config[1]=0x100006;config[2]=0x01080200;
+    config[4]=0xf0200004;config[15]=0x100;config[13]=0x40;config[16]=17;
+    assert(pci_nvme_endpoint(dt,&dev)&&dev.irq==292&&dev.mmio==0xf0200000&&dev.id==config[0]);
+    assert(!memcmp(atu+128,io,sizeof io));
+    struct {uint32_t *reg,bit;} reject[]={
+        {pmu+0x290/4,1<<20},{pmu+0x120/4,1<<21},{cru+0x880/4,1<<13},
+        {pcie+0x300/4,1<<16},{dbi+6,256},{smmu+8,1},{smmu+9,1},{smmu+17,1<<20},
+        {config+1,1024},{config+2,256},{config+4,1},{config+5,1},{config+15,256},
+        {config+16,1u<<31},{config+16,0x4000},{atu+5,4096},{atu+1,1u<<31}
+    };
+    for(unsigned i=0;i<sizeof reject/sizeof *reject;i++){
+        *reject[i].reg^=reject[i].bit;
+        assert(!pci_nvme_endpoint(dt,&dev)&&!memcmp(atu+128,io,sizeof io));
+        *reject[i].reg^=reject[i].bit;
+    }
+    pcie[7]=15;
+    pci_nvme_unmask();
+    assert(pcie[7]==14);
+    puts("PASS RK3588 M.2 handoff, CFG0 restore, direct DMA checks and legacy IRQ routing");
+}
 
 int main(int argc,char **argv){
     static unsigned char dt[512*1024] __attribute__((aligned(8)));
@@ -136,8 +176,14 @@ int main(int argc,char **argv){
     check_hosts(dt);
     check_hdmi(dt);
     check_vop(dt);
+    check_m2(dt);
     assert(!simplefb(dt).pixels);
     int chosen=fdt_path_offset(dt,"/chosen");
+    char tag[16];
+    assert(!fdt_setprop_string(dt,chosen,"bootargs","native.workspace=nvme-0123456789abcdef"));
+    assert(tree_workspace(dt,tag)==3&&!memcmp(tag,"0123456789abcdef",16));
+    assert(!fdt_setprop_string(dt,chosen,"bootargs","native.workspace=nvme-0123456789abcdef native.workspace=sd"));
+    assert(!tree_workspace(dt,tag));
     int fb=fdt_add_subnode(dt,chosen,"framebuffer@a000000");
     assert(fb>=0&&!fdt_setprop_string(dt,fb,"compatible","simple-framebuffer"));
     assert(!fdt_setprop_string(dt,fb,"format","x8r8g8b8"));
