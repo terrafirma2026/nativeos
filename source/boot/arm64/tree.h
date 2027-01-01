@@ -59,7 +59,10 @@ static inline unsigned named_spi(const void *dt,int node,const char *name){
     const fdt32_t *r=fdt_getprop(dt,node,"interrupts",&len);
     if(!r||(stride!=3&&stride!=4)||len%(4*stride)||index>=len/(4*stride))return 0;
     r+=index*stride;
-    return !r[0]&&fdt32_to_cpu(r[1])<988?32+fdt32_to_cpu(r[1]):0;
+    // Named peripheral routes currently require a level-high GIC SPI.
+    if(r[0]||fdt32_to_cpu(r[2])!=4||(stride==4&&r[3]))return 0;
+    unsigned spi=fdt32_to_cpu(r[1]);
+    return spi<988?32+spi:0;
 }
 static int enabled_node(const void *dt,int node){
     if(node<0)return 0;

@@ -53,6 +53,9 @@ unsigned lab_board_command(const char *s,size_t n,int local){
     static const char dma[][13]={"dma reads ","dma desktop ","dma remote "};
     if(!n||n>=sizeof reports[0].name)return 0;
     for(size_t k=0;k<n;k++)if(!s[k])return 0;
+#ifdef BOARD_MALI
+    if(local&&n==9&&!__builtin_memcmp(s,"gpu check",9))return 73;
+#endif
     for(unsigned i=0;i<sizeof reports/sizeof *reports;i++){
         const char *name=reports[i].name;
         if((!local||reports[i].local)&&!name[n]&&!__builtin_memcmp(s,name,n))

@@ -53,7 +53,9 @@ int console_step(Command *c,const uint8_t *line,unsigned len,uint8_t *out){
         break;
     }
 #ifdef ARM_GICV3
-    case GRAPHICS:SAY("Framebuffer");break;
+    case GRAPHICS:
+        r->n=board_gpu_report(out,r->cap,0);
+        break;
     case IRQ:SAY("GICv3 | interrupts ");DEC(foreground_irqs);break;
 #else
     case GRAPHICS:SAY("Framebuffer DMA batches ");DEC(pi_display_batches());break;

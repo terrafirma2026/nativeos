@@ -41,11 +41,16 @@ static int gic_local(void){
                      ::"r"(1UL),"r"(255UL):"memory");
     return 1;
 }
+// A driver that loses its MMIO bus can mask an already routed SPI in
+// the interrupt handler. Wait for the distributor only in foreground.
+static void gic_mask(unsigned id){
+    write32(hw.gic+0x180+id/32*4,1u<<(id%32));
+}
 static int gic_route(unsigned id,int on){
     uintptr_t d=hw.gic;
     if(id<32||id>=1020||id/32>(read32(d+4)&31))return 0;
     unsigned word=id/32*4,bit=1u<<(id%32);
-    write32(d+0x180+word,bit);
+    gic_mask(id);
     if(!gic_ready(d,1u<<31))return 0;
     if(!on)return 1;
     write32(d+0x80+word,read32(d+0x80+word)|bit);

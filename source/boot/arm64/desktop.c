@@ -79,7 +79,11 @@ static void sample_workers(uint64_t elapsed){
 }
 #include "ui/adapters/usb.h"
 static int ui_diagnostic(unsigned code,unsigned char *buf,unsigned cap){
+#ifdef BOARD_MALI
+    if(code==53||code==73)return board_gpu_report(buf,cap,code==73);
+#else
     (void)code;
+#endif
     return copy_text((char *)buf,cap,model_name)-(char *)buf;
 }
 void arm_network(unsigned phase,uint32_t ip,unsigned mbps){

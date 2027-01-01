@@ -13,6 +13,8 @@ static RkBoard hw;
 #include "drivers/gpu/rk3588_hdmi.h"
 #include "drivers/board/rk3588_thermal.h"
 #include "drivers/gpu/rk3588_rga.h"
+#include "drivers/gpu/rk3588_mali.h"
+#include "services/reports/mali.h"
 #include "../../boot/arm64/workers.h"
 #ifdef ARM_VIRT_TEST
 static unsigned timer_seen,usb_seen_irq;
@@ -27,13 +29,15 @@ static unsigned timer_seen,usb_seen_irq;
 #endif
 #include "drivers/network/ethernet/rtl8125.h"
 static inline int board_irq_ready(void){return 1;}
-static inline int board_pending(void){return hdmi_pending()||rga.result||rtc_bus.result||thermal.pending||rtl_pending();}
+static inline int board_pending(void){return hdmi_pending()||mali.event||rga.result||rtc_bus.result||thermal.pending||rtl_pending();}
 static inline uint64_t board_deadline(uint64_t due){
+    if(mali.due&&mali.due<due)due=mali.due;
     return hdmi_deadline(arm_net_deadline(rtl_deadline(due)));
 }
 static inline void board_dispatch(void){
     rtl_step();
     if(thermal.pending)thermal_dispatch();
+    if(mali.due)mali_service();
     hdmi_service();
 }
 #include "drivers/board/arm_serial.h"
@@ -58,7 +62,7 @@ static inline void virt_irq_trace(unsigned id){
 }
 #endif
 static inline void board_irq(unsigned id){
-    if(card_irq(id)||arm_nvme_irq(id)||hdmi_irq(id)||thermal_irq(id))return;
+    if(card_irq(id)||arm_nvme_irq(id)||hdmi_irq(id)||thermal_irq(id)||mali_irq(id))return;
     if(!rk_i2c_irq(&rtc_bus,id)&&!rtl_irq(id)&&!rga_irq(id)&&!ehci_irq(id)&&!ohci_irq(id))usb_host_irq(id);
 }
 #include "../../boot/arm64/events.h"
@@ -80,9 +84,7 @@ static void board_start(const void *dt){
     hdmi_discover(dt);
     vop_discover(dt);
     rga_discover(dt,&hw.fb,&arm_extra);
-    // Inventory only. The Mali shader cores have no driver yet.
-    int gpu=fdt_node_offset_by_compatible(dt,-1,"rockchip,rk3588-mali");
-    if(enabled_node(dt,gpu))device("Mali-G610",reg_address(dt,gpu,0),0x030200,named_spi(dt,gpu,"gpu"),NULL);
+    mali_discover(dt);
 #ifndef ARM_VIRT_TEST
     rk_pci_discover(dt);
 #endif
@@ -99,6 +101,7 @@ static void board_start(const void *dt){
 #else
     virt_cards(workspace);
 #endif
+    mali_probe();
     thermal_start(dt);
     hdmi_start();
     rx_attach(dt);

@@ -72,7 +72,13 @@ Both paths clear the buffer in 64 KiB steps. The screen joins the desktop once a
 
 The [RGA2E driver](../../drivers/gpu/rk3588_rga.h) can accelerate solid fills and unscaled, opaque copies from the DMA pool across two independent screens. It splits a window at the screen edge and uses each framebuffer’s own address and row stride. Several changed regions can share one submission. A screen outside the accelerator’s address range stays on the CPU. It needs the VDPU power domain and shared clock roots active, resets released, a direct 32-bit scanout and the supported 3.2.63318 revision. The [shared renderer](../../drivers/gpu/tiles.h) leaves text, blends, scaling and cached images to the CPU. The [command encoder](../../drivers/gpu/rga2.h) reserves 12 KiB on attachment. It submits a batch only for eligible damage and wakes the waiting job on completion or timeout.
 
-The [register simulation](../../tests/gpu/rga2_test.c) compares both framebuffers against CPU output, including row padding, horizontal and vertical seams, a disconnected display and failure after the first command. Physical rendering speed, colour order and reset timing are unverified. The Mali-G610 is listed in the device inventory. Shader execution is unavailable. Cable events do not switch display modes or start capture.
+The [register simulation](../../tests/gpu/rga2_test.c) compares both framebuffers against CPU output, including row padding, horizontal and vertical seams, a disconnected display and failure after the first command. Physical rendering speed, colour order and reset timing are unverified. Cable events do not switch display modes or start capture.
+
+## Mali-G610
+
+The [RK3588 driver](../../drivers/gpu/rk3588_mali.h) lists the GPU even when it cannot bind. It checks the device tree, power, clocks and resets before reading the hardware ID. Firmware must leave the GPU domain powered and clocked. The desktop can use RGA2E independently.
+
+Run `gpu` in Console or over SSH for the core count, address widths, raw cycle counter and last cache result. On an idle GPU, local `gpu check` requests one L2 power-up, clean and invalidate, then power-down. Run `gpu` again for the result. The [control driver](../../drivers/gpu/mali_csf.h) advances on interrupts. A fault or lost completion disables further checks until restart. Tests use simulated registers. Shader execution is unavailable.
 
 ## HDMI input
 

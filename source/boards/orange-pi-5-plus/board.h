@@ -13,6 +13,8 @@ void board_net_start(void *(*allocate)(uint32_t,unsigned));
 #define BOARD_DW_MMC
 #endif
 #define BOARD_NVME_WORKSPACE
+#define BOARD_MALI
+unsigned board_gpu_report(unsigned char *out,unsigned cap,int check);
 #define BOARD_HDMI_INPUT
 const char *board_hdmi(int action);
 const char *board_grab(void *(*allocate)(uint32_t,unsigned));
