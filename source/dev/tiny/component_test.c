@@ -17,7 +17,9 @@ static int volume_space(unsigned i,uint64_t *total,uint64_t *available){
     assert(!i);*total=1<<20;*available=full?sizeof disk-1:*total;return 1;
 }
 static uint64_t pages_get(unsigned n,int flags){
-    assert(!flags&&n==(TINY_PACKAGE_BYTES+4095)/4096);
+    // Restore reads the old file before Store stages the current package.
+    unsigned bytes=store_busy?TINY_PACKAGE_BYTES:size;
+    assert(!flags&&n==(bytes+4095)/4096);
     return (uintptr_t)malloc(n*4096);
 }
 static void pages_put(uint64_t addr){free((void *)(uintptr_t)addr);}
