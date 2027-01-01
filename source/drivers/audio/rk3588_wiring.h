@@ -2,6 +2,25 @@
 // codecs never acquire these resources, even if node order changes.
 static const RkPins i2s_tx={1,1,3,{{19,0},{21,0},{23,0}}};
 static const RkPins i2s_mclk={1,1,1,{{18,0}}};
+static const RkPins i2s_rx={1,2,1,{{28,0}}};
+static int mic_pair(const void *dt,int node,const char *name,const char *left,const char *right){
+    const char *key="simple-audio-card,routing";
+    int a=fdt_stringlist_search(dt,node,key,left),b=fdt_stringlist_search(dt,node,key,right);
+    if(a<0||b<0||((a|b)&1))return 0;
+    const char *l=fdt_stringlist_get(dt,node,key,a+1,NULL),*r=fdt_stringlist_get(dt,node,key,b+1,NULL);
+    return l&&r&&!strcmp(l,name)&&!strcmp(r,name);
+}
+static unsigned audio_inputs(const void *dt,int node){
+    int sound=fdt_path_offset(dt,"/sound");
+    const fdt32_t *resets=rk_cells(dt,node,"resets",4);
+    if(!(au.dma.requests&2)||(read32(rk.cru+0xa1c)&0x400)||!resets||
+       !rk_clock_source(resets[0])||resets[0]!=resets[2]||
+       fdt32_to_cpu(resets[1])!=42||fdt32_to_cpu(resets[3])!=43||
+       !fdt_getprop(dt,node,"rockchip,trcm-sync-tx-only",NULL)||
+       fdt_stringlist_search(dt,node,"dma-names","rx")!=1||!rk_pins_declared(dt,node,&i2s_rx))return 0;
+    return mic_pair(dt,sound,"Onboard Microphone","LINPUT2","RINPUT2")|
+          (mic_pair(dt,sound,"Microphone Jack","LINPUT1","RINPUT1")<<1);
+}
 static int audio_amp(const void *dt,fdt32_t ref,unsigned pin){
     int n=fdt_node_offset_by_phandle(dt,fdt32_to_cpu(ref));
     const fdt32_t *p=rk_cells(dt,n,"enable-gpios",3);
@@ -60,6 +79,7 @@ static void audio_attach(const void *dt){
     if(!gic_route(212,1))goto error;
     au.bus.mhz=rk_i2c_open(dt,bus,&au.bus);
     if(!au.bus.mhz){gic_route(212,0);goto error;}
+    au.inputs=audio_inputs(dt,node);
     arm_device[au.slot].driver="PL330";
     arm_device[au.slot+1].driver="I2S0 / ES8388";
     arm_device[au.slot+2].driver="RK3x I2C";
@@ -71,6 +91,27 @@ abort:
 fail:
     au.dma.base=0;
     rk_regate(7,hclk);rk_regate(10,saved);
+}
+// RX follows the TX frame clock. Keep both clocks at the same rate,
+// and leave the receive pin and gates alone for playback-only systems.
+static int audio_rx_pins(void){
+    if(au.rx_pins)return rk_clocks(7,0x700);
+    uintptr_t b=rk.cru;
+    if((read32(b+0xa1c)&0x400)||(read32(I2S_BASE+0x2c)&63))return 0;
+    RkPinChange c={0};
+    if(!rk_pins_apply(&c,&i2s_rx)||!rk_field(&c,b+0x81c,0x400,0x400)||
+       !rk_field(&c,b+0x368,0xfc,12))goto fail;
+    unsigned frac=read32(b+0x36c);
+    write32(b+0x36c,read32(b+0x364));
+    if(read32(b+0x36c)!=read32(b+0x364)||!rk_field(&c,b+0x370,3,1)||!rk_field(&c,b+0x81c,0x700,0)){
+        write32(b+0x36c,frac);
+        goto fail;
+    }
+    au.rx_pins=1;
+    return 1;
+fail:
+    rk_pins_undo(&c);
+    return 0;
 }
 // Configure only this transmitter. Never retune a shared PLL. The 1188 MHz
 // GPLL divided by 4, then multiplied by 512/12375 gives exactly 12.288 MHz.

@@ -60,7 +60,12 @@ static void (*io_checkpoint)(void *);
 static int done,ready;
 static unsigned output;
 static int board_audio_ready(void){return ready;}
-static int16_t *board_audio_buffer(unsigned route){output=route;return pcm;}
+static unsigned board_audio_inputs(void){return 3;}
+static int16_t *board_audio_buffer(unsigned input,unsigned route){
+    if((sound.playing&&!sound_usb(0))||(sound.listening&&!sound_usb(1)))return NULL;
+    output=route+2*input;return pcm;
+}
+static unsigned board_audio_peak(void){done=0;return 80;}
 static int board_audio_start(void){starts++;return 1;}
 static void board_audio_stop(void){done=0;}
 static int board_audio_result(void){return done;}
@@ -81,7 +86,7 @@ static void reset(void){
 int main(void){
     reset();
     sound_arm_init();assert(!out->count);
-    ready=1;sound_arm_init();assert(out->count==2&&!mic->count);
+    ready=1;sound_arm_init();assert(out->count==2&&mic->count==2&&mic->muted&&!sound.listening);
     Host host={&xhci};
     UsbAudio audio={0};
     XSlot headset={.host=&host,.audio=&audio,.vid=9,.pid=5,.port=2,.slot=1,.ready=1};
@@ -100,8 +105,29 @@ int main(void){
     assert(!sound.playing&&!done&&out->selected==1&&!sound_usb(0));
     sound_action(SOUND_PREVIEW,0,0);done=-1;audio_service();
     assert(!sound.playing&&strstr(sound.status,"failed"));
+    sound_action(SOUND_MUTE,1,0);
+    assert(sound.listening&&output==2&&!mic->muted);
+    done=2;audio_service();
+    assert(sound.listening&&sound.peak==40&&!done);
+    unsigned before=starts;
+    sound_action(SOUND_VOLUME,1,75);
+    done=2;audio_service();
+    assert(starts==before&&sound.peak==60&&sound_preferences.channels[1].muted);
+    sound_action(SOUND_SELECT,1,0);
+    assert(!sound.listening&&mic->muted&&!sound.peak&&mic->selected==1);
+    sound_action(SOUND_MUTE,1,0);
+    assert(sound.listening&&output==3);
+    sound_action(SOUND_CLOSE,1,0);
+    assert(!sound.listening&&mic->muted);
+    sound_action(SOUND_MUTE,1,0);
+    done=-1;audio_service();
+    assert(!sound.listening&&mic->muted&&!done);
     sound_action(SOUND_SELECT,0,0);sound_action(SOUND_PREVIEW,0,0);
     assert(sound.playing&&sound_usb(0)==&headset);
+    sound_action(SOUND_MUTE,1,0);
+    assert(sound.playing&&sound.listening);
+    sound_action(SOUND_CLOSE,1,0);
+    assert(sound.playing&&!sound.listening);
     audio_quiesce();assert(!sound.playing);
     puts("PASS shared I2S and USB routes, selection across replug, preview, fault and shutdown");
 }

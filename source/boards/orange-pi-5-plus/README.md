@@ -53,11 +53,15 @@ The receiver shares the [GPIO interrupt driver](../../drivers/board/rk3588_gpio.
 
 ## Analog output
 
-In **Settings → Sound**, select **Headphones** or **Speaker** and play the preview. The [Sound router](../../drivers/audio/router.h) mixes the existing preview directly into DMA memory at 48 kHz, stereo, 16 bits. USB audio remains a separate choice. Microphone capture and HDMI audio are unavailable on this path.
+In **Settings → Sound**, select **Headphones** or **Speaker** and play the preview. The [Sound router](../../drivers/audio/router.h) mixes the existing preview directly into DMA memory at 48 kHz, stereo, 16 bits. USB audio remains a separate choice. HDMI audio is unavailable.
 
-The [board driver](../../drivers/audio/rk3588_wiring.h) checks the device tree, power, clocks, pin ownership and interrupt routes. Firmware must leave the audio domain powered, the controllers out of reset, the 1188 MHz GPLL running and PL330 channel 0, event 0 and the transmit request available to NativeOS. The [ES8388](../../drivers/audio/es8388.h) uses the same interrupt-driven I²C driver as the clock. The [transmitter](../../drivers/audio/rk3588.h) enables only the selected amplifier after setup and disables it on stop. An unconfirmed DMA stop keeps its pages reserved until reset.
+For a live input level, select **Onboard mic** or **Mic jack** and unmute it. Each input starts muted. Switching inputs or leaving Sound stops capture. The level slider scales the meter. NativeOS does not save a recording. The analog inputs and outputs share one DMA channel, so use USB for one direction if you need both at once.
 
-[Register tests](audio_test.h) cover setup, both routes, cancellation, underrun and failed transfers. The [PL330 test](../../tests/dma/pl330.sh) needs Clang, LLD and QEMU with the Zynq Cortex-A9 model. It runs the DMA instructions with a RAM word in place of a FIFO. Audio timing, amplifier wiring and audible output still need a physical board test.
+The [capture driver](../../drivers/audio/rk3588.h) checks the device tree for each microphone pair, the receive pin, clocks, reset and DMA request 1. It uses differential input 2 for the onboard microphone and single-ended input 1 for the jack. The [PL330](../../drivers/dma/pl330.h) fills two alternating 8 KiB buffers. Each completion wakes the foreground to process up to 256 samples per turn. A delayed meter skips stale periods. An overrun or missed completion stops the stream.
+
+The [board driver](../../drivers/audio/rk3588_wiring.h) checks the device tree, power, clocks, pin ownership and interrupt routes. Firmware must leave the audio domain powered, the controllers out of reset, the 1188 MHz GPLL running and PL330 channel 0, event 0 and the transmit request available to NativeOS. The [ES8388](../../drivers/audio/es8388.h) uses the same interrupt-driven I²C driver as the clock. The [driver](../../drivers/audio/rk3588.h) enables only the selected amplifier after setup and disables it on stop. An unconfirmed DMA stop keeps its pages reserved until reset.
+
+[Register tests](audio_test.h) cover setup, both routes, cancellation, underrun and failed transfers. The [PL330 test](../../tests/dma/pl330.sh) needs Clang, LLD and QEMU with the Zynq Cortex-A9 model. It runs the DMA instructions with a RAM word in place of a FIFO. A test-only event paces the simulated receive FIFO. Sample timing, microphone levels, amplifier wiring and audible output still need a physical board test.
 
 ## Desktop clock
 

@@ -6,18 +6,22 @@ static int sound_stream(unsigned in,int start){
     if(usb)return ua_stream(usb,in,start);
 #ifdef BOARD_I2S
     _Static_assert(PCM_FRAMES==BOARD_AUDIO_FRAMES,"I2S preview length");
-    if(in)return 0;
-    if(!start){board_audio_stop();sound.playing=0;return 1;}
-    SoundChannel *ch=sound.channels;
-    int16_t *pcm=board_audio_buffer(ch->ports[ch->selected].route);
+    if(!start){
+        board_audio_stop();
+        if(in)sound.listening=sound.peak=0;
+        else sound.playing=0;
+        return 1;
+    }
+    SoundChannel *ch=sound.channels+in;
+    int16_t *pcm=board_audio_buffer(in,ch->ports[ch->selected].route);
     if(!pcm)return 0;
-    for(unsigned i=0;i<PCM_FRAMES;i+=256){
+    if(!in)for(unsigned i=0;i<PCM_FRAMES;i+=256){
         pcm_ping(pcm+2*i,i,256,2,ch->level);
         if(io_checkpoint&&i+256<PCM_FRAMES)io_checkpoint(&audio_control);
     }
     if(audio_closing||!board_audio_start()){board_audio_stop();return 0;}
     sound.status="I2S   /   48 kHz   /   PL330 DMA";
-    sound.playing=1;
+    if(in)sound.listening=1;else sound.playing=1;
     return 1;
 #elif defined(AUDIO_NO_HDA)
     return 0;
@@ -40,6 +44,9 @@ static void sound_arm_init(void){
     if(!board_audio_ready())return;
     sound_add(0,"Headphones",NULL,0);
     sound_add(0,"Speaker",NULL,1);
+    unsigned inputs=board_audio_inputs();
+    if(inputs&1)sound_add(1,"Onboard mic",NULL,0);
+    if(inputs&2)sound_add(1,"Mic jack",NULL,1);
     sound.status=sound_label(0);
 #endif
 }
@@ -66,11 +73,22 @@ static int sound_change(unsigned action,unsigned in,unsigned value){
         if(!sound_active(in))sound.status=sound_label(in);
         return 0;
     }
+#ifdef BOARD_I2S
+    // A level change only scales the meter. Never restart the codec
+    // while dragging the slider or unmute a newly selected microphone.
+    if(in&&sound.listening&&!sound_usb(1)&&action==SOUND_VOLUME&&value){
+        c->level=value>100?100:value;
+        return 1;
+    }
+#endif
     if(!sound_stop(in)||!c->count)goto failed;
     if(action==SOUND_VOLUME)c->level=value>100?100:value;
     if(action==SOUND_MUTE)c->muted=!c->muted;
     if(action==SOUND_SELECT){
         c->selected=(c->selected+1)%c->count;
+#ifdef BOARD_I2S
+        if(in)c->muted=1;
+#endif
         sound.status=sound_label(in);
     }
     if(!c->muted&&c->level&&(in||action==SOUND_PREVIEW)){
@@ -102,10 +120,17 @@ static void audio_retire(void){
     io_lock(&audio_control);
     if(audio_closing)goto done;
 #ifdef BOARD_I2S
-    if(sound.playing&&!sound_usb(0)&&board_audio_result()){
-        int failed=board_audio_result()<0;
-        sound_stop(0);
-        sound.status=failed?"Onboard audio transfer failed":sound_label(0);
+    for(unsigned in=0;in<2;in++){
+        if(!sound_active(in)||sound_usb(in))continue;
+        int result=board_audio_result();
+        if(!result)continue;
+        if(in&&result==2){
+            sound.peak=board_audio_peak()*sound.channels[1].level/100;
+            continue;
+        }
+        sound_stop(in);
+        if(in)sound.channels[1].muted=1;
+        sound.status=result<0?"Onboard audio transfer failed":sound_label(in);
     }
 #endif
 #ifndef AUDIO_NO_HDA
@@ -132,7 +157,7 @@ static UINT64 stream_delay(UINT64 now,UINT64 delay){
     if(ha_active())delay=ha_delay(now,delay);
 #endif
 #ifdef BOARD_I2S
-    if(sound.playing&&!sound_usb(0)&&board_audio_result())return 0;
+    if(((sound.playing&&!sound_usb(0))||(sound.listening&&!sound_usb(1)))&&board_audio_result())return 0;
 #endif
     Engine turn={now,delay};
     for(unsigned in=0;in<2;in++){

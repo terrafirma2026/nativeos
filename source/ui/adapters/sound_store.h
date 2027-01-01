@@ -15,7 +15,7 @@ static int sound_choice_valid(const SoundChoice *p,unsigned in){
     if(p->level>100||p->muted>1||(in&&!p->muted)||p->bdf>65535||
        !p->controller||p->controller==~0u||!p->device||p->device==~0u)return 0;
 #ifdef BOARD_I2S
-    if(p->kind==SOUND_I2S)return !in&&!p->bdf&&!p->port&&p->route<2&&
+    if(p->kind==SOUND_I2S)return !p->bdf&&!p->port&&p->route<2&&
         p->controller==BOARD_AUDIO_CONTROLLER&&p->device==BOARD_AUDIO_CODEC;
 #endif
 #ifndef AUDIO_NO_HDA
@@ -40,7 +40,7 @@ static int sound_identify(unsigned in,const SoundPort *port,SoundChoice *p){
 #ifdef BOARD_I2S
         p->kind=SOUND_I2S;p->device=BOARD_AUDIO_CODEC;
         p->controller=BOARD_AUDIO_CONTROLLER;p->route=port->route;
-        return !in;
+        return 1;
 #elif defined(AUDIO_NO_HDA)
         return 0;
 #else

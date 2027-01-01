@@ -1,7 +1,7 @@
 // A short original notification ping. Integer phase and a decaying envelope.
 // No PCM assets or floating-point state. The last sample fades to zero.
 enum { PCM_FRAMES=8192 };
-static void pcm_ping(int16_t *dst,unsigned first,unsigned frames,unsigned channels,unsigned volume){
+static inline void pcm_ping(int16_t *dst,unsigned first,unsigned frames,unsigned channels,unsigned volume){
     for(unsigned j=0;j<frames;j++){
         int i=(int)(first+j);
         unsigned phase=(i+1)*871u;

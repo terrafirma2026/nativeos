@@ -32,7 +32,9 @@ unsigned board_gpu_report(unsigned char *out,unsigned cap,int check);
 #define BOARD_AUDIO_NAME "ES8388"
 enum { BOARD_AUDIO_FRAMES=8192, BOARD_AUDIO_CONTROLLER=0xfe470000u, BOARD_AUDIO_CODEC=0x8388 };
 int board_audio_ready(void);
-int16_t *board_audio_buffer(unsigned route);
+unsigned board_audio_inputs(void);
+int16_t *board_audio_buffer(unsigned input,unsigned route);
+unsigned board_audio_peak(void);
 int board_audio_start(void);
 void board_audio_stop(void);
 int board_audio_result(void);

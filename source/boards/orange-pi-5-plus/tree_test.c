@@ -157,13 +157,14 @@ static void write32(uintptr_t addr,uint32_t value){
     }
     uint32_t *r=mock_reg(addr),mask=value>>16;
     if(addr==drop_pad)return;
-    if(addr==0xfd7c0364){*r=value;return;}
+    if(addr==0xfd7c0364||addr==0xfd7c036c){*r=value;return;}
     if(addr-0xfec90000<sizeof i2c7){
         if(addr==0xfec9001c)*r&=~value;else *r=value;
         return;
     }
     if(addr-0xfe470000<sizeof sai){
-        if(addr==0xfe470014&&(value&4)){sai[6]&=~2u;value&=~4u;}
+        if(addr==0xfe470014){sai[6]&=~((value&0x40004)>>1);value&=~0x40004u;}
+        if(addr==0xfe470020&&(value&2))sai[11]=0;
         if(addr==0xfe470020&&(value&1))sai[3]=0;
         *r=value;return;
     }
