@@ -1,6 +1,6 @@
 # NativeOS.iso
 
-**Raspberry Pi 4 Model B** offers ARM64 Live, Debug and Install on the same image. See [Pi 4 instructions](../pi/README.md) or /pi4/README.md on the ISO. Physical boot is experimental.
+**Raspberry Pi 4 Model B** offers ARM64 Live, Debug and Install on the same image. See [Pi 4 instructions](../../../boards/raspberry-pi-4/README.md) or /pi4/README.md on the ISO. Physical boot is experimental.
 
 ## BIOS and UEFI
 
@@ -13,7 +13,7 @@ On 32-bit-only CPUs both modes run the i686 desktop. Secure Boot must be off.
 
 Limine starts the same Multiboot2 desktop from the ISO and the installed
 partition. Choose **Install and maintenance** to run the shared
-[installer](../../media/README.md#install-to-a-drive). Press **d** for free
+[installer](../../../media/README.md#install-to-a-drive). Press **d** for free
 space or to shrink an eligible partition, **p** for partition changes,
 **a** for a signed update or **r** for rollback. Linux stays on the ISO.
 
@@ -37,7 +37,7 @@ The FAT32 partition contains both ELFs under `/boot`, a Limine menu,
 the controller and partition binding, and `/workspace`. Keep the drive on
 its original controller and port. NativeOS checks the binding, partition map,
 partition range and FAT serial before mounting the workspace. UEFI USB
-installations use a temporary RAM workspace. [Update and recovery](../../media/updates.md)
+installations use a temporary RAM workspace. [Update and recovery](../../../media/updates.md)
 use the same two desktop slots on all three boot paths.
 
 ## Hardware and input
@@ -59,8 +59,8 @@ Only xHCI is implemented for USB. EHCI, OHCI and UHCI require other drivers.
 ### Shared drivers
 
 Both targets compile the same storage, xHCI, audio and network controllers.
-[Driver binding](../../drivers/bind.h) handles probe, attachment and shutdown.
-[The build](../../drivers/build.sh) compiles separate object files for each CPU.
+[Driver binding](../../../drivers/bind.h) handles probe, attachment and shutdown.
+[The build](../../../drivers/build.sh) compiles separate object files for each CPU.
 Device Manager reads the same binding state on both.
 
 | Subsystem | Shared support |
@@ -82,7 +82,7 @@ playback require hardware testing.
 
 ## Reproduce
 
-Follow the [build guide](../../../GUIDE.md#build-nativeosiso) to prepare
+Follow the [build guide](../../../../GUIDE.md#build-nativeosiso) to prepare
 Limine, both Linux build roots and the x86 compilers. From source run
 
 ~~~sh

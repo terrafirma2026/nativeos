@@ -8,7 +8,7 @@ static inline uint64_t board_deadline(uint64_t deadline){
     return deadline;
 }
 static inline void board_dispatch(void){genet_step();usb_step();}
-#include "../arm64/events.h"
+#include "../../boot/arm64/events.h"
 
 // Route shared peripheral lines to the boot CPU. Private timer IRQs
 // already belong to this core and have no writable target byte.

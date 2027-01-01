@@ -18,7 +18,7 @@ static UINT64 pci_base(const Device *dev,unsigned i){
     return a;
 }
 #ifdef NATIVE_MULTIBOOT
-#include "../../boot/multiboot/bars.h"
+#include "../../boot/x86/multiboot/bars.h"
 #endif
 static void pci_discover(void){
     UINT8 buses[256]={1};firmware_count=device_count;

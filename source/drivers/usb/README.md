@@ -46,7 +46,7 @@ EP0 and enumeration belong to each role. The [host input adapter](classes/hid/ho
 
 The x86-64, i686 and Pi 4 builds use the same xHCI driver, [DMA page allocator](../../core/memory/dma_pages.h) and [channel lifecycle](../../core/dma.h). The host checks address width, cache policy and any active requester mapping when admitting a buffer. Controller-owned pages are admitted once. A stop request leaves storage pinned until the hardware confirms completion.
 
-On Pi 4, xHCI uses the non-cacheable PCIe window. DWC2 uses the SoC bus alias. The [Pi DMA adapter](../../boot/pi/dma.h) handles direction-specific cache maintenance for cached buffers. A class driver never converts a CPU pointer into a bus address.
+On Pi 4, xHCI uses the non-cacheable PCIe window. DWC2 uses the SoC bus alias. The [Pi DMA adapter](../../boards/raspberry-pi-4/dma.h) handles direction-specific cache maintenance for cached buffers. A class driver never converts a CPU pointer into a bus address.
 
 ## Host class drivers
 

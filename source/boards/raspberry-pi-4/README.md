@@ -1,6 +1,6 @@
 # Raspberry Pi 4 Model B
 
-Experimental board port using the [shared ARM64 runtime](../arm64/README.md). The ISO uses U-Boot for mode selection. On installed drives the firmware loads kernel8.img directly. The same C desktop, window manager, renderer, Files, Notepad, Task Manager and FAT workspace used on PCs run directly at EL1. The PC and Pi 4 payloads ship together in NativeOS.iso.
+Experimental board port using the [shared ARM64 runtime](../../boot/arm64/README.md). The ISO uses U-Boot for mode selection. On installed drives the firmware loads kernel8.img directly. The same C desktop, window manager, renderer, Files, Notepad, Task Manager and FAT workspace used on PCs run directly at EL1. The PC and Pi 4 payloads ship together in NativeOS.iso.
 
 QEMU boots the desktop with an emulated framebuffer, serial input, a direct DWC2 keyboard or mouse and a writable SD workspace. The AVS thermal sensor uses calibration from the board device tree. Wired Ethernet uses GENET and the shared NativeOS IPv4 stack. Hardware testing is pending.
 
@@ -72,27 +72,27 @@ Both transfers use interrupts and a shared 100 ms deadline. A missing peripheral
 
 Run from source on Linux. Use Bash, Clang, LLD, llvm-objcopy, ARM64 libc headers, curl, tar, dosfstools, sfdisk and mtools. The tests also use a host C compiler, libfdt-dev, fdtput, Python 3 with Pillow and QEMU with the raspi4b machine.
 
-    bash boot/pi/deps.sh
-    bash boot/pi/build.sh
-    bash boot/pi/media.sh
-    bash boot/pi/test.sh
+    bash boards/raspberry-pi-4/deps.sh
+    bash boards/raspberry-pi-4/build.sh
+    bash boards/raspberry-pi-4/media.sh
+    bash boards/raspberry-pi-4/test.sh
 
 After a full build, test the embedded Live payload with the same VM harness.
 
-    bash boot/pi/test.sh build/NativeOS.iso
+    bash boards/raspberry-pi-4/test.sh build/NativeOS.iso
 
 To exercise the U-Boot handoff with PCIe-capable QEMU, run these separately.
 
-    python3 -B boot/pi/menu_test.py build/NativeOS.iso live
-    python3 -B boot/pi/menu_test.py build/NativeOS.iso install
-    python3 -B boot/pi/menu_test.py build/NativeOS.iso debug
-    python3 -B boot/pi/menu_test.py build/NativeOS.iso install-sd
+    python3 -B boards/raspberry-pi-4/menu_test.py build/NativeOS.iso live
+    python3 -B boards/raspberry-pi-4/menu_test.py build/NativeOS.iso install
+    python3 -B boards/raspberry-pi-4/menu_test.py build/NativeOS.iso debug
+    python3 -B boards/raspberry-pi-4/menu_test.py build/NativeOS.iso install-sd
 
 Set PI_TEST_EXTENDED=1 with QEMU 11.2 and libslirp to exercise isolated DHCP and link changes, the thermal sensor, a PCIe xHCI keyboard and mouse, keyboard hot-plug, 48 kHz USB playback and a read-only USB FAT volume. Both installer tests boot a copy of the destination without the Live medium, save a file and read it back from the workspace. The default tests also run on QEMU 10.2 without GENET.
 
 For the SSH, SFTP, worker and reconnect test, build the standalone card first. With QEMU 11.2, OpenSSH and Python cryptography installed, run the command below from a Linux environment with network namespace privileges. It creates a private loopback network, disposable keys and a copy of the card.
 
-    unshare -n bash -c 'ip link set lo up && python3 -B boot/pi/network_test.py'
+    unshare -n bash -c 'ip link set lo up && python3 -B boards/raspberry-pi-4/network_test.py'
 
 DTC_DIR and PI_FIRMWARE select prepared source and firmware directories. ARM_HEADERS selects the ARM64 include directory. The dependency script fills in missing files in the per-user cache.
 

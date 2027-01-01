@@ -2,7 +2,7 @@
 #include <assert.h>
 #include <stdlib.h>
 #define PANEL_TEST
-#include "../../boot/efi/menu/menu.c"
+#include "../../boot/x86/efi/menu/menu.c"
 
 static void render(unsigned w,unsigned h,int rgb){
     unsigned pitch=w+7;

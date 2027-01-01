@@ -21,10 +21,10 @@ mkdir -p "$LIMINE_DIR"
 curl -fLSs https://github.com/Limine-Bootloader/Limine/releases/download/v12.12.0/limine-binary.tar.xz \
   | tar xJ --strip-components=1 -C "$LIMINE_DIR"
 make -C "$LIMINE_DIR"
-bash boot/pi/deps.sh
+bash boards/raspberry-pi-4/deps.sh
 sudo bash media/debug/deps.sh "$HOME/.cache/nativeos/alpine"
 sudo bash media/debug/deps.sh "$HOME/.cache/nativeos/alpine-x86" x86
-bash boot/pi/prepare.sh
+bash boards/raspberry-pi-4/prepare.sh
 ```
 
 For subsequent builds, run one command from `source` with `LIMINE_DIR` set.
@@ -33,11 +33,11 @@ For subsequent builds, run one command from `source` with `LIMINE_DIR` set.
 bash build.sh
 ```
 
-For Pi 4, see the [Pi 4 instructions](source/boot/pi/README.md#use-the-universal-iso). The ISO includes the Pi boot menu, ARM64 Linux host and optional offline card builder.
+For Pi 4, see the [Pi 4 instructions](source/boards/raspberry-pi-4/README.md#use-the-universal-iso). The ISO includes the Pi boot menu, ARM64 Linux host and optional offline card builder.
 
 On a PC, boot **`build/NativeOS.iso`** from USB or optical media. The bootloader selects the CPU architecture. The ELF outputs are build components. The optional wallpaper comes from `build/Alpine.bgrx` or `NATIVE_WALLPAPER`. A clean checkout uses a solid background.
 
-Use the arrow keys and Enter. **NativeOS Live** starts after five seconds and keeps files in RAM. UEFI requires Secure Boot off. See [boot modes and hardware requirements](source/boot/multiboot/README.md) and the [illustrated installation guide](https://terrafirma2026.github.io/nativeos/install.html).
+Use the arrow keys and Enter. **NativeOS Live** starts after five seconds and keeps files in RAM. UEFI requires Secure Boot off. See [boot modes and hardware requirements](source/boot/x86/multiboot/README.md) and the [illustrated installation guide](https://terrafirma2026.github.io/nativeos/install.html).
 
 GitHub Pages publishes `docs/` from `main` in [terrafirma2026/nativeos](https://github.com/terrafirma2026/nativeos).
 
@@ -50,7 +50,7 @@ the virtual devices, Wi-Fi setup and RAM workspace. Use `NATIVE_DEBUG_ROOT` and 
 
 ### Install to a drive
 
-Boot the same ISO on BIOS or UEFI. On GPT, BIOS needs two free entries, unused boot code and an empty alignment gap before the first MiB. Existing MBR disks need 512-byte sectors, a free primary slot and unused sectors 1–62. [Check the layout](source/boot/multiboot/README.md#installed-layout) before installing.
+Boot the same ISO on BIOS or UEFI. On GPT, BIOS needs two free entries, unused boot code and an empty alignment gap before the first MiB. Existing MBR disks need 512-byte sectors, a free primary slot and unused sectors 1–62. [Check the layout](source/boot/x86/multiboot/README.md#installed-layout) before installing.
 
 On all three paths, select **Install and maintenance**, then press **d**. Check the drive path, serial when available, capacity and partition map. **R** refreshes the list. Select an unallocated gap, a blank drive or an eligible FAT32, NTFS or ext4 partition. The confirmation screen shows the exact sectors. Read the [installation guide](source/media/README.md) before saving. NativeOS uses a separate EFI partition and can coexist with NTFS and Linux partitions on the same physical disk. The existing firmware order is preserved when you opt to append the NativeOS entry.
 
@@ -82,7 +82,7 @@ Press Enter for **NativeOS Live**. The VM has a read-only CD and no writable dri
 
 ### Automated VM tests
 
-Install QEMU x86, OVMF for both firmware widths, Python Pillow, gdisk, mtools, ntfs-3g and dosfstools. These tests use disposable disks. See [firmware paths](source/boot/multiboot/README.md#reproduce) for `OVMF32` and `OVMF`.
+Install QEMU x86, OVMF for both firmware widths, Python Pillow, gdisk, mtools, ntfs-3g and dosfstools. These tests use disposable disks. See [firmware paths](source/boot/x86/multiboot/README.md#reproduce) for `OVMF32` and `OVMF`.
 
 ```sh
 cd source
@@ -124,7 +124,7 @@ The standard Live/Install build supports the Intel 8265 path and a [QuZ/JF1 tran
 The original Dell installation is a separate hardware test target. From the repository root, `bash source/build.sh --dell-debug` writes `source/build/dell-debug/native.efi`. The ISO never needs this file. The older instrumented VM uses a synthetic Dell layout and builds its own copy in a temporary directory. To run it, add exfatprogs and ntfs-3g.
 
 ```sh
-bash source/boot/efi/menu/build.sh
+bash source/boot/x86/efi/menu/build.sh
 NATIVE_VM_CPU=max bash source/check-storage.sh
 ```
 
@@ -138,9 +138,9 @@ The following details describe the existing OptiPlex setup. The [NVMe profile](s
 
 ### Boot and recovery
 
-The [boot menu](source/boot/efi/menu) uses the [shared chooser](source/display/chooser.h) and loads `Native.efi` from `\EFI\OptiPlexLab`. Space pauses the countdown. Use the arrow keys and Enter to select **NativeOS** or **Windows**, or Esc to return to firmware.
+The [boot menu](source/boot/x86/efi/menu) uses the [shared chooser](source/display/chooser.h) and loads `Native.efi` from `\EFI\OptiPlexLab`. Space pauses the countdown. Use the arrow keys and Enter to select **NativeOS** or **Windows**, or Esc to return to firmware.
 
-On the reference PC, F12 lets you select the Windows drive directly. The [recovery application](source/boot/efi/recovery) can start Windows from removable media. Build it with `bash source/boot/efi/recovery/build.sh`. The [Windows-first script](tools/dell/Windows-First.cmd) changes the original machine’s boot order and is specific to that setup.
+On the reference PC, F12 lets you select the Windows drive directly. The [recovery application](source/boot/x86/efi/recovery) can start Windows from removable media. Build it with `bash source/boot/x86/efi/recovery/build.sh`. The [Windows-first script](tools/dell/Windows-First.cmd) changes the original machine’s boot order and is specific to that setup.
 
 ### SSH and SFTP
 

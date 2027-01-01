@@ -87,7 +87,7 @@ The 407,312-byte desktop canvas takes 100 pages of 4 KiB. It contains two comman
 
 ## Verification
 
-From the repository root run `bash source/check.sh` for host tests. Build the lab launcher with `bash source/boot/efi/menu/build.sh` before running `bash source/check-storage.sh` for the instrumented VM. See the project guide for dependencies. Native opens on the desktop. The host fixture runs the same controls against simulated hardware and checks idle writes, restoration, overlapping windows, input, removable storage changes and command overflow. The VM exercises the post-handoff USB path and file preview. The [Secure Boot test](../media/check-boot.py) also compares screenshots of the installer before and after confirmation.
+From the repository root run `bash source/check.sh` for host tests. Build the lab launcher with `bash source/boot/x86/efi/menu/build.sh` before running `bash source/check-storage.sh` for the instrumented VM. See the project guide for dependencies. Native opens on the desktop. The host fixture runs the same controls against simulated hardware and checks idle writes, restoration, overlapping windows, input, removable storage changes and command overflow. The VM exercises the post-handoff USB path and file preview. The [Secure Boot test](../media/check-boot.py) also compares screenshots of the installer before and after confirmation.
 
 To render PNG previews with sample readings, install libpng development headers and run the following from source after building. Supply the release wallpaper or omit the two arguments for a black base.
 

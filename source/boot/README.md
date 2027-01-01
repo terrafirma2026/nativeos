@@ -1,16 +1,11 @@
 # Boot paths
 
-For the PC ISO, start in [multiboot](multiboot/README.md). Limine uses the same [menu](multiboot/limine.conf) on BIOS and UEFI. The [media builder](../media/universal.sh) adds the other modes.
+Start with the CPU architecture. Board ports live in [boards](../boards), reusable hardware drivers in [drivers](../drivers) and ISO assembly in [media](../media/universal.sh).
 
-| Target | Entry point | What starts |
+| Architecture | Boot path | Entry point |
 | --- | --- | --- |
-| PC Live or installed | [Multiboot2](multiboot/entry.S) | [x86-64](multiboot/live64.h) or [i686](multiboot/live32.c) desktop |
-| Pi 4 | [U-Boot menu](pi/menu.cmd) on the ISO, [shared ARM64 entry](arm64/entry.S) on an installed drive | [Pi 4 desktop](pi/README.md) |
-| Debug or Install | [Media tools](../media/README.md) | Temporary Linux host for the VM or installer |
-| Dell development build | [Standalone EFI entry](efi/entry.h) | NativeOS after `ExitBootServices()` |
+| x86, BIOS or UEFI | Limine starts the Live or installed desktop from the [same menu](x86/multiboot/limine.conf). | [Multiboot2](x86/multiboot/entry.S) selects [i686](x86/multiboot/live32.c) or [x86-64](x86/multiboot/live64.h). |
+| x86-64, Dell development | The optional [EFI launcher](x86/efi/menu/menu.c) and [recovery utility](x86/efi/recovery/rescue.c) share [Windows boot discovery](x86/efi/windows.h). | [EFI entry](x86/efi/entry.h) exits boot services before [startup](x86/start.h). |
+| ARM64, Raspberry Pi 4 | [U-Boot](../boards/raspberry-pi-4/menu.cmd) selects a mode on the ISO. Installed firmware loads the desktop directly. | [ARM64 entry](arm64/entry.S) starts the [shared runtime](arm64/README.md) with [Pi 4 bindings](../boards/raspberry-pi-4/board.c). |
 
-The [ARM64 runtime](arm64/README.md) owns CPU startup, timers, workers and the desktop. [Pi 4](pi/board.c) supplies board discovery and controller bindings.
-
-The [Dell launcher](efi/menu/menu.c) and [recovery utility](efi/recovery/rescue.c) share [Windows boot discovery](efi/windows.h). Both are optional. See the [Dell build instructions](../../GUIDE.md#dell-debug-profile).
-
-[Disk planning](disk/plan.h) is shared with the installer. [Startup](start.h) handles the x86-64 handoff to the runtime.
+[Debug and Install](../media/README.md) use temporary Linux hosts. [Disk planning](disk/plan.h) is shared across targets.

@@ -108,4 +108,4 @@ with tempfile.TemporaryDirectory() as tmp:
             name=overlay.split(",")[0]
             subprocess.run(["mdir","-i",system,f"::overlays/{name}.dtbo"],stdout=subprocess.DEVNULL,check=True)
         print("PASS installed boot configuration and overlay")
-        subprocess.run([sys.executable,"-Bu","boot/pi/check.py",*target],check=True)
+        subprocess.run([sys.executable,"-Bu","boards/raspberry-pi-4/check.py",*target],check=True)

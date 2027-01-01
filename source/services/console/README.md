@@ -1,6 +1,6 @@
 # SSH and SFTP on x86-64
 
-For ARM64 setup and supported commands, see [Pi 4 wired networking](../../boot/pi/README.md#wired-networking-and-workers).
+For ARM64 setup and supported commands, see [Pi 4 wired networking](../../boards/raspberry-pi-4/README.md#wired-networking-and-workers).
 
 The [network engine](../../network/README.md) owns TCP. Pausing SSH between
 sessions closes only its listener. Application sockets stay open.

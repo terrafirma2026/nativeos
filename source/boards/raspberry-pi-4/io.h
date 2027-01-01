@@ -28,7 +28,7 @@ static int usb_irq_stop(Device *d,unsigned *mode,IntxSource *pin){
 void pi_xirq(void){
     if(iman&&(*iman&1)){*iman=3;usb_irqs++;}
 }
-#include "../arm64/usb.h"
+#include "../../boot/arm64/usb.h"
 #include "drivers/gpu/bcm2711.h"
 static int header_step(void *ctx,Engine *turn){
     uint64_t end=*(uint64_t *)ctx;

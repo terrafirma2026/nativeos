@@ -2,8 +2,8 @@
 #include <stdio.h>
 #include <assert.h>
 #include "native.c"
-#include "boot/multiboot/info.h"
-#include "boot/multiboot/paging.h"
+#include "boot/x86/multiboot/info.h"
+#include "boot/x86/multiboot/paging.h"
 char image_end[1];
 _Alignas(4096) uint64_t tables[512];
 static uint64_t pml4[512] __attribute__((aligned(4096)));

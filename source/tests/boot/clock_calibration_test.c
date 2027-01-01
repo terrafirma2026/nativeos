@@ -21,7 +21,7 @@ static CpuId cpu_leaf(UINT32 leaf,UINT32 sub){
     default:assert(0);
     }
 }
-#include "boot/clock_calibration.h"
+#include "boot/x86/clock_calibration.h"
 
 static void ports(void){
     UINT8 f[220]={0};

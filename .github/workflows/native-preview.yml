@@ -34,8 +34,8 @@ jobs:
           sudo bash media/debug/deps.sh "$NATIVE_DEBUG_ROOT"
           export NATIVE_DEBUG32_ROOT="$RUNNER_TEMP/alpine-x86"
           sudo bash media/debug/deps.sh "$NATIVE_DEBUG32_ROOT" x86
-          bash boot/pi/deps.sh
-          bash boot/pi/prepare.sh
+          bash boards/raspberry-pi-4/deps.sh
+          bash boards/raspberry-pi-4/prepare.sh
           bash build.sh
           python3 -B -m unittest discover -s media/partition -p test_slots.py
           bash media/check-boot.sh

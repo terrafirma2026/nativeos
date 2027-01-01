@@ -75,7 +75,7 @@ mkfs.fat -F32 -s 1 "$d/fs.img" >/dev/null
 hd="$d/fs.img"
 mmd -i "$hd" ::EFI ::EFI/BOOT ::EFI/OptiPlexLab
 mcopy -i "$hd" "$d/build/native.efi" ::EFI/BOOT/BOOTX64.EFI
-mcopy -i "$hd" source/boot/efi/menu/build/menu.efi ::EFI/OptiPlexLab/
+mcopy -i "$hd" source/boot/x86/efi/menu/build/menu.efi ::EFI/OptiPlexLab/
 if test -f "$s/build/Alpine.bgrx"; then mcopy -i "$hd" "$s/build/Alpine.bgrx" ::EFI/OptiPlexLab/; fi
 mcopy -i "$hd" "$d/build/native.efi" ::EFI/OptiPlexLab/Native.efi
 dd if="$hd" of="$d/hd.img" bs=1M seek=1 conv=notrunc,sparse status=none

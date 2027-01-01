@@ -1,6 +1,6 @@
 // Board-specific reports. Transfers use the same parked file task as SFTP.
 #include "arguments.h"
-#include "../arm64/platform.h"
+#include "../../boot/arm64/platform.h"
 #include "services/reports/format.h"
 #include "network/host.h"
 

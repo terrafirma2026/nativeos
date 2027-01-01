@@ -1,8 +1,8 @@
 # Install NativeOS
 
-The [Pi 4 port](../boot/pi/README.md) shares this image. It offers Live, Debug and a whole-drive installer for microSD or USB. The partition planner below applies to PCs only. The pi4 directory on the ISO includes a host-side card builder and VM launcher.
+The [Pi 4 port](../boards/raspberry-pi-4/README.md) shares this image. It offers Live, Debug and a whole-drive installer for microSD or USB. The partition planner below applies to PCs only. The pi4 directory on the ISO includes a host-side card builder and VM launcher.
 
-BIOS, IA32 UEFI and x64 UEFI use one [Limine boot layout](../boot/multiboot/README.md)
+BIOS, IA32 UEFI and x64 UEFI use one [Limine boot layout](../boot/x86/multiboot/README.md)
 and the same partition planner.
 
 Use the arrow keys and Enter. NativeOS Live starts after five seconds.

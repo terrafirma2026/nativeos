@@ -1,16 +1,16 @@
 # NativeOS source map
 
-[NativeOS.iso](boot/multiboot/README.md) uses Limine on BIOS and UEFI. Its [Multiboot2 entry](boot/multiboot/entry.S) starts the [i686 desktop](boot/multiboot/live32.c) or the [x86-64 desktop](boot/multiboot/live64.h). Both use the same [installed volume binding](boot/multiboot/storage.h). The [PC media builder](media/debug/build.sh) packages both x86 Linux hosts. The [Pi host builder](boot/pi/host.sh) packages the ARM64 tools with the same mode launcher and installer console.
+[NativeOS.iso](boot/x86/multiboot/README.md) uses Limine on BIOS and UEFI. Its [Multiboot2 entry](boot/x86/multiboot/entry.S) starts the [i686 desktop](boot/x86/multiboot/live32.c) or the [x86-64 desktop](boot/x86/multiboot/live64.h). Both use the same [installed volume binding](boot/x86/multiboot/storage.h). The [PC media builder](media/debug/build.sh) packages both x86 Linux hosts. The [Pi host builder](boards/raspberry-pi-4/host.sh) packages the ARM64 tools with the same mode launcher and installer console.
 
-Both PC targets compile the same [storage, USB, audio and network drivers](boot/multiboot/README.md#shared-drivers). The [build script](drivers/build.sh) keeps their object files separate. The [driver engine](drivers/engine.h) probes devices, connects drivers and reports ownership to [Device Manager](ui/adapters/hardware.h).
+Both PC targets compile the same [storage, USB, audio and network drivers](boot/x86/multiboot/README.md#shared-drivers). The [build script](drivers/build.sh) keeps their object files separate. The [driver engine](drivers/engine.h) probes devices, connects drivers and reports ownership to [Device Manager](ui/adapters/hardware.h).
 
-[Pi 4](boot/pi/README.md) boots ARM64 from the same FAT partition as the PC UEFI loaders. It shares the desktop, timer queue, I/O tasks, xHCI and USB device binding with the PC builds. The [single-core desktop adapter](ui/adapters/foreground.h) serves Pi 4 and i686. ARM64 uses its own board discovery and interrupt controller.
+[Pi 4](boards/raspberry-pi-4/README.md) boots ARM64 from the same FAT partition as the PC UEFI loaders. It shares the desktop, timer queue, I/O tasks, xHCI and USB device binding with the PC builds. The [single-core desktop adapter](ui/adapters/foreground.h) serves Pi 4 and i686. ARM64 uses its own board discovery and interrupt controller.
 
 ## Adding a built-in driver
 
 For a USB device on xHCI, implement its interface once in [drivers/usb](drivers/usb). Parse descriptors in [config.h](drivers/usb/host/config.h), bind the selected interface in [driver_bind_usb](drivers/usb/host/bind.h) and handle removal in the shared xHCI path. Use the existing I/O tasks for waits. Test descriptor handling and detach under [tests/usb](tests/usb), then boot each applicable target. No CPU-specific USB registration is needed.
 
-For a new controller, separate device logic from bus discovery, interrupt routing and DMA mapping. A PC discovers PCI functions. The [ARM64 runtime](boot/arm64/README.md) shares device tree decoding across board ports. See the [PCI device record](drivers/pci/device.h), [PC interrupt routing](drivers/usb/xhci/irq.h) and [Pi bridge](boot/pi/io.h). A shared source file builds separately for each CPU. An x64 loadable package cannot run on ARM64 or i686.
+For a new controller, separate device logic from bus discovery, interrupt routing and DMA mapping. A PC discovers PCI functions. The [ARM64 runtime](boot/arm64/README.md) shares device tree decoding across board ports. See the [PCI device record](drivers/pci/device.h), [PC interrupt routing](drivers/usb/xhci/irq.h) and [Pi bridge](boards/raspberry-pi-4/io.h). A shared source file builds separately for each CPU. An x64 loadable package cannot run on ARM64 or i686.
 
 ## Installation and Debug
 
@@ -20,7 +20,7 @@ The [media host](media/debug/init) loads shared Alpine tools plus the selected m
 
 ## x64 startup
 
-1. [Multiboot2](boot/multiboot/live64.h) takes the framebuffer, memory map and modules from Limine. Only the [Dell development build](boot/efi/entry.h) opens UEFI protocols and provides the console `boot` command.
+1. [Multiboot2](boot/x86/multiboot/live64.h) takes the framebuffer, memory map and modules from Limine. Only the [Dell development build](boot/x86/efi/entry.h) opens UEFI protocols and provides the console `boot` command.
 2. [The desktop loop](native.c) paints the first desktop frame, starts storage, sets up the CPUs and enters the network loop.
 3. [Driver startup](drivers/engine.h) brings up USB independently of [Ethernet link detection and DHCP](network/dhcp.h). With no supported NIC, the desktop and local USB service continue offline. With a NIC but no cable, Native waits for a link. Ethernet and Wi-Fi share [DHCP transitions](network/wire.h). Each holds its own address, route and retry deadline.
 4. A matching ACK enables the IP services. The [network engine](network/README.md) serves applications and the Store independently of SSH. The [console](services/console/peers.h) supports one full session and a concurrent read-only SSH connection for `status`, `net`, `irq`, `help` and `exit`. Each connection authenticates separately. After a link loss, reconnect with the same key once the desktop shows an address and port again. Check the file after an interrupted transfer.
@@ -142,7 +142,7 @@ Run `bash check.sh` for input, tree, memory decoding and power confirmation test
 
 On the Dell, [cache initialization](core/memory/cache.h) checks the boot processor's existing identity mappings above 1 MiB. It combines PAT entries with variable MTRRs at each mapping and range boundary using [Intel's memory type rules](https://cdrdv2-public.intel.com/825743/325462-sdm-vol-1-2abcd-3abcd-4.pdf#page=3438). The post-handoff allocator admits writable WB conventional pages. Driver checks require UC mappings for the checked register ranges. Unsupported CPU configurations keep the firmware policy and report it as unverified. Native leaves MTRRs and the original firmware page tables intact.
 
-For the supported Intel graphics aperture, [display setup](boot/display_cache.h) checks the entire page-aligned GOP surface and rejects aliases. It builds private copies of only the affected page tables, splitting large pages to give the framebuffer WC while preserving neighbors and permissions. It selects an existing WC PAT entry or an unused duplicate and verifies the new entry. The mapping switches after firmware handoff and before starting the workers. Each secondary processor sets and checks the same PAT before running jobs. If the checks fail before the switch, the existing mapping stays active. The `mem` command reports the effective types.
+For the supported Intel graphics aperture, [display setup](boot/x86/display_cache.h) checks the entire page-aligned GOP surface and rejects aliases. It builds private copies of only the affected page tables, splitting large pages to give the framebuffer WC while preserving neighbors and permissions. It selects an existing WC PAT entry or an unused duplicate and verifies the new entry. The mapping switches after firmware handoff and before starting the workers. Each secondary processor sets and checks the same PAT before running jobs. If the checks fail before the switch, the existing mapping stays active. The `mem` command reports the effective types.
 
 The [line allocator](core/memory/lines.h) gives controller-lifetime USB tables separate 64-byte spans in one DMA32 page. Large scratchpad arrays can use a separate page. Event rings and per-device allocations retain page granularity. Each secondary processor publishes a single aligned 64-byte reply. The FIR history occupies a separate private line.
 

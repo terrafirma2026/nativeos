@@ -1,7 +1,7 @@
 enum { recovery=0 };
 #include "../windows.h"
 #define DISPLAY_OP_LIMIT 1024
-#include "../../../display/chooser.h"
+#include "../../../../display/chooser.h"
 
 static EFI_STATUS native(void){
     EFI_LOADED_IMAGE *li=NULL;

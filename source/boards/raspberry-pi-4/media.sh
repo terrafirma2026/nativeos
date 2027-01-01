@@ -25,7 +25,7 @@ if (( $# )); then
     done
     sed -i 's/^kernel=menu.bin$/kernel=kernel8.img/' "$tmp/boot/config.txt"
 else
-    source boot/pi/bootfs.sh
+    source boards/raspberry-pi-4/bootfs.sh
     pi_boot_tree "$tmp/boot" "$out"
 fi
 echo native.workspace=sd >"$tmp/boot/cmdline.txt"

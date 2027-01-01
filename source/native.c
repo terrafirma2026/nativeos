@@ -28,7 +28,7 @@ static const char *nx_reason;
 static char nx_output[NX_OUTPUT_SIZE];
 #include "ui/panel.h"
 #ifdef NATIVE_MULTIBOOT
-#include "boot/multiboot/info.h"
+#include "boot/x86/multiboot/info.h"
 #endif
 
 static void stop(const char *why) __attribute__((noreturn));
@@ -74,7 +74,7 @@ static const char *settings_warning;
 #include "platform/acpi_tables.h"
 #include "platform/reset.h"
 #ifndef NATIVE_MULTIBOOT
-#include "boot/efi/bootvars.h"
+#include "boot/x86/efi/bootvars.h"
 #endif
 #include "platform/iommu.h"
 #include "platform/remap.h"
@@ -115,7 +115,7 @@ void native_release(void *p){pages_put((UINTN)p);}
 #include "drivers/bind.h"
 #include "ui/adapters/native.h"
 #include "ui/adapters/usb.h"
-#include "boot/display_cache.h"
+#include "boot/x86/display_cache.h"
 #include "core/memory/large.h"
 #include "drivers/gpu/driver.h"
 #include "drivers/gpu/virtio.h"
@@ -188,9 +188,9 @@ static void run(void){
         engine_wait(deadline,nic_key&&!net.starting);
     }
 }
-#include "boot/start.h"
+#include "boot/x86/start.h"
 #ifdef NATIVE_MULTIBOOT
-#include "boot/multiboot/live64.h"
+#include "boot/x86/multiboot/live64.h"
 #else
-#include "boot/efi/entry.h"
+#include "boot/x86/efi/entry.h"
 #endif

@@ -1,7 +1,7 @@
-#include "../arm64/platform.h"
+#include "../../boot/arm64/platform.h"
 #include "dma.h"
 #include "tree.h"
-#include "../arm64/start.h"
+#include "../../boot/arm64/start.h"
 unsigned pi_controller;
 static PiDevices hw;
 #include "workers.h"

@@ -8,9 +8,10 @@ if [[ -f "$wall" && $(stat -c %s "$wall") != 8294400 ]]; then
     echo "Expected a 1920x1080 BGRX wallpaper" >&2
     exit 1
 fi
-cp boot/multiboot/README.md "$iso/README.TXT"
+cp boot/x86/multiboot/README.md "$iso/README.TXT"
+pi4=boards/raspberry-pi-4
 mkdir "$iso/pi4"
-cp boot/pi/{README.md,media.sh,pi4.py} "$iso/pi4/"
+cp "$pi4"/{README.md,media.sh,pi4.py} "$iso/pi4/"
 cp media/README.md "$iso/UEFI-GUIDE.TXT"
 cp media/updates.md "$iso/updates.md"
 mkdir "$iso/partition"
@@ -32,7 +33,7 @@ cp "$loader"/{LICENSE,3RDPARTY.md} "$iso/boot/limine/"
 cp "$loader"/BOOT{IA32,X64}.EFI "$iso/EFI/BOOT/"
 cp "$out"/native-{ia-32,x86-64}.elf packages/seed/native.cat "$iso/boot/"
 conf="$iso/boot/limine/limine.conf"
-cp boot/multiboot/limine.conf "$conf"
+cp boot/x86/multiboot/limine.conf "$conf"
 if [[ -f "$wall" ]]; then
     cp "$wall" "$iso/boot/Alpine.bgrx"
     printf '    module_path: boot():/boot/Alpine.bgrx\n    module_string: wall\n' >> "$conf"
@@ -56,15 +57,15 @@ fi
 # One FAT partition serves El Torito, USB UEFI and Pi firmware.
 arm="$NATIVE_DEBUG_ROOT/tmp/pi-apks"
 ub="${PI_TOOLS:-$HOME/.cache/nativeos/pi-tools}/ubsrc"
-[[ -x "$ub/tools/mkimage" && -s "$arm/boot/vmlinuz-rpi" ]] || { echo 'Run bash boot/pi/prepare.sh first.' >&2; exit 1; }
-source boot/pi/bootfs.sh
+[[ -x "$ub/tools/mkimage" && -s "$arm/boot/vmlinuz-rpi" ]] || { echo "Run bash $pi4/prepare.sh first." >&2; exit 1; }
+source "$pi4"/bootfs.sh
 pi_boot_tree "$tmp/pi-boot" "$out/pi"
-bash boot/pi/host.sh "$arm" "$out/pi" "$tmp/pi-boot"
-"$ub/tools/mkimage" -A arm64 -T script -C none -n NativeOS -d boot/pi/menu.cmd "$tmp/native.scr" >/dev/null
+bash "$pi4"/host.sh "$arm" "$out/pi" "$tmp/pi-boot"
+"$ub/tools/mkimage" -A arm64 -T script -C none -n NativeOS -d "$pi4"/menu.cmd "$tmp/native.scr" >/dev/null
 cp "$ub/u-boot.bin" "$tmp/menu.bin"
-sed 's/^kernel=kernel8.img$/kernel=menu.bin/' boot/pi/config.txt >"$tmp/config.txt"
+sed 's/^kernel=kernel8.img$/kernel=menu.bin/' "$pi4"/config.txt >"$tmp/config.txt"
 mkdir "$iso/licenses/pi4"
-cp "$ub/COPYING" "$ub/.config" boot/pi/{host.sh,prepare.sh,menu.cmd} "$iso/licenses/pi4/"
+cp "$ub/COPYING" "$ub/.config" "$pi4"/{host.sh,prepare.sh,menu.cmd} "$iso/licenses/pi4/"
 awk '/^P:/{name=substr($0,3)} /^V:/{print name "-" substr($0,3)}' "$arm/lib/apk/db/installed" >"$iso/licenses/pi4/alpine-packages.txt"
 mkfs.fat -C --invariant -F32 -s 1 "$iso/esp.img" 73728 >/dev/null
 mcopy -si "$iso/esp.img" "$iso/EFI" ::/

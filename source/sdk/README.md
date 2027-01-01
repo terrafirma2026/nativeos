@@ -100,7 +100,7 @@ The desktop verifies the signed catalogue after storage starts and keeps local a
 
 ### Phase 7 · Live or installed
 
-[NativeOS Live](../boot/multiboot/README.md) starts offline with a RAM workspace. In Live mode the taskbar displays **Live / RAM** and Computer reports RAM for the workspace. App installs last until power off. The [drive planner](../media/partition/install.py) can create a dedicated partition from free space on an NVMe or SATA drive, prepare a blank drive, or shrink an eligible FAT32 data partition. Every save needs explicit confirmation. The [shared media host](../media/partition/README.md) handles NTFS and ext4 in the same installation session. The original Dell boot policy remains separate.
+[NativeOS Live](../boot/x86/multiboot/README.md) starts offline with a RAM workspace. In Live mode the taskbar displays **Live / RAM** and Computer reports RAM for the workspace. App installs last until power off. The [drive planner](../media/partition/install.py) can create a dedicated partition from free space on an NVMe or SATA drive, prepare a blank drive, or shrink an eligible FAT32 data partition. Every save needs explicit confirmation. The [shared media host](../media/partition/README.md) handles NTFS and ext4 in the same installation session. The original Dell boot policy remains separate.
 
 ### Phase 8 · Native development
 

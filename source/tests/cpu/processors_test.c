@@ -1,7 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <efi.h>
-#include "boot/efi/processors.h"
+#include "boot/x86/efi/processors.h"
 
 static EFI_PROCESSOR_INFORMATION info[CPU_LIMIT+2];
 static UINTN total,enabled,boot;

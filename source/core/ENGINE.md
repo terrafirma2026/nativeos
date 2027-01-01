@@ -310,7 +310,7 @@ are FIFO. Periodic users skip missed periods or explicitly choose a new interval
 ## Startup and idle
 
 Native uses the [CPUID.15H clock ratio](https://cdrdv2-public.intel.com/874240/325462-090-sdm-vol-1-2abcd-3abcd-4.pdf#page=497)
-when the CPU also reports a valid crystal frequency. Otherwise [calibration](../boot/clock_calibration.h)
+when the CPU also reports a valid crystal frequency. Otherwise [calibration](../boot/x86/clock_calibration.h)
 uses the ACPI PM timer on the x64 Limine path. The Dell development build
 can also use EFI timestamps and a firmware timeout while loading resources.
 After handoff, APIC calibration overlaps device discovery and the first frame.
@@ -624,7 +624,7 @@ Paths are relative to `source`.
 | Worker DMA, local IRQ, admission and retirement | `core/owner.h`, `core/cpu/port.h`, `drivers/storage/nvme/reader.h`, `drivers/storage/nvme/owners.h` | `tests/cpu/port_test.c`, `tests/cpu/owner_test.c`, `tests/storage/nvme_setup_test.c`, `tests/vm/owner.h` |
 | Channel batches, late retirement and DMA32 memory | `core/dma.h`, `core/memory/dma_pages.h` | `tests/core/channel_test.c`, `tests/memory/dma_pages_test.c` |
 | Deadline fold, completion and quarantine | `core/engine.h`, `core/io.h`, `core/dma.h`, `drivers/storage/nvme/storage.h` | `tests/core/io_test.c` |
-| Call suspension and stack lifetime | `core/continuation.h`, `core/reactor.h`, `boot/stack.S` | `tests/vm/boot.h`, `services/console/check-dual.sh` |
+| Call suspension and stack lifetime | `core/continuation.h`, `core/reactor.h`, `boot/x86/stack.S` | `tests/vm/boot.h`, `services/console/check-dual.sh` |
 | IRQ delivery and independent device progress | `core/interrupts/irq.S`, `core/devices.h`, `core/dispatch.h` | `tests/vm/boot.h`, `services/console/check.sh` |
 | Input during storage waits | `ui/input/progress.h`, `ui/desktop/shell.h` | `tests/ui/progress_test.c`, `tests/vm/boot.h` |
 | TCP wake and file batching | `drivers/network/ethernet/events.h`, `network/transport.c` | `tests/network/ring_test.c`, `services/console/check-dual.sh` |

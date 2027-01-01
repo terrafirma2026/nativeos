@@ -4,7 +4,7 @@ trap 'if [ -n "${srv:-}" ]; then kill "$srv" 2>/dev/null || true; fi; rm -rf -- 
 (cd ../.. && bash version.sh "$tmp")
 bash ../../filesystem/ntfs/build.sh "$tmp/nt.o"
 bash ../../network/build.sh "$tmp"
-gcc -Wl,--gc-sections -I"$tmp" -Wall -O2 "$@" "${fixture_source:-tun.c}" ../../boot/stack.S "$tmp/nt.o" ../../filesystem/workspace.c ../../filesystem/fatfs/ff.c "$tmp/libnetwork.a" -o "$tmp/server"
+gcc -Wl,--gc-sections -I"$tmp" -Wall -O2 "$@" "${fixture_source:-tun.c}" ../../boot/x86/stack.S "$tmp/nt.o" ../../filesystem/workspace.c ../../filesystem/fatfs/ff.c "$tmp/libnetwork.a" -o "$tmp/server"
 cd "$tmp"
 for key in host good other; do ssh-keygen -q -t ed25519 -f "$key" -N ''; done
 python3 - <<'PY'

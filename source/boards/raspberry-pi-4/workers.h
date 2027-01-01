@@ -28,4 +28,4 @@ static inline int worker_wake(void){
     write32(hw.cpu+16,ack);
     return (ack&1023)==1;
 }
-#include "../arm64/workers.h"
+#include "../../boot/arm64/workers.h"

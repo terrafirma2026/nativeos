@@ -1,5 +1,5 @@
 # Sourced by build.sh after building the shared x86-64 objects.
-mb=boot/multiboot
+mb=boot/x86/multiboot
 common=(-DNATIVE_MULTIBOOT -ffreestanding -fno-pie -fno-stack-protector -ffunction-sections -fdata-sections)
 gcc -m64 -c "$mb/entry.S" -o "$D/start64.o"
 gcc "${native_flags[@]}" "${platform[@]}" "${common[@]}" \

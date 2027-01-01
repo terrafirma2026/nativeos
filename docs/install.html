@@ -47,7 +47,7 @@
 <a class="arm" href="#pi4">Raspberry Pi 4</a>
 </div>
 <div class="pi-steps">
-<p class="notice"><strong>Experimental · Pi 4 Model B</strong><br>Live, Debug and Install have run in QEMU. Physical boot and USB input still need a board test. Keep a <a href="https://github.com/terrafirma2026/nativeos/tree/main/source/boot/pi#board-bring-up">serial console</a> available for first boot.</p>
+<p class="notice"><strong>Experimental · Pi 4 Model B</strong><br>Live, Debug and Install have run in QEMU. Physical boot and USB input still need a board test. Keep a <a href="https://github.com/terrafirma2026/nativeos/tree/main/source/boards/raspberry-pi-4#board-bring-up">serial console</a> available for first boot.</p>
 <section class="page"><div>
 <p class="eyebrow">01 &nbsp; / &nbsp; Startup</p><h2>Prepare the boot drive.</h2>
 <p>Back up both drives. Write the ISO as a <strong>raw image</strong> to a spare microSD card or USB drive. This erases the boot drive. Copying the ISO as a file won’t boot the Pi.</p>
@@ -59,7 +59,7 @@
 <p>Press <kbd>f</kbd> to dedicate the drive. Press <kbd>a</kbd> to use all available space or enter a workspace size of at least 128 MiB. The Pi reserves 1 MiB for alignment and 64 MiB for boot. A custom size leaves any remainder unallocated.</p>
 <p><strong>Installation erases the entire selected drive.</strong> Check its name, size and connection before typing <kbd>ERASE</kbd>. The last letter starts the write. Press <kbd>Esc</kbd> to cancel before confirming.</p>
 <p>When you see “Pi installation complete”, remove the Live drive and press <kbd>r</kbd> to restart. NativeOS boots from the installed drive with your workspace ready.</p>
-</div><figure><a href="assets/boot/pi4-install.png?v=30"><img class="terminal" src="assets/boot/pi4-install.png?v=30" width="800" height="480" alt="Pi installer in QEMU showing the USB erase warning and completed installation"></a><figcaption>The destination needs at least 256 MiB and 512-byte logical sectors. USB drives must be under 2 TiB and support <a href="https://github.com/terrafirma2026/nativeos/tree/main/source/boot/pi#use-the-universal-iso">bulk-only transport</a> on xHCI.</figcaption></figure></section>
+</div><figure><a href="assets/boot/pi4-install.png?v=30"><img class="terminal" src="assets/boot/pi4-install.png?v=30" width="800" height="480" alt="Pi installer in QEMU showing the USB erase warning and completed installation"></a><figcaption>The destination needs at least 256 MiB and 512-byte logical sectors. USB drives must be under 2 TiB and support <a href="https://github.com/terrafirma2026/nativeos/tree/main/source/boards/raspberry-pi-4#use-the-universal-iso">bulk-only transport</a> on xHCI.</figcaption></figure></section>
 </div>
 <div class="pc-steps">
 <p class="notice"><strong>Before you start</strong><br>Back up your files and recovery keys. Keep power connected. UEFI requires Secure Boot off. You can also <a href="https://github.com/terrafirma2026/nativeos/blob/main/GUIDE.md#try-the-desktop-in-qemu">try NativeOS in QEMU</a> without changing firmware settings.</p>

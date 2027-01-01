@@ -32,7 +32,7 @@ native_flags=("${freestanding[@]}" -fno-stack-protector -O3 -Wall -Wextra -Werro
 for unit in worker simd; do
   gcc "${native_flags[@]}" -c "core/cpu/$unit.c" -o "$D/$unit.o"
 done
-for unit in core/cpu/speed core/interrupts/irq boot/stack; do
+for unit in core/cpu/speed core/interrupts/irq boot/x86/stack; do
   gcc -c "$unit.S" -o "$D/${unit##*/}.o"
 done
 name=native
@@ -40,8 +40,8 @@ platform=("${profile[@]}" -I. -I"$D" -I"$I" -I"$I/x86_64" -DGNU_EFI_USE_MS_ABI -
           -fno-stack-check -maccumulate-outgoing-args -fdata-sections)
 libs=("${driver_objects[@]}" "$D/runtime.o" "$D/stack.o" "$D/speed.o" "$D/worker.o" "$D/simd.o" "$D/irq.o" "$D/libnetwork.a" "$D/radio64.o" "$D/digest.o" "$D/https.o" "$D/libbearssl.a")
 if (($#==0)); then
-    BUILD_DIR="$D" bash boot/pi/build.sh
-    source boot/multiboot/build.sh
+    BUILD_DIR="$D" bash boards/raspberry-pi-4/build.sh
+    source boot/x86/multiboot/build.sh
     BUILD_DIR="$D" bash media/pack.sh --pack-only
     exit 0
 fi

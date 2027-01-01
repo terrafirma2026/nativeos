@@ -17,7 +17,7 @@ static int firmware_enter(void){
     return 1;
 }
 static void firmware_leave(int irq){assert(inside&&irq);inside=0;}
-#include "boot/efi/bootvars.h"
+#include "boot/x86/efi/bootvars.h"
 
 static void checkpoint(void *owner){
     assert(!inside&&owner==&boot_global&&calls==turns+1);

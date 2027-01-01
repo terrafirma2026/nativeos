@@ -1,4 +1,4 @@
-#include "../arm64/tree.h"
+#include "../../boot/arm64/tree.h"
 #include "layout.h"
 typedef struct {
     uintptr_t mbox,uart,gic,cpu,sd,pm,usb,genet,avs,gpio,rng,i2c,spi;

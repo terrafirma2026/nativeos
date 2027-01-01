@@ -2,7 +2,7 @@
 
 NativeOS is a bare-metal desktop for **32-bit and 64-bit x86 PCs** with experimental **Raspberry Pi 4** support. PCs boot through BIOS or UEFI. After the bootloader hands over control, NativeOS runs its own drivers, event loop and window system directly on the hardware.
 
-[Desktop tour](https://terrafirma2026.github.io/nativeos/#desktop) · [Installation guide](https://terrafirma2026.github.io/nativeos/install.html) · [Source map](source/README.md) · [Drivers](source/drivers/README.md) · [Experimental Pi 4 port](source/boot/pi/) · [Roadmap](source/sdk/README.md#stage-checklist)
+[Desktop tour](https://terrafirma2026.github.io/nativeos/#desktop) · [Installation guide](https://terrafirma2026.github.io/nativeos/install.html) · [Source map](source/README.md) · [Drivers](source/drivers/README.md) · [Experimental Pi 4 port](source/boards/raspberry-pi-4/) · [Roadmap](source/sdk/README.md#stage-checklist)
 
 <p align="center">
   <a href="docs/assets/task-manager.webp"><img src="docs/assets/task-manager.webp" width="560" alt="NativeOS desktop with Task Manager showing open apps and CPU use"></a>
@@ -40,6 +40,6 @@ Back up your files and recovery keys before changing partitions.
 
 Press the **Windows key** for Start, **F8** for Computer, **F7** for Notepad or **Ctrl+Shift+Esc** for Task Manager. Both PC builds support PS/2 and xHCI USB keyboards and mice.
 
-The **i686** desktop runs on one core. Both PC builds share USB storage, audio and network drivers. SSH, SFTP, TinyCC and loadable x64 drivers require x86-64. See the [hardware requirements](source/boot/multiboot/README.md#hardware-and-input) before installing.
+The **i686** desktop runs on one core. Both PC builds share USB storage, audio and network drivers. SSH, SFTP, TinyCC and loadable x64 drivers require x86-64. See the [hardware requirements](source/boot/x86/multiboot/README.md#hardware-and-input) before installing.
 
 On **x86-64**, you can [write and run C in Notepad](source/dev/README.md#a-window-in-c) and [assign jobs to worker cores](source/core/ENGINE.md).

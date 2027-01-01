@@ -3,7 +3,7 @@
 #include <string.h>
 #include <efi.h>
 #include <efilib.h>
-#include "boot/efi/provision.h"
+#include "boot/x86/efi/provision.h"
 
 static EFI_FILE_PROTOCOL root,file;
 static EFI_FILE_INFO info;
