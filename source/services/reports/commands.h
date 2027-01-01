@@ -48,6 +48,11 @@ unsigned lab_board_command(const char *s,size_t n,int local){
 #if defined(NATIVE_X64_HOST) && !defined(NATIVE_PORTABLE)
         {71,0,"desktop bench"},
         {72,0,"cycles"},
+#ifdef NATIVE_INT8
+        {83,0,"int8"},{84,0,"int8 1"},{85,0,"int8 2"},{86,0,"int8 3"},
+        {87,0,"int8 12"},{88,0,"int8 123"},{89,0,"int8 soak"},{90,0,"int8 post"},
+        {91,0,"int8 log 1"},{92,0,"int8 log 2"},{93,0,"int8 log 3"},
+#endif
 #ifdef NATIVE_TRACE
         {79,0,"trace start"},
         {80,0,"trace cycles"},

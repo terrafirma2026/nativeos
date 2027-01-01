@@ -187,6 +187,10 @@ int lab_core_reply(unsigned id,unsigned op,int brief,uint64_t *ticket,unsigned c
         ENDL();return -(int)r->n;
     }
     SAY("APIC ");DEC(v[1]);SAY(" | ");
+#ifdef NATIVE_INT8
+    if(v[2]==JOB_INT8)SAY("INT8");
+    else
+#endif
     SAY(!id?"console":v[2]==1?"xorshift":v[2]==2?"FIR filter":v[2]==3?"benchmark":"idle");
     SAY(" | ");DEC(v[0]);SAY("% load\r\n");
     if(!brief&&v[3]&&v[8]){

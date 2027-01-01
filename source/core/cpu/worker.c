@@ -5,6 +5,9 @@
 #ifndef WORKER_TEST
 #include "../timers/ordered.h"
 #endif
+#ifdef NATIVE_INT8
+#include "int8_job.h"
+#endif
 
 // The generator and the filter share eight lanes. Keep all four history
 // samples and mask each new input to 16 bits before the first tap.
@@ -110,6 +113,13 @@ unsigned worker_step(uint8_t *page){
             queue_cancel(&local->queue,&local->stop);
             worker_arm(page,local,ordered_time());
         }
+#ifdef NATIVE_INT8
+        if(mode==JOB_INT8){
+            w->active=mode;
+            w->started=i8_run(page)->entered=ordered_time();
+            w->elapsed=w->last=w->samples=w->worst=0;
+        }else
+#endif
         if(mode>=JOB_PRNG&&mode<=JOB_BENCH){
             w->active=w->last=mode;
             w->samples=w->worst=w->elapsed=w->index=0;
@@ -132,6 +142,11 @@ unsigned worker_step(uint8_t *page){
     int pending=0;
     if(w->active){
         uint64_t prev=w->elapsed;
+#ifdef NATIVE_INT8
+        if(w->active==JOB_INT8){
+            if(!i8_step(i8_run(page)))w->active=0;
+        }else
+#endif
         process(w,local,(const Simd *)(page+JOB_SIMD));
         w->elapsed=ordered_time()-w->started;
         w->busy+=w->elapsed-prev;

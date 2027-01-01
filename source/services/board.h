@@ -101,6 +101,9 @@ static void cycle_report(Report *r);
 #include "reports/io_test.h"
 #include "reports/copy_bench.h"
 #include "reports/simd_report.h"
+#ifdef NATIVE_INT8
+#include "reports/int8.h"
+#endif
 void lab_board_cancel(unsigned code){
     extern void ws_audit_cancel(void);
     if(code==52)io_test_cancel();
@@ -109,6 +112,9 @@ void lab_board_cancel(unsigned code){
 static int module_check(Report *r);
 __attribute__((cold)) int lab_board(unsigned code,unsigned char *dst,unsigned cap){
     Report out={dst,0,cap},*r=&out;
+#ifdef NATIVE_INT8
+    if(code>=83&&code<=93)return int8_report(r,code);
+#endif
     if(code>=55&&code<=67){
         int rc=dma_report(r,code-55);
         if(code!=55||rc<=0)return rc;

@@ -10,6 +10,11 @@ case "$#:${1:-}" in
   *) echo "Usage: bash build.sh [--dell-debug]" >&2; exit 2 ;;
 esac
 trace=()
+bench=()
+if [[ ${NATIVE_INT8:-0} == 1 ]]; then
+    [[ $# == 1 ]] || { echo "INT8 benchmarking requires --dell-debug" >&2; exit 2; }
+    bench=(-DNATIVE_INT8=1)
+fi
 if [[ ${NATIVE_TRACE:-0} == 1 ]]; then
     [[ $# == 1 ]] || { echo "Tracing requires --dell-debug" >&2; exit 2; }
     trace=(-DNATIVE_TRACE=1)
@@ -33,7 +38,7 @@ freestanding=(-mno-red-zone -fpic -ffreestanding)
 source drivers/build.sh
 build_drivers x86_64 "$D/drivers64" "${profile[@]}" "${freestanding[@]}" -O2
 gcc "${freestanding[@]}" "${profile[@]}" -O2 -c core/runtime.c -o "$D/runtime.o"
-native_flags=("${freestanding[@]}" -fno-stack-protector -O3 -Wall -Wextra -Werror)
+native_flags=("${freestanding[@]}" "${bench[@]}" -fno-stack-protector -O3 -Wall -Wextra -Werror)
 for unit in worker simd; do
   gcc "${native_flags[@]}" -c "core/cpu/$unit.c" -o "$D/$unit.o"
 done

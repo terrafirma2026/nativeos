@@ -571,6 +571,40 @@ It converts the 1, 10 and 100 microsecond thresholds to ticks independently
 at the start of each window. The 100 microsecond threshold matches the period
 even when the clock has a fractional number of ticks per microsecond.
 
+### Optional x64 INT8 benchmark
+
+From `source`, build with `NATIVE_INT8=1 bash build.sh --dell-debug`.
+Use the operator SSH console. Core 0 handles the system throughout.
+Choose idle AVX2 workers. Ordinary builds omit the benchmark and its storage.
+
+| Command | Effect |
+|---|---|
+| `int8 1`, `int8 2`, `int8 3`, `int8 12`, `int8 123` | Run the selected workers in parallel for eight one-second windows after one second of setup. |
+| `int8` | Read the last sweep when all workers finish. Check for zero errors and eight complete windows. |
+| `int8 soak` | Run packed 6×16 GEMM on workers 1–3 for 60 seconds. |
+| `int8 log 1`, `int8 log 2`, `int8 log 3` | Read the named worker’s one-second samples after the sustained test. |
+| `int8 post` | Dispatch three empty jobs. Repeat to read the previous launch in TSC ticks from one common post. |
+
+Use `core N stop` to cancel a worker. Discard incomplete runs. Scratch
+pages are reclaimed after the workers finish, even if the console disconnects.
+Each sweep needs 32 MiB of contiguous RAM per worker. The sustained test
+needs only the matrices. Every worker checks both tile shapes and the
+register and dot kernels against scalar C before measurement.
+
+Phases 0–7 measure register arithmetic, signed byte dot products over
+16 KiB, 128 KiB, 1 MiB and 32 MiB, prepacked 4×16 and 6×16 GEMM, then
+6×16 GEMM including both input packing passes. Matrices use M=120,
+N=96 and K=256. Each worker computes independent products with signed
+INT8 inputs and INT32 outputs. One MAC counts as two operations.
+
+For each phase, divide the sum of MACs by the elapsed seconds from
+the earliest start to the latest end. Divide by 10⁹ for GMAC/s or
+multiply by 2 × 10⁻¹² for TOPS. Start and end are TSC ticks. APERF
+is a cycle delta. Divide it by the worker’s own elapsed seconds for
+effective Hz. The last column is the hexadecimal thermal status sample.
+Zero APERF and thermal fields indicate unavailable counters on unsupported
+machines. All times include worker scheduling and interrupt overhead.
+
 ### Optional x64 path tracing
 
 Build with `NATIVE_TRACE=1 bash build.sh --dell-debug` from `source`.

@@ -30,6 +30,7 @@
 #define AP_TIMER_COUNT   0x288
 #define AP_QUEUE_IRQ     0x28c
 #define AP_QUEUE_REQ     0x290
+#define AP_INT8          0x298
 #define JOB_SIMD         0x2c0
 #define AP_ACK           0x300
 #define AP_RATIO         0x304
