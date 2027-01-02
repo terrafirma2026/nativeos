@@ -18,11 +18,16 @@ static ExternalUsb *xu_owner(UsbDevicePort *p){
     return (ExternalUsb *)((uint8_t *)p - offsetof(ExternalUsb,f));
 }
 static unsigned xu_send(ExternalUsb *x,unsigned op,unsigned ep,const uint8_t *data,unsigned n){
-    if(n>XU_FRAME-XU_BODY)return 0;
+    unsigned prefix=op==XU_CONNECT?18:0;
+    if(n>XU_FRAME-XU_BODY-prefix)return 0;
+    UsbJob *j=usb_class_prepare(x->usb.bound,1,XU_BODY+prefix+n,1);
+    if(!j)return 0;
     if(!++x->seq)++x->seq;
-    uint8_t msg[XU_FRAME]={op,ep,x->seq,n};
-    if(n)memcpy(msg+XU_BODY,data,n);
-    return usb_class_submit(x->usb.bound,1,n+XU_BODY,1,msg)?x->seq:0;
+    uint8_t *msg=j->request.data;
+    msg[XU_OP]=op;msg[XU_EP]=ep;msg[XU_ID]=x->seq;msg[XU_LEN]=prefix+n;
+    if(prefix)memcpy(msg+XU_BODY,x->f.profile.device,18);
+    if(n)memcpy(msg+XU_BODY+prefix,data,n);
+    return usb_class_commit(j)?x->seq:0;
 }
 static int xu_command(ExternalUsb *x,unsigned op,const uint8_t *data,unsigned n){
     if(x->waiting)return 0;
@@ -33,27 +38,16 @@ static int xu_command(ExternalUsb *x,unsigned op,const uint8_t *data,unsigned n)
 static int xu_configure(UsbDevicePort *p,const UsbDeviceProfile *profile){
     ExternalUsb *x=xu_owner(p);
     uint16_t need[32]={0};
-    if(x->waiting||p->connected||!profile||profile->count!=1||profile->control||
-       !usb_requirements(&p->caps,profile,need)||profile->full->size>XU_FRAME-XU_BODY-18)return 0;
-    unsigned bytes=usb_arena_bytes(need);
-    if(bytes&&(!profile->arena||((uintptr_t)profile->arena&63)||bytes>profile->bytes))return 0;
-    // v1 carries one fixed full-speed configuration.
-    const uint8_t *cfg=profile->full->data;
-    for(unsigned i=9;i<profile->full->size;i+=cfg[i])
-        if(cfg[i+1]==4&&cfg[i+3])return 0;
+    if(x->waiting||p->connected||!usb_requirements(&p->caps,profile,need)||profile->control)return 0;
     usb_bind_profile(&x->f,profile,need);
     return 1;
 }
 static int xu_connect(UsbDevicePort *p,int on){
     ExternalUsb *x=xu_owner(p);
     const UsbDeviceProfile *v=&x->f.profile;
-    if(!v->device||!!on==!!p->connected||x->waiting)return 0;
+    if(!v->device||!!on==!!p->connected)return 0;
     if(!on)return xu_command(x,XU_DISCONNECT,0,0);
-    uint8_t data[XU_FRAME-XU_BODY];
-    if(v->full->size>sizeof data-18)return 0;
-    memcpy(data,v->device,18);
-    memcpy(data+18,v->full->data,v->full->size);
-    return xu_command(x,XU_CONNECT,data,18+v->full->size);
+    return xu_command(x,XU_CONNECT,v->full->data,v->full->size);
 }
 static const UsbDeviceEndpoint *xu_endpoint(UsbDevicePort *p,unsigned a){
     if(!p->configured||!usb_valid_ep(a))return 0;
@@ -91,17 +85,13 @@ static int xu_halt(UsbDevicePort *p,unsigned a,int on){
 }
 static unsigned xu_frame(UsbDevicePort *p){return xu_owner(p)->frame;}
 static void xu_finish(ExternalUsb *x,unsigned i,enum UsbDeviceEvent status,unsigned n){
-    UsbFunction *f=&x->f;
-    f->ep[i].busy=0;x->request[i]=0;
-    if(f->queue[i].head){
-        usb_queue_retire(&f->returns,f->queue+i,status,n);
-        usb_dispatch(&f->returns);
-    }else usb_notify(f,status,usb_address(i),n);
+    x->request[i]=0;
+    usb_device_retire(&x->f,i,status,n);
+    usb_dispatch(&x->f.returns);
 }
 static void xu_down(ExternalUsb *x){
     UsbDevicePort *p=&x->f.port;
     p->connected=p->configured=0;
-    if(p->generation)usb_device_renew(p);
     for(unsigned i=0;i<32;i++){
         if(x->request[i])xu_finish(x,i,USB_DEV_CANCELLED,0);
         x->cancel[i]=0;
@@ -124,6 +114,9 @@ static int xu_response(ExternalUsb *x,const uint8_t *msg,unsigned size){
             return 1;
         }
         if(id!=x->request[i]||n<2)return 0;
+        // Once CANCEL is queued, its ACK or detach owns the sole return.
+        // A crossing transfer ACK must never start the next relay leg.
+        if(x->cancel[i])return 1;
         x->frame=usb_word(v)&2047;v+=2;n-=2;
         if(a&128){
             if(n)return 0;
@@ -143,7 +136,8 @@ static int xu_response(ExternalUsb *x,const uint8_t *msg,unsigned size){
         if(n!=10||memcmp(v,"XUDC",4)||v[4]!=XU_VERSION||!(v[5]&12)||(v[5]&~12)||
            !(usb_word(v+6)|usb_word(v+8))||((v[6]|v[8])&1))return 0;
         *p=(UsbDevicePort){.caps={.in=usb_word(v+6),.out=usb_word(v+8),.types=v[5],
-            .max_bytes=XU_PACKET,.max_packets=1,.transactions=1,.max_control=64},
+            .max_bytes=XU_PACKET,.max_packets=1,.transactions=1,.max_control=64,
+            .fixed_config=1,.max_config=XU_FRAME-XU_BODY-18},
             .configure=xu_configure,.connect=xu_connect,.endpoint=xu_endpoint,.submit=xu_submit,
             .enqueue=xu_enqueue,.cancel=xu_cancel,.halt=xu_halt,.frame=xu_frame};
         return usb_device_register(p);

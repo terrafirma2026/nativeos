@@ -38,6 +38,19 @@ static inline void usb_notify(UsbFunction *f,enum UsbDeviceEvent e,unsigned k,un
     if((e==USB_DEV_RESET||e==USB_DEV_DETACH)&&f->port.generation)usb_device_renew(&f->port);
     if(f->profile.event)f->profile.event(f->profile.context,e,k,v);
 }
+// Direct transfers notify the profile immediately. Queued transfers return
+// through the foreground dispatcher. Only the controller can arm the next one.
+static inline int usb_device_retire(UsbFunction *f,unsigned i,enum UsbDeviceEvent result,unsigned bytes){
+    UsbQueue *q=&f->queue[i];
+    if(!q->head){
+        f->ep[i].busy=0;
+        usb_notify(f,result,usb_address(i),bytes);
+        return 0;
+    }
+    usb_queue_retire(&f->returns,q,result,bytes);
+    f->ep[i].busy=q->head!=NULL;
+    return f->ep[i].busy;
+}
 // USB 2.0 remote resume requires host permission and five ms of idle.
 static inline int usb_can_resume(const UsbDevicePort *p,uint64_t elapsed,uint64_t hz){
     return p->connected&&p->suspended&&p->wakeup&&elapsed>=(hz+199)/200;
@@ -58,6 +71,7 @@ static inline int usb_device_accept(UsbFunction *f,unsigned i,UsbTransfer *r,uns
 // Interfaces may share an address only across alternate settings of the same interface.
 static int usb_tree(const UsbDeviceCaps *c,UsbDescriptor tree,unsigned speed,uint16_t *need){
     const uint8_t *p=tree.data;
+    if(c->max_config&&tree.size>c->max_config)return 0;
     if(!usb_config_header(p,tree.size)||p[4]>16||((p[7]&32)&&(speed==4||!c->remote_wake)))return 0;
     const uint8_t *end=p+tree.size;
     unsigned available=(unsigned)c->out<<16|c->in;
@@ -69,6 +83,7 @@ static int usb_tree(const UsbDeviceCaps *c,UsbDescriptor tree,unsigned speed,uin
         if(p[1]==4){
             if(p[0]<9||left||p[2]>=interfaces||p[3]>=32)return 0;
             iface=p[2];alt=p[3];left=p[4];seen=0;
+            if(alt&&c->fixed_config)return 0;
             if(alts[iface]&(1u<<alt))return 0;
             alts[iface]|=1u<<alt;
             if(!alt)defaults|=1u<<iface;
@@ -102,7 +117,7 @@ static int usb_tree(const UsbDeviceCaps *c,UsbDescriptor tree,unsigned speed,uin
 // EP0 keeps a valid control-only profile distinct from an invalid profile.
 static unsigned usb_requirements(const UsbDeviceCaps *c,const UsbDeviceProfile *p,uint16_t *need){
     if(!p||(p->reconnect&&!c->reconnect)||!p->device||!p->full||!p->count||p->count>255||
-       (c->high_speed&&!p->high)||p->device[0]!=18||p->device[1]!=1||
+       (c->fixed_config&&p->count!=1)||(c->high_speed&&!p->high)||p->device[0]!=18||p->device[1]!=1||
        p->device[7]!=64||!usb_word(p->device+8)||p->device[17]!=p->count)return 0;
     UsbInterfaces values={0};
     unsigned types=0;
@@ -122,14 +137,13 @@ static unsigned usb_requirements(const UsbDeviceCaps *c,const UsbDeviceProfile *
         if(!super||a[5]!=p->super[k].data[5]||a[4]!=p->super[k].data[4])return 0;
         types|=super;
     }
+    // EP0-only functions require no arena. Controllers still check DMA reachability.
+    if(types!=1){
+        unsigned bytes=0;
+        for(unsigned i=1;i<32;i++)bytes+=(need[i]+63)&~63u;
+        if(!p->arena||((uintptr_t)p->arena&63)||bytes>p->bytes)return 0;
+    }
     return types;
-}
-// Controllers share the same aligned arena layout. Keep raw payloads
-// until FIFO capacity checks have used them.
-static unsigned usb_arena_bytes(const uint16_t *need){
-    unsigned bytes=0;
-    for(unsigned i=1;i<32;i++)bytes+=(need[i]+63)&~63u;
-    return bytes;
 }
 static void usb_bind_profile(UsbFunction *f,const UsbDeviceProfile *p,const uint16_t *need){
     f->profile=*p;

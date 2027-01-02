@@ -193,10 +193,22 @@ static void external(void){
         answer(b+i,XU_HELLO,caps,sizeof caps);
         if(i==2){assert(!b[i].driver);drop(b+i);break;}
         UsbDevicePort *p=ports[i]=i?usb_device_next(ports[0]):usb_device_port();
-        assert(p&&p->generation&&!p->connected);
+        assert(p&&p->generation&&!p->connected&&p->caps.fixed_config);
         profile.arena=pools[i];
+        uint8_t alt[sizeof sim_config+9];
+        memcpy(alt,sim_config,sizeof sim_config);
+        memcpy(alt+sizeof sim_config,(uint8_t[]){9,4,0,1,0,255,0,0,0},9);
+        alt[2]=sizeof alt;
+        UsbDescriptor alternate={alt,sizeof alt};
+        profile.full=&alternate;
+        assert(!p->configure(p,&profile));
+        profile.full=&tree;
         profile.bytes=191;assert(!p->configure(p,&profile));profile.bytes=192;
         assert(p->configure(p,&profile)&&p->connect(p,1));
+        UsbTransfer *config=slot[i].active[2];
+        assert(config->bytes==XU_BODY+sizeof sim_device+sizeof sim_config);
+        assert(!memcmp(config->data+XU_BODY,sim_device,sizeof sim_device));
+        assert(!memcmp(config->data+XU_BODY+sizeof sim_device,sim_config,sizeof sim_config));
         assert(!usb_device_pipe(p,1).owner);
         answer(b+i,XU_CONNECT,(uint8_t[]){1},1);
         assert(p->configured&&usb_device_pipe(p,129).data==pools[i]);
@@ -208,11 +220,23 @@ static void external(void){
     assert(usb_relay_start(&other,live,usb_device_pipe(ports[1],129),relay_drop));
     drop(b);
     assert(aborted==1&&!usb_device_live(&old)&&usb_device_live(&live));
+    // Complete the read on the wire after cancellation was submitted.
+    // The relay must not start a write or return the packet twice.
+    uint8_t id=slot[1].active[2]->data[XU_ID];
     done(b+1,2,5);
     assert(usb_relay_cancel(&other));
+    uint8_t late[]={XU_TRANSFER|XU_ACK,1,id,3,0,0,42};
+    memcpy(slot[1].active[3]->data,late,sizeof late);
+    done(b+1,3,sizeof late);
+    assert(aborted==1&&!other.sending&&other.packet.queued);
     answer(b+1,XU_CANCEL,NULL,0);
     assert(aborted==2&&!usb_relay_cancel(&other));
+    UsbPipe target=usb_device_pipe(ports[1],129);
+    assert(usb_relay_send(&a,target,sim_motion,sizeof sim_motion,relay_drop));
+    assert(!usb_relay_send(&other,target,(uint8_t[]){9,9,9},3,relay_drop));
+    assert(!memcmp(target.data,sim_motion,sizeof sim_motion));
     drop(b+1);assert(!usb_device_port());
+    assert(aborted==3&&!usb_relay_send(&other,target,sim_motion,sizeof sim_motion,relay_drop));
     puts("PASS identical external controllers, negotiation, endpoint isolation, cancel and stale leases");
 }
 int main(void){

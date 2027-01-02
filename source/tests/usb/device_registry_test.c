@@ -1,7 +1,7 @@
 // Link the same registry object as the controller, without any board defines.
 #include <assert.h>
 #include <stdio.h>
-#include "drivers/usb/device/device.h"
+#include "drivers/usb/device/relay.h"
 
 static uint8_t memory[64];
 static unsigned calls;
@@ -19,6 +19,9 @@ static int halt(UsbDevicePort *self __attribute__((unused)),unsigned a,int on){r
 static unsigned frame(UsbDevicePort *self __attribute__((unused))){return 0;}
 static void done(UsbTransfer *r,enum UsbDeviceEvent event,unsigned n){
     (void)r;(void)event;(void)n;
+}
+static void returned(UsbRelay *link,enum UsbDeviceEvent event,unsigned n){
+    (void)link;(void)event;(void)n;
 }
 
 int main(void){
@@ -38,10 +41,16 @@ int main(void){
     assert(usb_device_next(&middle)==&last&&!usb_device_next(&last));
     UsbTransfer r={.data=memory,.bytes=64,.done=done};
     UsbPipe keep=usb_device_pipe(&last,129),old=usb_device_pipe(&middle,129);
+    UsbRelay relay={0};
+    unsigned lookups=calls;
+    assert(usb_relay_send(&relay,keep,(uint8_t[]){42},1,returned));
+    assert(calls==lookups+1&&memory[0]==42);
     assert(usb_pipe_submit(&old,&r)&&usb_pipe_cancel(&old));
     assert(usb_device_unregister(&middle)&&!usb_device_unregister(&middle));
     assert(usb_device_next(&first)==&last&&!usb_device_next(&middle));
     unsigned before=calls;
+    assert(!usb_relay_send(&relay,old,(uint8_t[]){0},1,returned));
+    assert(calls==before&&memory[0]==42);
     assert(!usb_pipe_submit(&old,&r)&&!usb_pipe_cancel(&old)&&calls==before);
     assert(usb_device_register(&middle)&&usb_device_next(&last)==&middle);
     assert(!usb_pipe_submit(&old,&r)&&!usb_pipe_cancel(&old)&&calls==before);

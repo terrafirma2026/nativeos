@@ -68,12 +68,7 @@ static int d3_configure(UsbDevicePort *self __attribute__((unused)),const UsbDev
     uint16_t need[32]={0};
     if(d3.phase!=D3_IDLE||session.armed||d3f.returns.first)return 0;
     unsigned types=usb_requirements(&d3f.port.caps,p,need);
-    if(!types)return 0;
-    for(unsigned i=0;i<p->count;i++)
-        if(p->full[i].size>sizeof d3.page->control||p->high[i].size>sizeof d3.page->control||
-           (d3f.port.caps.super_speed&&p->super&&p->super[i].size>sizeof d3.page->control))return 0;
-    unsigned bytes=usb_arena_bytes(need);
-    if(bytes&&(bytes>p->bytes||!d3_buffer(p->arena,p->bytes)))return 0;
+    if(!types||(types!=1&&!d3_buffer(p->arena,p->bytes)))return 0;
     if(types&(1u<<USB_PIPE_ISO)){
         if(!d3.stream){
             D3Stream *rings=arm_dma_pages(d3_port.slot,1);
@@ -122,14 +117,9 @@ static int d3_halt(UsbDevicePort *self __attribute__((unused)),unsigned a,int on
     return 1;
 }
 static void d3_retire(unsigned i,enum UsbDeviceEvent result,unsigned bytes){
-    UsbQueue *q=&d3f.queue[i];
     unsigned bit=1u<<i;
     d3.ready&=~bit;d3.stop&=~bit;
-    if(!d3f.ep[i].busy)return;
-    d3f.ep[i].busy=0;
-    if(!q->head){usb_notify(&d3f,result,usb_address(i),bytes);return;}
-    usb_queue_retire(&d3f.returns,q,result,bytes);
-    if(q->head){d3f.ep[i].busy=1;d3.ready|=bit;}
+    if(d3f.ep[i].busy&&usb_device_retire(&d3f,i,result,bytes))d3.ready|=bit;
 }
 static void d3_stop(int fault){
     d3.phase=D3_STOPPING;d3.failed=fault;d3.kick=0;
@@ -213,7 +203,7 @@ static void d3_attach(void){
     d3f.port=(UsbDevicePort){
         .caps={.in=(1u<<d3_port.in)-2,.out=(1u<<d3_port.out)-2,.tx_fifos=d3_port.in-1,
                .high_speed=1,.super_speed=d3_port.super,.reconnect=watch,.remote_wake=1,.transactions=1,.max_control=sizeof d3.page->control,
-               .iso_transactions=3,.iso_interval=14,.max_bytes=0xffffff,.max_packets=0x1fffff,
+               .max_config=sizeof d3.page->control,.iso_transactions=3,.iso_interval=14,.max_bytes=0xffffff,.max_packets=0x1fffff,
                .types=(1<<USB_PIPE_BULK)|(1<<USB_PIPE_INTERRUPT)|(1<<USB_PIPE_ISO)},
         .configure=d3_configure,.connect=d3_connect,.endpoint=d3_endpoint,
         .submit=d3_submit,.enqueue=d3_enqueue,.cancel=d3_cancel,.halt=d3_halt,.frame=d3_frame,.wake=d3_wake};

@@ -28,6 +28,8 @@ typedef struct {
     uint8_t super_speed;
     uint8_t iso_transactions,iso_interval; // zero inherits transactions and USB 2 limit
     uint8_t reconnect; // independent VBUS interrupts available
+    uint8_t fixed_config; // one configuration with no alternate settings
+    uint16_t max_config; // maximum tree size, zero for streaming EP0
 } UsbDeviceCaps;
 typedef struct {
     uint8_t *data;
@@ -65,13 +67,13 @@ static inline UsbDevicePort *usb_device_next(const UsbDevicePort *port){
     return port?port->next:0;
 }
 
-static inline int usb_device_live(const UsbPipe *p){
+static inline const UsbDeviceEndpoint *usb_device_live(const UsbPipe *p){
     // Hot-plug controllers can release their storage after unregister.
     UsbDevicePort *d=usb_device_port();
     while(d&&d!=p->owner)d=d->next;
     if(!d||d->generation!=p->generation)return 0;
     const UsbDeviceEndpoint *ep=d->endpoint(d,p->address);
-    return ep&&ep->payload==p->payload&&ep->type==p->kind;
+    return ep&&ep->payload==p->payload&&ep->type==p->kind?ep:0;
 }
 static inline int usb_device_queue_pipe(const UsbPipe *p,UsbTransfer *r){
     UsbDevicePort *d=p->owner;

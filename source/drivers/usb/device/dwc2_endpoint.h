@@ -51,8 +51,10 @@ static UsbDeviceCaps dwc_caps(void){
 // Validate the complete plan before programming any dynamic FIFO.
 static int dwc_plan(const UsbDeviceProfile *p,uint16_t *stride){
     const UsbDeviceCaps *caps=&udc.port.caps;
-    if(!usb_requirements(caps,p,stride)||!dwc_dma_range(p->arena,p->bytes))return 0;
-    unsigned dynamic=usb_read(0x48)&(1u<<19),tx=0,rx=64,words=0,bytes=usb_arena_bytes(stride);
+    unsigned types=usb_requirements(caps,p,stride);
+    if(!types||!dwc_dma_range(p->arena,p->bytes))return 0;
+    if(types==1)return 1;
+    unsigned dynamic=usb_read(0x48)&(1u<<19),tx=0,rx=64,words=0;
     uint16_t depth[16];
     for(unsigned i=1;i<32;i++)if(stride[i]){
         unsigned n=(stride[i]+3)/4;
@@ -66,8 +68,6 @@ static int dwc_plan(const UsbDeviceProfile *p,uint16_t *stride){
         if(!dynamic&&n>usb_read(0x100+4*tx)>>16)return 0;
         words+=n;
     }
-    if(!bytes)return 1;
-    if(!p->arena||((uintptr_t)p->arena&63)||bytes>p->bytes)return 0;
     if(!dynamic)return rx<=usb_read(0x24);
     unsigned base=rx+32;
     if(base+words>caps->fifo_words)return 0;
@@ -134,15 +134,7 @@ static int dwc_halt(UsbDevicePort *self __attribute__((unused)),unsigned a,int o
     usb_notify(&udc,USB_DEV_HALT,a,!!on);return 1;
 }
 static void dwc_finish(unsigned i,enum UsbDeviceEvent event,unsigned bytes){
-    UsbQueue *q=&udc.queue[i];
-    if(!q->head){
-        udc.ep[i].busy=0;
-        usb_notify(&udc,event,usb_address(i),bytes);
-        return;
-    }
-    usb_queue_retire(&udc.returns,q,event,bytes);
-    if(q->head)dwc_arm(i);
-    else udc.ep[i].busy=0;
+    if(usb_device_retire(&udc,i,event,bytes))dwc_arm(i);
 }
 // Stop once per active direction. IN waits for a local NAK and FIFO flush.
 // OUT shares a single global NAK across all stopping receivers.

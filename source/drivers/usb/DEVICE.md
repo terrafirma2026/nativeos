@@ -16,13 +16,18 @@ The upstream transport uses a bulk pair. The remote port currently accepts one
 fixed full-speed configuration with bulk and interrupt packets up to 64 bytes,
 one outstanding transfer per direction and endpoint. It does not support ISO,
 alternate settings or forwarding arbitrary EP0 callbacks. The frame value is
-the last completion sample.
+the last completion sample. Check `caps.fixed_config` and `caps.max_config`
+before building a configuration tree. A zero size limit allows streaming EP0.
 
 The [relay](device/relay.h) takes borrowed pipes from the selected controller.
 Use a zeroed `UsbRelay` for each route. Call `usb_relay_start` for one read
 and forward, or `usb_relay_send` for a packet already in memory. Keep both
 buffers exclusively leased through the completion callback. Repost from the
 callback to continue, or cancel an active route with `usb_relay_cancel`.
+Cancellation stops the endpoint, so give each route its own endpoint.
+Keep the request and its buffers alive until the callback. Once the external
+controller accepts cancellation, a crossing transfer reply cannot restart
+the route. The cancellation reply or detach returns the request exactly once.
 After detach or reconfiguration reacquire the pipes. The same API works with
 DWC2, DWC3 and external ports.
 

@@ -144,21 +144,34 @@ static inline unsigned usb_class_limit(const UsbClassEndpoint *p){
 static inline int usb_class_owns(const UsbBinding *b,unsigned address){
     return usb_valid_ep(address)&&(b->mask&(1u<<usb_dci(address)));
 }
-static int usb_class_submit(UsbBinding *b,unsigned address,unsigned bytes,unsigned tag,const uint8_t *src){
+// Fill a framed OUT request directly in its DMA slot. Commit in the same
+// foreground turn. Commit consumes the job even if the host rejects it.
+static UsbJob *usb_class_prepare(UsbBinding *b,unsigned address,unsigned bytes,unsigned tag){
     if(!b||!b->driver||!usb_class_owns(b,address)||tag>65535)return 0;
     unsigned ep=usb_dci(address);
     const UsbClassEndpoint *p=b->endpoint+ep;
     if(b->service&&((b->service->op==USB_ALTERNATE&&b->setup.index==p->iface)||
        (b->service->op==USB_CANCEL&&b->setup.index==address)))return 0;
-    if(!usb_host_size(p->kind,p->payload,ep,bytes)||(!(ep&1)&&bytes&&!src))return 0;
+    if(!usb_host_size(p->kind,p->payload,ep,bytes))return 0;
     UsbJob *j=usb_job_get(b,bytes);
     if(!j)return 0;
     j->address=address;j->tag=tag;j->op=USB_DATA;
     j->request.done=usb_class_done;
-    if(!(ep&1)&&bytes)__builtin_memcpy(j->request.data,src,bytes);
-    if(!usb_class_queue(b->owner,ep,&j->request)){usb_job_put(b,j);return 0;}
+    return j;
+}
+static int usb_class_commit(UsbJob *j){
+    UsbBinding *b=j->request.context;
+    if(!usb_class_queue(b->owner,usb_dci(j->address),&j->request)){usb_job_put(b,j);return 0;}
     b->pending++;
     return 1;
+}
+static int usb_class_submit(UsbBinding *b,unsigned address,unsigned bytes,unsigned tag,const uint8_t *src){
+    unsigned out=(address&128)?0:bytes;
+    if(out&&!src)return 0;
+    UsbJob *j=usb_class_prepare(b,address,bytes,tag);
+    if(!j)return 0;
+    if(out)__builtin_memcpy(j->request.data,src,out);
+    return usb_class_commit(j);
 }
 // EP0 and changes to the endpoint set are serialized on the topology task.
 // Never park the foreground callback or retain pointers into the driver.
