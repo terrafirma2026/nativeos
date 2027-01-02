@@ -587,8 +587,13 @@ Choose idle AVX2 workers. Ordinary builds omit the benchmark and its storage.
 | `int8 compare`, `int8 compare 1` | Compare signed and unsigned paths on workers 1–3 or on worker 1. Read with `int8` after eight seconds. |
 | `int8 s8 soak`, `int8 u8 soak` | Run the matched signed or unsigned prepacked GEMM for 60 seconds. Read each log before starting the next test. |
 | `infer`, `infer scalar` | Run a prepared 120 × 256 × 96 dense layer on cores 1–3 with automatic selection or scalar C. |
+| `infer conv`, `infer depth`, `infer max`, `infer avg` | Run convolution, depthwise convolution, max pooling or average pooling on cores 1–3. Append ` c` to force scalar C. Each test uses 32 × 32 pixels, 32 channels, a 3 × 3 window, stride 1 and one pixel of padding. |
 | `infer result` | After 8 warmups, read 101 submit-to-callback intervals in TSC ticks and the TSC frequency. Status zero with 109 completions means the final output passed the numerical check. |
 | `infer trace` | Read the slowest submission and the last one overlapping SSH cleanup. Each row gives the 1-based sample, callback, start and finish for workers 1–3, peer release start, wipe start and wipe end. Times are TSC ticks from submission. A zero sample means no match. |
+
+For a mixed workload, run `infer conv` and `infer avg c` before measuring `infer`.
+Read `infer result` after each command. Keep fresh-boot dense timings separate
+from mixed runs because earlier memory use can affect the result.
 
 Use `core N stop` to cancel an `int8` worker. Inference owns its workers through completion. Discard incomplete runs. Scratch
 pages are reclaimed after the workers finish, even if the console disconnects.

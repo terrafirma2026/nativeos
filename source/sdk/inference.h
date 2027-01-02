@@ -12,6 +12,25 @@ typedef struct {
     uint8_t input_zero,output_zero,shift;
 } NativeDense;
 
+// One contiguous H x W x C tensor. The zero point is inherited by the
+// next layer. Pooling preserves it and excludes padding from the mean.
+typedef struct {
+    uint32_t width,height,channels;
+    uint8_t zero;
+} NativeShape;
+enum { INFER_CONV=1, INFER_DEPTHWISE, INFER_MAX_POOL, INFER_AVG_POOL };
+typedef struct {
+    uint32_t op;
+    uint16_t width,height,stride_x,stride_y;
+    uint16_t left,top,right,bottom;
+    // Conv weights [output][y][x][input]. Depthwise [channel][y][x].
+    // Only conv sets outputs. Leave all filter fields zero for pooling.
+    uint32_t outputs;
+    const int8_t *weights;
+    const int32_t *bias;
+    uint8_t output_zero,shift;
+} NativeLayer;
+
 typedef struct NativeInference NativeInference;
 enum { INFER_OK, INFER_BUSY, INFER_INVALID, INFER_CANCELLED };
 typedef void (*NativeInferred)(void *context,int status);
@@ -21,6 +40,10 @@ typedef void (*NativeInferred)(void *context,int status);
 // Pass scalar=1 for reference execution. NULL means invalid or unavailable.
 NativeInference *native_infer_prepare(const NativeDense *layers,unsigned count,
                                       unsigned rows,uint64_t workers,int scalar);
+// Writes the final shape on success. Uses the same submit/cancel/release API.
+NativeInference *native_infer_prepare_2d(const NativeLayer *layers,unsigned count,
+                                         NativeShape input,NativeShape *output,
+                                         uint64_t workers,int scalar);
 // One submission in flight. Byte lengths must cover the contiguous tensors.
 // On success, retain disjoint input and output until the callback. Submit
 // never calls back inline. Failed submissions produce no completion.

@@ -39,6 +39,7 @@ static void drain(int status){
     assert(received==status+1&&!infer_ready());
     received=0;
 }
+#include "spatial.h"
 static int32_t dot(const uint8_t *x,const NativeDense *d,unsigned j){
     int64_t v=d->bias?d->bias[j]:0;
     for(unsigned k=0;k<d->inputs;k++)v+=(x[k]-d->input_zero)*d->weights[j*d->inputs+k];
@@ -63,6 +64,9 @@ static void compare_rows(unsigned k,unsigned n,unsigned shift,int unsafe,unsigne
     for(unsigned mode=0;mode<3;mode++){
         NativeInference *p=native_infer_prepare(&d,1,rows,mode==2?14:0,mode==0);
         assert(p&&allocations==1);
+        assert(!((uintptr_t)p->layers->weights&63));
+        assert(!((uintptr_t)p->layers->bias&63));
+        assert((uint8_t *)p->layers->weights>=p->scratch[0]);
         int fast=mode&&!unsafe&&boot_simd.verified;
         assert(p->layers->kernel==(fast?infer_avx2:infer_scalar));
         if(fast&&mode==2&&rows==120&&n==96&&k==256)
@@ -159,10 +163,14 @@ int main(void){
     compare(37,31,31,1);
     compare(1027,19,10,1);
     boundaries();
+    spatial_tests();
+    spatial_chain();
+    // Recreate the three-worker dense plan after exercising larger windows.
+    compare_rows(256,96,13,0,120);
     chain();
     boot_simd.verified=0;
     ((Simd *)(pages[1]+JOB_SIMD/4))->verified=0;
     compare(65,48,9,0); // One worker without AVX2 forces a shared scalar path.
-    printf("PASS inference (%s), 596 cases, INT32 and U8, workers, cancellation and reuse\n",
+    printf("PASS inference (%s), 597 cases, INT32 and U8, workers, cancellation and reuse\n",
            __builtin_cpu_supports("avx2")?"scalar + AVX2":"scalar");
 }

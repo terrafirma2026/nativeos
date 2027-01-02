@@ -115,7 +115,7 @@ __attribute__((cold)) int lab_board(unsigned code,unsigned char *dst,unsigned ca
     Report out={dst,0,cap},*r=&out;
 #ifdef NATIVE_INT8
     if(code>=83&&code<=97)return int8_report(r,code);
-    if(code>=98&&code<=101)return infer_report(r,code);
+    if(code>=98&&code<=109)return infer_report(r,code);
 #endif
     if(code>=55&&code<=67){
         int rc=dma_report(r,code-55);

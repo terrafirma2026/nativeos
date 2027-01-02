@@ -19,12 +19,14 @@ AVX_BLOCK void infer_store(uint8_t *p,__m256i x,__m256i y,const InferLayer *d){
                                                     _mm256_extracti128_si256(q,1)));
 }
 AVX_BLOCK void infer_block(const uint8_t *a,const int8_t *w,int32_t *sum,
-                           unsigned n,const InferLayer *d,uint8_t *out,unsigned count,unsigned rows){
+                           unsigned n,const InferLayer *d,uint8_t *restrict out,unsigned count,unsigned rows){
     const __m256i one=_mm256_set1_epi16(1);
     __m256i x0=_mm256_load_si256((const __m256i *)sum),y0=_mm256_load_si256((const __m256i *)(sum+8));
     __m256i x1=x0,x2=x0,x3=x0,x4=x0,y1=y0,y2=y0,y3=y0,y4=y0;
     const uint8_t *end=a+(n&~3u);
-    #pragma GCC unroll 2
+    // Five rows already expose ten independent accumulators. Keep the
+    // inner loop compact and the output metadata live across stores.
+    #pragma GCC unroll 1
     for(;a!=end;a+=4,w+=64){
         __m256i l=_mm256_load_si256((const __m256i *)w);
         __m256i h=_mm256_load_si256((const __m256i *)(w+32));
@@ -65,10 +67,42 @@ AVX_BLOCK void infer_block(const uint8_t *a,const int8_t *w,int32_t *sum,
     }
 }
 #undef AVX_BLOCK
+// The full five-row tile has no tail, partial sum or output-width checks.
+__attribute__((target("avx2"),noinline,aligned(64)))
+static void infer_five(const InferLayer *d,const uint8_t *a,const int8_t *w,
+                       int32_t *sum,unsigned n,uint8_t *restrict out){
+    infer_block(a,w,sum,n,d,out,INFER_COLS,5);
+}
+// Each centred byte times a signed byte fits a signed word, even at
+// the extrema. Widen before adding so depthwise needs no pair restriction.
+__attribute__((target("avx2")))
+static inline void infer_channel_row(const InferLayer *l,const uint8_t *a,
+                                     const int8_t *w,int32_t *sum,unsigned n){
+    __m256i lo=_mm256_load_si256((const __m256i *)sum);
+    __m256i hi=_mm256_load_si256((const __m256i *)(sum+8));
+    const InferWindow *g=l->window;
+    __m256i z=_mm256_set1_epi16(g->zero);
+    for(unsigned i=0;i<n;i++){
+        __m256i v=_mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i *)(a+i*g->channels)));
+        if(w){
+            __m256i s=_mm256_cvtepi8_epi16(_mm_loadu_si128((const __m128i *)(w+i*l->stride)));
+            v=_mm256_mullo_epi16(_mm256_sub_epi16(v,z),s);
+        }
+        __m256i x=_mm256_cvtepi16_epi32(_mm256_castsi256_si128(v));
+        __m256i y=_mm256_cvtepi16_epi32(_mm256_extracti128_si256(v,1));
+        if(g->op==INFER_MAX_POOL){
+            lo=_mm256_max_epi32(lo,x);hi=_mm256_max_epi32(hi,y);
+        }else{
+            lo=_mm256_add_epi32(lo,x);hi=_mm256_add_epi32(hi,y);
+        }
+    }
+    _mm256_store_si256((__m256i *)sum,lo);
+    _mm256_store_si256((__m256i *)(sum+8),hi);
+}
 __attribute__((target("avx2")))
 static void infer_avx2(const InferLayer *d,const uint8_t *a,const int8_t *w,
                        int32_t *sum,unsigned n,uint8_t *out,unsigned count){
-    if(d->height==5&&out)infer_block(a,w,sum,n,d,out,count,5);
+    if(d->height==5&&out)infer_five(d,a,w,sum,n,out);
     else if(d->height==4&&out)infer_block(a,w,sum,n,d,out,count,4);
     else infer_block(a,w,sum,n,d,out,count,1);
 }

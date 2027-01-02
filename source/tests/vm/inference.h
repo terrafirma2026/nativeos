@@ -29,18 +29,53 @@ static void vm_inference(void){
             if(output[i]!=(165*(i+1)+2)/4)stop("VM inference output");
     }
     if(native_infer_release(p))stop("VM inference release");
+    // Three spatial stages and a pointwise projection. Each channel
+    // contains a constant after the first convolution and zero adjustment.
+    static int8_t kernel[32*4],depth[32*9],point[16*32];
+    static uint8_t pixels[8*8],mapped[3*3*16];
+    __builtin_memset(pixels,5,sizeof pixels);
+    for(unsigned j=0;j<32;j++){
+        kernel[j*4+j%4]=1+j;
+        depth[j*9+4]=1;
+        if(j<16)point[j*32+j]=1;
+    }
+    NativeLayer spatial[]={
+        {.op=INFER_CONV,.width=2,.height=2,.stride_x=1,.stride_y=1,.outputs=32,.weights=kernel,.output_zero=7},
+        {.op=INFER_DEPTHWISE,.width=3,.height=3,.stride_x=1,.stride_y=1,.weights=depth,
+         .top=1,.bottom=1,.left=1,.right=1},
+        {.op=INFER_MAX_POOL,.width=2,.height=2,.stride_x=2,.stride_y=2},
+        {.op=INFER_AVG_POOL,.width=3,.height=3,.stride_x=1,.stride_y=1,.left=1,.right=1,.top=1,.bottom=1},
+        {.op=INFER_CONV,.width=1,.height=1,.stride_x=1,.stride_y=1,.outputs=16,.weights=point}
+    };
+    NativeShape shape;
+    p=native_infer_prepare_2d(spatial,5,(NativeShape){8,8,1,2},&shape,14,0);
+    vm_infer_result=0;
+    if(!p||shape.width!=3||shape.height!=3||shape.channels!=16||
+       native_infer_submit(p,pixels,sizeof pixels,mapped,sizeof mapped,vm_inferred,&vm_infer_result))
+        stop("VM spatial submission");
+    uint64_t timeout=ticks()+hz;
+    while(!vm_infer_result){
+        if(!tick_before(ticks(),timeout))stop("VM spatial timeout");
+        engine_dispatch();
+        if(!vm_infer_result)engine_wait(timeout,0);
+    }
+    if(vm_infer_result!=1||native_infer_release(p))stop("VM spatial completion");
+    for(unsigned j=0;j<sizeof mapped;j++)if(mapped[j]!=3*(1+j%16))stop("VM spatial output");
 #ifdef NATIVE_INT8
     uint8_t report[64];
-    if(lab_board(98,report,sizeof report)<=0)stop("VM inference report");
-    uint64_t until=ticks()+15*hz;
-    while(infer_test.model){
-        if(!tick_before(ticks(),until))stop("VM inference report timeout");
-        engine_dispatch();
-        if(infer_test.model)engine_wait(until,0);
+    for(unsigned code=98;code<=109;code++){
+        if(code==100||code==101)continue;
+        if(lab_board(code,report,sizeof report)<=0)stop("VM inference report");
+        uint64_t until=ticks()+15*hz;
+        while(infer_test.model){
+            if(!tick_before(ticks(),until))stop("VM inference report timeout");
+            engine_dispatch();
+            if(infer_test.model)engine_wait(until,0);
+        }
+        if(infer_test.status||infer_test.run!=INFER_WARM+INFER_RUNS)stop("VM inference report output");
+        if(!infer_test.peak.sample||lab_board(101,report,sizeof report)<=0)stop("VM inference trace");
+        for(unsigned i=0;i<3;i++)
+            if(infer_test.peak.end[i]<=infer_test.peak.start[i])stop("VM inference worker interval");
     }
-    if(infer_test.status||infer_test.run!=INFER_WARM+INFER_RUNS)stop("VM inference report output");
-    if(!infer_test.peak.sample||lab_board(101,report,sizeof report)<=0)stop("VM inference trace");
-    for(unsigned i=0;i<3;i++)
-        if(infer_test.peak.end[i]<=infer_test.peak.start[i])stop("VM inference worker interval");
 #endif
 }

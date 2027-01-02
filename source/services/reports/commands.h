@@ -56,6 +56,10 @@ unsigned lab_board_command(const char *s,size_t n,int local){
         {96,0,"int8 s8 soak"},{97,0,"int8 u8 soak"},
         {98,0,"infer"},{99,0,"infer scalar"},{100,0,"infer result"},
         {101,0,"infer trace"},
+        {102,0,"infer conv"},{103,0,"infer conv c"},
+        {104,0,"infer depth"},{105,0,"infer depth c"},
+        {106,0,"infer max"},{107,0,"infer max c"},
+        {108,0,"infer avg"},{109,0,"infer avg c"},
 #endif
 #ifdef NATIVE_TRACE
         {79,0,"trace start"},
