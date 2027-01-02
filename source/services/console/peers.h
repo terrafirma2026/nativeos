@@ -73,7 +73,8 @@ static void run_peer(Peer *p){
     if(!p||!p->active)return;
     uint64_t now=lab_time(),end=p->started+(p->role?900000:20000);
     p->again=0;
-    if(!p->finished&&p->stream.pcb&&now<end){
+    Stream *s=&p->stream;
+    if(!p->finished&&s->pcb&&!s->eof&&now<end){
         deadline(end);
         // The suspended command cannot progress while its I/O owns the
         // borrowed stack. Consume the completion before switching back.
@@ -84,7 +85,9 @@ static void run_peer(Peer *p){
         if(*p->stack!=IO_GUARD)lab_fault();
         if(!p->finished)return;
     }
+    // TCP FIN, reset, expiry and normal exit share a single teardown.
     // The remote I/O stack may still own a pointer into this session.
+    p->finished=1;
     if(!offload_ready(&p->pending))return;
     if(p->command){console_cancel(&p->cmd);p->command=0;}
     if(p->role==PRIMARY&&ws_remote_active()){
@@ -94,12 +97,11 @@ static void run_peer(Peer *p){
     if(!p->closing)p->closing=now+2000;
     // A client can send EOF and CHANNEL_CLOSE after receiving the status.
     // Account for those bytes before closing the TCP receive window.
-    Stream *s=&p->stream;
     if(s->input&&s->pcb){
         tcp_recved(s->pcb,s->input->tot_len-s->offset);
         pbuf_free(s->input);s->input=NULL;s->offset=0;
     }
-    if(s->pcb&&(s->pcb->unacked||s->pcb->unsent||(p->graceful&&!s->eof))&&now<p->closing){
+    if(s->pcb&&!s->eof&&(s->pcb->unacked||s->pcb->unsent||p->graceful)&&now<p->closing){
         deadline(p->closing);return;
     }
     release_peer(p);
@@ -136,6 +138,7 @@ static void ssh_stop(void){
         if(p->command)console_cancel(&p->cmd);
         detach(&p->stream,1);
     }
+    if(ws_remote_active())ws_remote_end();
     ssh_clear(server,sizeof *server);
     server=NULL;
 }

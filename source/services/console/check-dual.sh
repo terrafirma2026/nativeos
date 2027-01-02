@@ -69,7 +69,7 @@ client -i good lab@192.0.2.2 status | grep 'NativeOS .*UEFI boot services exited
 mkfifo commands
 exec 9<>commands
 transfer(){
- timeout 30 sftp -q -F /dev/null -b - -i good -o BatchMode=yes -o IdentitiesOnly=yes "$@" \
+ timeout -s KILL "${TRANSFER_LIMIT:-30}" sftp -q -F /dev/null -b - -i good -o BatchMode=yes -o IdentitiesOnly=yes "$@" \
   -o StrictHostKeyChecking=yes -o UserKnownHostsFile=hosts -P 2222 lab@192.0.2.2
 }
 transfer -B 4096 -R 2 -l 256 <commands >primary.log &
@@ -97,6 +97,16 @@ exec 9>&-
 cmp one.txt after.txt
 cmp traffic.bin during.bin
 echo 'PASS simultaneous SFTP and SSH observers, separate authentication, write and reboot isolation'
+# Stop the test client mid-download with multiple reads outstanding. A fresh
+# client must regain file ownership and be able to read and delete the file.
+head -c 3110400 /dev/urandom >frame.nv
+printf 'put frame.nv /workspace/tests/frame.nv\n' | transfer
+if printf 'get /workspace/tests/frame.nv partial.nv\n' | TRANSFER_LIMIT=1 transfer -l 2048 -R 64; then exit 1; fi
+test -s partial.nv
+test "$(stat -c%s partial.nv)" -lt "$(stat -c%s frame.nv)"
+printf 'get /workspace/tests/frame.nv complete.nv\nrm /workspace/tests/frame.nv\n' | transfer -R 64
+cmp frame.nv complete.nv
+echo 'PASS interrupted pipelined download, release and full 1080p readback'
 client -i good lab@192.0.2.2 'simd' | grep 'SIMD fixture'
 client -i good lab@192.0.2.2 'mem copy' | grep 'Copy fixture'
 client -i good lab@192.0.2.2 'mem latency' | grep 'Latency fixture'

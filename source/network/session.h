@@ -85,8 +85,6 @@ static void online_transport(void){
 static void online_end(void){
     timer_cancel(&command_wake);
     lab_listen();
-    extern void ws_remote_end(void);
-    ws_remote_end();
     quiet_until=0;
     panel.ssh=panel.identify=0;
     paint_charts=1;

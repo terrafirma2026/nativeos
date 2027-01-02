@@ -64,7 +64,15 @@ static err_t incoming(void *arg,struct tcp_pcb *pcb,struct pbuf *p,err_t err){
     }
     if(err!=ERR_OK)return err;
     if(!s->input)s->input=p;
-    else pbuf_cat(s->input,p);
+    else{
+        // Retain at most one ordinary RX packet per stream. A pipelined
+        // reader can send many small requests while waiting for a reply.
+        // Never pin the receive pool needed for ACK, FIN and RST behind it.
+        struct pbuf *data=pbuf_clone(PBUF_RAW,PBUF_RAM,p);
+        if(!data)return ERR_MEM; // lwIP owns and retries refused data.
+        pbuf_free(p);
+        pbuf_cat(s->input,data);
+    }
     tcp_ack_now(pcb);
     if(s->notify)s->notify(s,NET_READ);
     return ERR_OK;

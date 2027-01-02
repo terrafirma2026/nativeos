@@ -8,8 +8,9 @@ sessions closes only its listener. Application sockets stay open.
 With keys, SSH listens on TCP 2222. The first authenticated session can run
 commands or use SFTP. The second can observe status. Each session parks on a
 192 KiB stack while it waits. Only the primary session owns the shared 128 KiB
-SFTP buffer. A disconnect drains pending device callbacks before reusing that
-stack. The combined network stack reservation is 768 KiB with keys or 256 KiB
+SFTP buffer. Pipelined reads queue excess requests outside the receive pool
+so acknowledgements and disconnects can still arrive. A disconnect drains
+pending device callbacks before releasing the file and reusing the stack. The combined network stack reservation is 768 KiB with keys or 256 KiB
 without keys.
 
 ## Source and tests
