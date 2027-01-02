@@ -1,4 +1,4 @@
-"""Check a 60 Hz benchmark CSV against FFmpeg and a NumPy reference.
+"""Check an uncapped or 60 Hz benchmark CSV against FFmpeg and a NumPy reference.
 Use the same sender and encoder settings as benchmark.py. This reference
 is specific to the 640 x 640 example from train.py.
 """

@@ -36,6 +36,25 @@ Mean time from dispatch to peak was 0.930 ms. The final 15,376 bytes matched
 the reference. This measures raw input and a repeated scene. It excludes source
 capture, encode, packet transit and hardware decode.
 
+## Uncapped throughput
+
+The [sender](examples/benchmark.py) runs without a frame timer by default.
+It encodes the next picture during the current Dell request and sends it
+when the reply arrives. The first uncapped serial test returned 2,400 correct
+results in 7.432 s (323 FPS). Overlapping encoding with reception returned
+**28,800 correct results in 69.841 s (412.36 FPS)** with zero receiver gaps,
+queue drops or decode errors. The 69 full one-second bins held 306–439 replies
+each, with a median of 420. This is measured throughput for the 640 × 640
+example below. It does not establish a hardware maximum.
+
+The Dell spent 2.113 ms median from first chunk to peak (2.464 ms P99).
+Its mean of 2.133 ms accounts for 88% of wall time. The largest component
+was hardware decode at 1.150 ms median. The PC received a result every
+2.261 ms at the median. Per-frame latency including preparation and waiting
+to send was 4.473 ms median, 10.231 ms P99 and 69.514 ms maximum.
+The final frame and score grid matched software decode and NumPy exactly.
+Package temperature was 47 °C at the end.
+
 ## Hardware video and end-to-end timing
 
 The sender was a Windows PC with an RTX 4080 SUPER. PyAV fed NV12 from a file
@@ -68,8 +87,9 @@ has one scale and always returns the peak, including on an empty scene.
 Each row uses its own distribution. Dell intervals use its reported tick
 rate (792,001,549 Hz). The PC measures round trips using its monotonic clock.
 The CSV's `encode_ms` includes preparation. Subtract `prepare_ms` for the
-encoder call and packet copy. The residual subtracts `encode_ms` and
-`receiver_ms` from the round trip. It includes the socket send, transit,
+encoder call and packet copy. New runs also record `ready_wait_ms`, the
+time from encoded packet availability to transmission. The residual subtracts
+encoding, ready wait and receiver time from the round trip. It includes the socket send, transit,
 work outside the Dell timestamps and PC wake-up. `send_ms` is a diagnostic
 subset which can overlap receiver work. These clocks cannot identify one-way delay.
 

@@ -80,11 +80,18 @@ model load 14 /workspace/face.nim
 model listen avc 640 640 192.168.1.164
 ```
 
-On the sender run the timed replay. Use a new CSV path for each run.
+The sender runs uncapped by default. It encodes the next frame while the
+Dell processes the previous one. Only one frame is outstanding on the wire.
+The frame count sets the run length. Use a new CSV path for each run.
 
 ```sh
-python benchmark.py 192.168.1.223 moving.nv run.csv --count 3600 --fps 60
+python benchmark.py 192.168.1.223 moving.nv run.csv --count 28800
 ```
+
+Use `--serial` to measure one complete frame at a time, or `--fps 60` to
+reproduce the paced test. A codec time base of 60 Hz supplies timestamps
+in uncapped mode and imposes no delay. The printed FPS counts matching
+sequence replies over wall time. Check their contents separately below.
 
 Each access unit is Annex B baseline H.264, with SPS, PPS and one progressive
 CAVLC IDR slice, POC type 2, uncropped and macroblock aligned. Use limited
@@ -112,7 +119,7 @@ frame in flight. A timeout leaves just sequence and byte count in the CSV.
 The [measurement notes](../ROADMAP.md) explain the clock boundaries.
 
 To reproduce the correctness check, copy the final NV12 frame and score grid
-back to the sender. Use the same encoder and the default 60 Hz settings. The
+back to the sender. Use the same encoder in uncapped mode or with `--fps 60`. The
 checker re-encodes one sequence, decodes it in software, computes all scores
 with NumPy and checks the CSV over complete repetitions.
 
