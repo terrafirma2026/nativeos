@@ -57,7 +57,7 @@ static int frame_number(const char **args){
         n=n*10+*s++-'0';
         if(n>65535)return 0;
     }
-    if(*s!=' ')return 0;
+    if(s==*args||*s!=' ')return 0;
     *args=s+1;
     return n;
 }
@@ -71,6 +71,11 @@ static NativeInference *frame_prepare(const char **args,const FrameDecoder *deco
     if(!w||!h)return NULL;
     NativeImage f={.width=w,.height=h,.crop_width=w,.crop_height=h,.format=mode,
                    .gain_q8=256,.pitch=w*3};
+    if(begins(s,"crop ")){
+        s+=5;
+        f.x=frame_number(&s);f.y=frame_number(&s);
+        f.crop_width=frame_number(&s);f.crop_height=frame_number(&s);
+    }
     if(mode>=INFER_NV12_601){f.pitch=w;f.uv_offset=w*h;f.uv_pitch=(w+1)&~1u;}
     if(decoder&&!decoder->describe(&f))return NULL;
     NativeShape shape=model_info.input;
@@ -83,7 +88,7 @@ static NativeInference *frame_prepare(const char **args,const FrameDecoder *deco
 }
 static const char *frame_file(const char *args,int remote_io){
     NativeInference *p=frame_prepare(&args,NULL,NULL);
-    if(!p)return "Use model frame rgb|bgr|601|709 width height /path";
+    if(!p)return "Use model frame rgb|bgr|601|709 width height [crop x y w h] /path";
     uint8_t *data=NULL;
     if(p->input_bytes>(32u<<20)||ws_read_blob(remote_io,args,&data,p->input_bytes)!=p->input_bytes){
         native_infer_release(p);

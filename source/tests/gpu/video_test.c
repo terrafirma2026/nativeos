@@ -20,7 +20,7 @@ static unsigned pci_read(unsigned key,unsigned reg){
     return reg==4?7:reg==0x50?0x1c1:1<<16;
 }
 static int display_mapping(uintptr_t base,uint64_t n,int regs){
-    return regs&&base==(uintptr_t)bar+(8<<20)+524288&&n==4096;
+    return regs&&base==(uintptr_t)bar+(8<<20)+524288&&n==1325*8;
 }
 static int skylake_programmable(unsigned id){return id==d.id;}
 static unsigned skl_de_read(volatile uint8_t *p,unsigned offset){return *(volatile uint32_t *)(p+offset);}
@@ -57,8 +57,13 @@ int main(void){
     assert(vcs.state==VCS_WAIT);
     *vcs_fence()=1;gpu_irqs++;vcs_event();
     assert(vcs.state==VCS_READY);
-    NativeImage too_big={.width=1280,.height=720};
+    NativeImage too_big={.width=3840,.height=2160};
     assert(!active_decoder->describe(&too_big));
+    NativeImage hd={.width=1920,.height=1080};
+    assert(active_decoder->describe(&hd)&&hd.uv_offset==1920*1088&&hd.pitch==1920);
+    VcsSurface layout;
+    assert(mfx_surface(1920,1080,&layout)&&layout.mb_rows==68);
+    assert(mfx_offset(&layout,1919,1088+544-1)==MFX_END-MFX_OUTPUT-1);
     vcs_write(0x12034,24);
     uint8_t stream[]={0,0,1,0x67,0x42,0xc0,0x1f,0x95,0x90,0x0a,0x01,0x46,0xc0,
         0,0,1,0x68,0xcb,0x8f,0x20,0,0,1,0x65,0xb8,4,0x0c,0xf1,0x18,0xa0};
@@ -70,7 +75,10 @@ int main(void){
     uint32_t *cmds=(uint32_t *)(vcs.mem+VCS_RING+24);
     assert(cmds[0]==0x70000003&&cmds[MFX_WORDS-6]==0x71280004);
     assert(cmds[MFX_WORDS-2]==0x4008c&&vcs.mem[MFX_INPUT]==0x65);
-    vcs_write(0x12034,vcs.tail);vcs_write(0x12868,1600u<<16);
+    assert(cmds[MFX_WORDS+6]==0x12800&&cmds[MFX_WORDS+10]==0x12868);
+    assert(vcs_fence()[2]==~0u&&vcs_fence()[3]==~0u);
+    vcs_write(0x12034,vcs.tail);
+    vcs_fence()[2]=0;vcs_fence()[3]=1600u<<16;
     *vcs_fence()=vcs.ticket;gpu_irqs++;vcs_event();
     assert(vcs.state==VCS_READY&&vcs.frames==1&&active_decoder->describe(&f)&&f.uv_offset==409600);
     uint32_t cmd[2]={0,0};

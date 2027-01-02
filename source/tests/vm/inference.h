@@ -113,9 +113,10 @@ static void vm_inference(void){
     if(ws_open(path,42,&h)||ws_io(h,1,0,(uint8_t *)model_example,sizeof model_example,&written)||
        written!=sizeof model_example||ws_close(h)||!vm_model("load 14 /workspace/NimTest.nim")||
        ws_change(13,path,NULL))stop("VM frame model");
-    uint8_t rgb[]={11,11,11,12,12,12,13,13,13,14,14,14};
+    uint8_t rgb[]={1,1,1,11,11,11,12,12,12,2,2,2,13,13,13,14,14,14};
     if(ws_open(path,42,&h)||ws_io(h,1,0,rgb,sizeof rgb,&written)||written!=sizeof rgb||
-       ws_close(h)||!vm_model("frame rgb 2 2 /workspace/NimTest.nim"))stop("VM frame file");
+       ws_close(h)||vm_model("frame rgb 3 2 crop 2 0 2 2 /workspace/NimTest.nim")||
+       !vm_model("frame rgb 3 2 crop 1 0 2 2 /workspace/NimTest.nim"))stop("VM frame file");
     timeout=ticks()+hz;
     while(infer_active){
         if(!tick_before(ticks(),timeout))stop("VM frame timeout");

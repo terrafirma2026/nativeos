@@ -3,7 +3,7 @@
 #include "../../video/decoder.h"
 // Intel SKL PRM volumes 2a, 2c, 5 and 6. One private VCS0 ring in
 // hardware ring mode. Never switch scheduling mode on a live engine.
-enum { VCS_PAGES=512, VCS_RING=4096, VCS_RING_BYTES=16384, VCS_FENCE=20480,
+enum { VCS_PAGES=(MFX_END+4095)/4096, VCS_RING=4096, VCS_RING_BYTES=16384, VCS_FENCE=20480,
        VCS_IDLE=0, VCS_WAKING, VCS_READY, VCS_WAIT, VCS_FAILED };
 static struct {
     EngineChannel channel;
@@ -103,9 +103,9 @@ static void vcs_event(void){
     vcs.state=VCS_READY;
     if(vcs.surface.width){
         vcs.elapsed=ticks()-vcs.started;
-        vcs.error_flags=vcs_read(0x12800);
-        vcs.blocks=vcs_read(0x12868);
-        unsigned count=(vcs.surface.width/16)*(vcs.surface.height/16);
+        vcs.error_flags=vcs_fence()[2];
+        vcs.blocks=vcs_fence()[3];
+        unsigned count=(vcs.surface.width/16)*vcs.surface.mb_rows;
         if((vcs.error_flags&65535)||vcs.blocks!=(count<<16)){
             vcs_fail("AVC bitstream or incomplete picture");return;
         }
@@ -121,11 +121,24 @@ static int vcs_submit(const uint32_t *cmd,unsigned count){
     if(!vcs.ticket){timer_cancel(&vcs.timer);return 0;}
     unsigned tail=vcs.tail/4,limit=VCS_RING_BYTES/4;
     uint32_t *ring=(uint32_t *)(vcs.mem+VCS_RING);
-    if(tail+count+8>limit){
+    if(tail+count+20>limit){
         __builtin_memset(ring+tail,0,(limit-tail)*4);tail=0;
     }
     if(count)__builtin_memcpy(ring+tail,cmd,count*4);
     tail+=count;
+    if(count){
+        // Flush the picture, then snapshot status and macroblock count in
+        // the same submission. The interrupt may arrive after engine idle.
+        ring[tail++]=0x13000003;
+        __builtin_memset(ring+tail,0,16);tail+=4;
+        for(unsigned i=0;i<2;i++){
+            vcs_fence()[2+i]=~0u;
+            ring[tail++]=0x12400002; // MI_STORE_REGISTER_MEM, GGTT
+            ring[tail++]=i?0x12868:0x12800;
+            ring[tail++]=vcs.base+VCS_FENCE+8+4*i;
+            ring[tail++]=0;
+        }
+    }
     if(tail&1)ring[tail++]=0;
     // MI_FLUSH_DW QWord to GGTT, then MI_USER_INTERRUPT. The ticket is
     // published only after all writes from this submission have drained.

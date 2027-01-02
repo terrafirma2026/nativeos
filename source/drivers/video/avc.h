@@ -49,8 +49,16 @@ static int avc_sps(AvcBits *s,AvcPicture *a){
     if(a->refs>16||avc_bits(s,1))return 0;
     a->width=16*(1+avc_ue(s));
     a->height=16*(1+avc_ue(s));
-    return a->width<=4096&&a->height<=4096&&avc_bits(s,1)&&avc_bits(s,1)&&
-           !avc_bits(s,1)&&!s->failed;
+    if(a->width>4096||a->height>4096||!avc_bits(s,1)||!avc_bits(s,1))return 0;
+    // Progressive 4:2:0 uses two luma lines per crop unit. Accept bottom
+    // padding within the last macroblock row, keeping visible dimensions.
+    if(avc_bits(s,1)){
+        if(avc_ue(s)||avc_ue(s)||avc_ue(s))return 0;
+        unsigned bottom=avc_ue(s);
+        if(bottom>7)return 0;
+        a->height-=2*bottom;
+    }
+    return !s->failed;
 }
 static int avc_pps(AvcBits *s,AvcPicture *a){
     if(avc_ue(s)||avc_ue(s)||avc_bits(s,2)||avc_ue(s)||
@@ -77,7 +85,18 @@ static int avc_idr(AvcBits *s,AvcPicture *a){
            a->alpha>=-6&&a->alpha<=6&&a->beta>=-6&&a->beta<=6;
 }
 static unsigned avc_prefix(const uint8_t *p,unsigned n,unsigned i){
-    for(;i+2<n;i++)if(!p[i]&&!p[i+1]&&p[i+2]==1)return i;
+    // Search for the final 01 byte eight at a time without reading past n.
+    const uint64_t ones=UINT64_C(0x0101010101010101);
+    for(i+=2;i<n;){
+        if(n-i>=8){
+            uint64_t bytes;
+            __builtin_memcpy(&bytes,p+i,8);
+            bytes^=ones;
+            if(!((bytes-ones)&~bytes&(ones<<7))){i+=8;continue;}
+        }
+        if(p[i]==1&&!p[i-1]&&!p[i-2])return i-2;
+        i++;
+    }
     return n;
 }
 static int avc_picture(const uint8_t *p,unsigned n,AvcPicture *out){

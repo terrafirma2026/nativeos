@@ -8,7 +8,7 @@ from pathlib import Path
 
 import av
 import numpy as np
-from benchmark import encoder
+from benchmark import encode, encoder, source
 
 
 def scores(frame, model):
@@ -28,27 +28,36 @@ def check(args):
     model = args.model.read_bytes()
     if len(model) != 576 or model[:4] != b'NIM1':
         raise ValueError('expected the example model')
-    enc = encoder(60)
+    w, h = (1920, 1080) if args.full_hd else (640, 640)
+    x0, y0, cw, ch = args.crop or (0, 0, w, h)
+    if min(x0, y0) < 0 or min(cw, ch) <= 0 or x0 + cw > w or y0 + ch > h:
+        raise ValueError('invalid crop')
+    # Match nearest-centre sampling in the image stage using pixel centres.
+    centres = 2 * np.arange(640) + 1
+    xs = x0 + centres * cw // 1280
+    ys = y0 + centres * ch // 1280
+    enc = encoder(60, w, h)
     dec = av.CodecContext.create('h264', 'r')
-    frames = np.memmap(args.file, 'u1', 'r').reshape(-1, 960, 640)
+    count, tail = divmod(args.file.stat().st_size, w*h*3//2)
+    if not count or tail:
+        raise ValueError('expected complete NV12 frames')
+    read = source(args, enc)
     expected = []
     with args.csv.open(newline='') as src:
         for i, row in enumerate(csv.DictReader(src)):
             if int(row['sequence']) != i or not row['score']:
                 raise ValueError(f'missing reply at {i}')
-            if i < len(frames):
-                frame = av.VideoFrame.from_ndarray(frames[i], format='nv12')
-                frame.pts = i
-                packet, = enc.encode(frame)
-                image, = dec.decode(av.Packet(bytes(packet)))
+            if i < count:
+                packet, *_ = encode(enc, read, i)
+                image, = dec.decode(av.Packet(packet))
                 nv = image.to_ndarray(format='nv12')
-                grid = scores(nv, model)
+                grid = scores(nv[ys[:, None], xs], model)
                 y, x = np.unravel_index(grid.argmax(), grid.shape)
                 expected.append((x * 5, y * 5, 25, 25, grid[y, x]))
             actual = tuple(int(row[k]) for k in ('x', 'y', 'width', 'height', 'score'))
-            if actual != expected[i % len(frames)]:
+            if actual != expected[i % count]:
                 raise ValueError(f'box or score mismatch at {i}')
-    if not expected or (i + 1) % len(frames):
+    if not expected or (i + 1) % count:
         raise ValueError('use complete repetitions of the input for final frame comparison')
     for path, array in ((args.nv, nv), (args.grid, grid)):
         if path and path.read_bytes() != array.tobytes():
@@ -62,4 +71,7 @@ if __name__ == '__main__':
         cli.add_argument(name, type=Path)
     cli.add_argument('--nv', type=Path)
     cli.add_argument('--grid', type=Path)
+    cli.add_argument('--full-hd', action='store_true')
+    cli.add_argument('--crop', type=int, nargs=4, metavar=('X', 'Y', 'W', 'H'))
+    cli.set_defaults(desktop=False)
     check(cli.parse_args())

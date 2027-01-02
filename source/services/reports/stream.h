@@ -98,7 +98,7 @@ static const char *stream_open(const char *args){
     NativeImage layout;
     NativeInference *image=frame_prepare(&args,decoder,&layout);
     uint32_t peer=stream_peer(args);
-    if(!image)return "Use model listen avc|rgb|bgr|601|709 width height peer-ip";
+    if(!image)return "Use model listen avc|rgb|bgr|601|709 width height [crop x y w h] peer-ip";
     unsigned bytes=decoder?decoder->max_bytes:image->input_bytes;
     if(!peer||bytes>FRAME_LIMIT||!net_host.subscribe){
         native_infer_release(image);return "Check source IP, wired lease and 16 MiB limit";

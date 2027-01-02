@@ -13,6 +13,65 @@
 | 9. Ethernet frames | Separate 3,600-frame raw NV12 and H.264 runs on the Dell. |
 | 10. End-to-end latency | 3,600 timed encode-to-reply measurements with independent box and score checks. |
 
+## Full HD receiver and CPU measurements
+
+The [1080p example](examples/README.md#full-desktop-or-1080p-file) decodes
+1920 × 1080 on the HD 530 and samples a 1080 × 1080 centre crop directly
+from tiled NV12. The three workers process the 640 × 640 input. Core 0
+handles NativeOS, networking and completion events.
+
+Two uncapped runs used the same 12 synthetic 1080p frames repeated 100 times
+each. Both matched all 1,200 reference boxes and scores. The final decoded
+3,110,400 bytes and 15,376 scores matched FFmpeg and NumPy on the new build.
+
+| Dell measurement | Single-window convolution | Four windows per weight block |
+|---|---:|---:|
+| Inference through peak, median | 1.087 ms | 0.197 ms |
+| Inference through peak, P99 | 1.509 ms | 0.217 ms |
+| HD 530 decode, median | 5.779 ms | 5.779 ms |
+| First chunk through peak, median | 7.217 ms | 6.319 ms |
+| Matching replies per second | 134.00 | 149.04 |
+
+The second build also folds the 5 × 5 pool bounds and divisor into the
+generated code. Both runs use the 16-row AVX2 score projection. The median
+inference interval fell from 860,855 to 156,257 TSC ticks. These measure
+elapsed time across workers, not a sum of core cycles or retired instructions.
+The 640 × 640 file regression returned 2,400 correct results over 48
+reference frames in 4.187 s (573.15 FPS). Its median round trip was 3.220 ms.
+
+## Live 1920 × 1080 desktop
+
+The Ryzen PC captured Windows output 0, converted it to 8-bit NV12 and
+encoded each picture on the RTX 4080 SUPER. In an initial run the receiver
+stopped after 4,306 replies when a completed picture reported zero blocks.
+The HD 530 now writes both status registers into memory before publishing
+completion. The driver still rejects an incomplete picture.
+
+The final uncapped run returned **7,200 of 7,200 replies in 74.988 s
+(96.02 FPS)** with zero partial frames, gaps, queue drops or decode errors.
+The 60 Hz desktop can repeat pictures. Desktop content changes compressed
+size and decode time, so compare CPU changes on fixed inputs above. A
+separate in-memory check matched all 12 live boxes and scores against FFmpeg
+and NumPy. The example reports a peak even on a desktop with no face.
+
+| Stage (ms) | Median | P99 | Worst |
+|---|---:|---:|---:|
+| PC capture through NVENC packet | 7.311 | 11.948 | 26.469 |
+| Encoded packet waiting to send | 0.371 | 10.383 | 25.600 |
+| HD 530 decode | 7.297 | 8.464 | 8.516 |
+| Centre crop and resize | 0.161 | 0.170 | 0.173 |
+| INT8 inference through peak | 0.197 | 0.206 | 0.221 |
+| Dell first chunk through peak | 9.071 | 11.195 | 11.533 |
+| PC capture start through reply | 16.988 | 33.516 | 57.078 |
+
+Each row has its own distribution. The sender receives replies while a
+single encoder worker prepares the next picture. It never queues a second
+request on the wire. All Dell intervals stayed below 16.67 ms. Across the
+full path 4,213 exceeded that interval. The worst round trip spent 4.740 ms
+on capture and encoding, 22.385 ms waiting to send and 8.811 ms on the Dell.
+Transport, host wake-up and other unmeasured work accounted for 21.142 ms.
+The package reported 45 °C with thermal status clear at the end.
+
 ## Dell frame test
 
 Core 0 ran NativeOS and cores 1–3 ran the prepared plans. The same 640 × 640
@@ -38,7 +97,7 @@ capture, encode, packet transit and hardware decode.
 
 ## Uncapped throughput
 
-The [sender](examples/benchmark.py) runs without a frame timer by default.
+The [sender](examples/benchmark.py) has no fixed frame rate by default.
 It encodes the next picture during the current Dell request and sends it
 when the reply arrives. The first uncapped serial test returned 2,400 correct
 results in 7.432 s (323 FPS). Overlapping encoding with reception returned
@@ -55,7 +114,7 @@ to send was 4.473 ms median, 10.231 ms P99 and 69.514 ms maximum.
 The final frame and score grid matched software decode and NumPy exactly.
 Package temperature was 47 °C at the end.
 
-## Hardware video and end-to-end timing
+## 640 × 640 file playback and end-to-end timing
 
 The sender was a Windows PC with an RTX 4080 SUPER. PyAV fed NV12 from a file
 to NVENC, then sent an independent H.264 IDR picture over wired Ethernet for

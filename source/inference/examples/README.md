@@ -72,7 +72,7 @@ python train.py lfw_subset.npy face.nim --frames moving.nv
 On the Dell run `model media open`, then check `model media`. State `VCS 2`
 with a completed fence means ready. Opening is explicit and requires an idle
 Skylake HD 530 (8086:1912) video ring, available interrupts and a free
-2 MiB graphics translation range. A failed open reports a reason.
+1,325-page (5.18 MiB) graphics translation range. A failed open reports a reason.
 Use `model media close` before retrying. A busy ring retains its DMA memory.
 
 ```text
@@ -82,6 +82,10 @@ model listen avc 640 640 192.168.1.164
 
 The sender runs uncapped by default. It encodes the next frame while the
 Dell processes the previous one. Only one frame is outstanding on the wire.
+On the PC one encoder worker runs independently of reply collection. File
+encoding starts immediately. Live capture uses the last receiver and encode
+times to aim for a packet ready 0.6 ms before the next send. This keeps the
+image fresh without a fixed frame rate.
 The frame count sets the run length. Use a new CSV path for each run.
 
 ```sh
@@ -94,10 +98,43 @@ in uncapped mode and imposes no delay. The printed FPS counts matching
 sequence replies over wall time. Check their contents separately below.
 
 Each access unit is Annex B baseline H.264, with SPS, PPS and one progressive
-CAVLC IDR slice, POC type 2, uncropped and macroblock aligned. Use limited
-range BT.709. The driver checks the surface and scratch sizes before accepting
-a format. Each encoded unit is limited to 508 KiB. Inter-frame video and
+CAVLC IDR slice and POC type 2. The coded dimensions are macroblock aligned.
+The SPS may trim up to 14 lines of bottom padding in pairs. Thus a coded
+1920 × 1088 picture can expose 1920 × 1080 visible pixels. Use limited-range
+BT.709. Each encoded unit is limited to 1,020 KiB. Inter-frame video and
 arbitrary camera streams are outside this example.
+
+### Full desktop or 1080p file
+
+With the decoder open and model loaded, replace the example IP with the
+sender's address. Stop the listener before restarting sequence numbers.
+
+```text
+model stop
+model listen avc 1920 1080 crop 420 0 1080 1080 192.168.1.164
+```
+
+```sh
+python benchmark.py 192.168.1.223 --desktop live.csv --count 6000
+```
+
+This sends **all of Windows output 0** over unencrypted UDP. Use a private
+link. The sender captures 1920 × 1080, converts to 8-bit NV12 and encodes
+with NVENC. The CSV contains timing and detection results. The sender never
+writes desktop pictures to disk. An unchanged desktop can repeat, so reply
+throughput can exceed the display refresh rate.
+
+The Dell decodes the full picture. The image engine samples the central
+1080 × 1080 square into the model's 640 × 640 input. Convert model coordinates
+back to desktop pixels with `x = 420 + x_model × 1080 / 640` and
+`y = y_model × 1080 / 640`. Use `crop 640 220 640 640` for a centre crop
+without scaling. Omit the crop to resize the entire picture.
+
+To use a reproducible 8-bit NV12 file, replace `--desktop` with
+`input.nv --full-hd`. Pass `--full-hd --crop 420 0 1080 1080` to
+`reference.py` for the first crop above.
+
+### Finish and check a file run
 
 After the sender finishes, stop reception and wait for the last job to finish.
 Saving either file is optional. Use new paths.

@@ -3,11 +3,23 @@
 #include <string.h>
 #include "drivers/video/avc.h"
 int main(void){
+    for(unsigned i=0;i<64;i++){
+        uint8_t sample[68]={0};
+        sample[i+2]=1;
+        assert(avc_prefix(sample,i+2,0)==i+2);
+        assert(avc_prefix(sample,sizeof sample,0)==i);
+        assert(avc_prefix(sample,sizeof sample,i+1)==sizeof sample);
+    }
     // Header fields from a 640x640 baseline NVENC IDR. Macroblock data is
     // not part of the host parser test.
     uint8_t stream[]={0,0,0,1,0x67,0x42,0xc0,0x1f,0x95,0x90,0x0a,0x01,0x46,0xc0,
         0,0,1,0x68,0xcb,0x8f,0x20,0,0,1,0x65,0xb8,4,0x0c,0xf1,0x18,0xa0};
     AvcPicture p;
+    uint8_t hd[]={0,0,1,0x67,0x42,0xc0,0x2a,0x95,0x90,0x07,0x80,0x22,0x7e,0x5c,
+        0,0,1,0x68,0xcb,0x8f,0x20,0,0,1,0x65,0xb8,4,0x0c,0xf2,0x72};
+    assert(avc_picture(hd,sizeof hd,&p)&&p.width==1920&&p.height==1080);
+    hd[13]=0x04; // bottom crop exceeds a macroblock
+    assert(!avc_picture(hd,sizeof hd,&p));
     assert(avc_picture(stream,sizeof stream,&p));
     assert(p.width==640&&p.height==640&&p.qp==14&&p.header_bits==36&&
            p.deblock==0&&p.offset==24&&p.length==7);
