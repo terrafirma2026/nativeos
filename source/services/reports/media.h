@@ -8,6 +8,11 @@ static void skl_media_info(Report *r){
     SAY("Head ");HEX(vcs_read(0x12034),8);SAY(" tail ");HEX(vcs_read(0x12030),8);
     SAY(" mode ");HEX(vcs_read(0x1209c),8);SAY(" IIR ");HEX(vcs_read(0x44318),8);
     SAY(" errors ");HEX(vcs_read(0x120b0),8);
+    if(vcs.gt_ratio){
+        ENDL();SAY("GT MHz | initial ");DEC((vcs.gt_initial*50+1)/3);
+        SAY(" | requested ");DEC(vcs.gt_ratio*50/3);
+        SAY(" | current ");DEC(((vcs_read(GT_STAT)>>23)*50+1)/3);
+    }
     if(vcs.surface.width){
         ENDL();SAY("AVC ");DEC(vcs.frames);SAY(" | MFD ");HEX(vcs.error_flags,8);
         SAY(" | MB ");HEX(vcs.blocks,8);SAY(" | ticks ");DEC(vcs.elapsed);

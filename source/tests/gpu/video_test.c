@@ -20,6 +20,7 @@ static unsigned pci_read(unsigned key,unsigned reg){
     return reg==4?7:reg==0x50?0x1c1:1<<16;
 }
 static int display_mapping(uintptr_t base,uint64_t n,int regs){
+    if(regs&&base==(uintptr_t)bar+0x130044&&n==0x14599c-0x130044)return 1;
     return regs&&base==(uintptr_t)bar+(8<<20)+524288&&n==1325*8;
 }
 static int skylake_programmable(unsigned id){return id==d.id;}
@@ -38,6 +39,7 @@ static void irq_stop(Device *dev,unsigned *irq,void *pin){
 static void wake(void){
     vcs_write(0xd88,0);
     assert(vcs_open()&&!vcs_open()&&!vcs_close());
+    if(vcs.gt_wake)vcs_write(GT_ACK,1);
     vcs_write(0xd88,1);vcs_write(0x1209c,512);
     vcs_timer(&vcs.timer,0);
 }
@@ -50,7 +52,11 @@ int main(void){
     wake();
     assert(!live&&vcs_read(0x880000)==3&&vcs_close());
     vcs_write(0x880000,0);
+    vcs_write(GT_ACK,0);
+    vcs_write(GT_CAP,0x060e16);
+    vcs_write(GT_REQ,18u<<23);
     wake();
+    assert(vcs_read(GT_REQ)==(66u<<23));
     assert(live&&vcs.state==VCS_WAIT&&vcs.ticket==1&&vcs.tail==24);
     assert(vcs_read(0x12038)==0x10001000&&vcs_read(0x12080)==0x10000000);
     vcs_write(0x44318,1);gpu_irqs++;vcs_event();
@@ -84,8 +90,29 @@ int main(void){
     uint32_t cmd[2]={0,0};
     assert(vcs_submit(cmd,2));
     vcs_timer(&vcs.timer,0);
+    assert(vcs_read(GT_REQ)==(18u<<23)&&vcs_read(GT_WAKE)==0x10000);
     assert(vcs.state==VCS_FAILED&&!vcs_close()&&live);
     vcs_write(0x12034,vcs.tail);
     assert(vcs_close()&&!live&&!vcs_read(0x880000)&&!vcs.irq);
+    // Unavailable wake, invalid clock limits or disabled
+    // turbo must all leave the platform request unchanged.
+    unsigned prior=18u<<23;
+    vcs.gt_wake=1;
+    vcs_write(GT_ACK,0);
+    vcs_gt_start();
+    assert(!vcs.gt_ratio&&vcs_read(GT_REQ)==prior);
+    vcs_write(GT_ACK,1);
+    vcs_write(GT_CAP,0x160e06);
+    vcs_gt_start();
+    assert(!vcs.gt_ratio&&vcs_read(GT_REQ)==prior);
+    vcs_write(GT_CAP,0x060e16);
+    vcs_write(GT_REQ,prior|(1u<<31));
+    vcs_gt_start();
+    assert(!vcs.gt_ratio&&vcs_read(GT_REQ)==(prior|(1u<<31)));
+    vcs_write(GT_REQ,prior);
+    vcs_gt_start();
+    assert(vcs.gt_ratio==66&&vcs_read(GT_REQ)==(66u<<23));
+    vcs_gt_stop();
+    assert(vcs_read(GT_REQ)==prior&&!vcs.gt_wake);
     puts("PASS Gen9 exclusion, ring ownership, completion fence and timeout quarantine");
 }

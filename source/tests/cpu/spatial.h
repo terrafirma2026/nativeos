@@ -125,6 +125,14 @@ static void spatial_tests(void){
     spatial_case((NativeShape){175,10,1,0},mono,0);
     spatial_case((NativeShape){5,4,117,121},l,1);
     spatial_case((NativeShape){5,4,117,121},l,0);
+    for(unsigned i=0;i<8;i++){
+        NativeLayer quad=l;
+        quad.stride_x=quad.stride_y=1+i/4;
+        quad.outputs=i%2?32:16;
+        NativeShape input={3+(4+i%4)*quad.stride_x,9,i<4?16:32,128};
+        spatial_case(input,quad,0);
+        spatial_case(input,quad,1);
+    }
     l.width=l.height=1;l.outputs=16;
     spatial_case((NativeShape){4,5,32,127},l,0);
     NativeShape output={0},s={2,3,1,0};
@@ -143,5 +151,5 @@ static void spatial_tests(void){
     assert(!native_infer_prepare_2d(&l,1,s,&output,0,0));
     l.stride_y=1;l.op=99;
     assert(!native_infer_prepare_2d(&l,1,s,&output,0,0)&&!output.width&&!allocations);
-    puts("PASS 122 spatial cases, asymmetric padding, partial tiles and invalid geometry");
+    puts("PASS spatial cases, asymmetric padding, partial tiles and invalid geometry");
 }

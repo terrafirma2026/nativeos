@@ -13,6 +13,61 @@
 | 9. Ethernet frames | Separate 3,600-frame raw NV12 and H.264 runs on the Dell. |
 | 10. End-to-end latency | 3,600 timed encode-to-reply measurements with independent box and score checks. |
 
+## HD 530 replay with the seven-layer box model
+
+The i5-6500T ran NativeOS on core 0 with workers 1–3. The unchanged
+[benchmark sender](examples/benchmark.py) encoded the same 96 NV12 frames
+20 times per build, uncapped, at QP 18. For the 1080p fixture we enlarged
+each held-out 640 × 640 image to 1080 × 1080 and reflected 420 columns on
+each side. This exercises full-frame decode and centre sampling, not live
+capture. The receiver used `model listen avc 1920 1080 crop 420 0 1080 1080 PEER`.
+Results depend on picture content and compressed size.
+
+| Cumulative change | Decode | Map + infer + peak | Receiver median / P99 | Replies/s |
+|---|---:|---:|---:|---:|
+| Starting build | 6.116 | 1.119 | 8.233 / 13.178 | 104.39 |
+| Pool from tiled luma | 6.115 | 1.037 | 8.071 / 12.960 | 105.84 |
+| Four-window AVX2 | 6.115 | 0.571 | 7.600 / 12.500 | 113.40 |
+| HD 530 clock request | 0.681 | 0.569 | 2.201 / 4.238 | 259.94 |
+
+Times are milliseconds and medians unless labelled. Combine mapping and
+inference per frame before computing percentiles. The first pool now runs
+during mapping. Receiver time starts with the first accepted fragment and
+ends at peak selection, before sending the reply. The short final run took
+5.255 ms median and 23.184 ms P99 from sender preparation to reply.
+With the separate 640 × 640 stream the final receiver median was 0.982 ms
+and P99 was 1.593 ms over 1,920 replies. All short runs matched the original
+boxes and scores. FFmpeg and the exported-model reference also agreed with
+all 5,780 output bytes on the last 1080p frame.
+
+After closing and reopening the decoder, 19,200 uncapped 1080p replies
+over 84.475 s averaged **227.29 FPS**. No missing replies, differing
+boxes or scores, decoder errors or queue drops were recorded. The package
+reported 49 °C at the end. This run measured replay, not camera latency.
+
+| Sustained 1080p, ms | Median | P99 | Max |
+|---|---:|---:|---:|
+| Fragment assembly and dispatch overhead | 0.952 | 2.588 | 2.771 |
+| Decode | 0.681 | 1.082 | 1.100 |
+| Map + infer + peak | 0.570 | 0.583 | 0.590 |
+| Receiver total | 2.202 | 4.240 | 4.358 |
+| Sender preparation through reply | 6.010 | 17.253 | 38.013 |
+
+Assembly and dispatch overhead is the per-frame receiver residual after
+subtracting decode, mapping and inference. Percentiles are independent.
+The largest round trip included 1.963 ms inside the receiver. Its remaining
+time included 3.472 ms of sender preparation and encoding, 9.064 ms waiting
+to send and 23.515 ms outside the receiver between send and reply.
+The measurements cannot separate network transit from host scheduling.
+
+The HD 530 driver requests the device's reported RP0 while the decoder
+is open. On this Dell `model media` showed 100 MHz on entry, a 1,100 MHz
+request and a 1,050 MHz reading after replay. These are samples of the GT
+clock, not continuous VCS frequency measurements. The request can increase
+idle power until `model media close` restores the prior request. A decoder
+fault also releases it. See the [Gen9 request units](https://codebrowser.dev/linux/linux/drivers/gpu/drm/i915/gt/intel_rps.c.html#1158)
+and [frequency registers](https://codebrowser.dev/linux/linux/drivers/gpu/drm/i915/gt/intel_gt_regs.h.html#772).
+
 ## Full HD receiver and CPU measurements
 
 The [1080p example](examples/README.md#full-desktop-or-1080p-file) decodes

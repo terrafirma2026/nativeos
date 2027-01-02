@@ -1,3 +1,35 @@
+static void mapped_done(void *ctx,int status){
+    assert(!ctx);
+    done(&received,status);
+}
+static void pooled_image(NativeImage f,const uint8_t *src,unsigned mask,unsigned count){
+    NativeLayer layers[]={
+        {.op=INFER_AVG_POOL,.width=4,.height=4,.stride_x=4,.stride_y=4},
+        {.op=INFER_MAX_POOL,.width=1,.height=1,.stride_x=1,.stride_y=1},
+        {.op=INFER_MAX_POOL,.width=1,.height=1,.stride_x=1,.stride_y=1}
+    };
+    NativeModelInfo info={.input={132,12,1,13},.layers=count};
+    InferSource source={.image=layers,.limit=UINT32_MAX,.buffered=1};
+    NativeInference *m=infer_prepare(source,&info,mask,0);
+    f.gain_q8=181;
+    NativeInference *p=native_image_prepare(f,info.input,mask,0);
+    uint8_t image[132*12],expect[33*3];
+    assert(p&&m&&!native_infer_submit(p,src,p->input_bytes,image,sizeof image,done,&received));
+    drain(INFER_OK);
+    assert(!native_infer_submit(m,image,sizeof image,expect,sizeof expect,done,&received));
+    drain(INFER_OK);
+    image_bind(p,m);
+    assert(p->output_bytes==(count==1?sizeof image:sizeof expect));
+    assert(!native_infer_submit(p,src,p->input_bytes,p->out,p->output_bytes,done,&received));
+    native_infer_cancel(p);
+    drain(INFER_CANCELLED);
+    assert(!native_infer_submit(p,src,p->input_bytes,p->out,p->output_bytes,done,&received));
+    drain(INFER_OK);
+    assert(!infer_mapped(m,p,mapped_done));
+    drain(INFER_OK);
+    assert(!memcmp(m->out,expect,sizeof expect));
+    assert(!native_infer_release(p)&&!native_infer_release(m)&&!allocations);
+}
 static void image_tests(void){
     static uint8_t source[5*805],out[3*263*9+1];
     for(unsigned i=0;i<sizeof source;i++)source[i]=(i*23+i/41+73)&255;
@@ -100,6 +132,12 @@ static void image_tests(void){
     shape=(NativeShape){137,34,3,0};
     for(unsigned i=0;i<2;i++){
         if(i){f.pitch=f.uv_pitch=256;f.uv_offset=16384;f.format=INFER_NV12_Y_709;}
+        for(unsigned n=1;n<=3;n++){
+            pooled_image(f,i?tiled:linear,0,n);
+#ifdef INFER_X64
+            pooled_image(f,i?tiled:linear,14,n);
+#endif
+        }
         p=native_image_prepare(f,shape,0,0);
         assert(p&&!native_infer_submit(p,i?tiled:linear,i?sizeof tiled:sizeof linear,
                                       i?actual:expect,sizeof actual,done,&received));

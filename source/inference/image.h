@@ -12,6 +12,50 @@ typedef struct {
 static uint8_t image_clip(int v){return v<0?0:v>255?255:v;}
 static uint8_t image_luma(unsigned y){return image_clip((298*((int)y-16)+128)>>8);}
 
+static inline unsigned image_sum4(const uint8_t *p,const uint32_t *x,const uint8_t *q){
+    return q[p[x[0]]]+q[p[x[1]]]+q[p[x[2]]]+q[p[x[3]]];
+}
+// Map only the samples a complete 4x4 average needs. Keep per-pixel
+// rounding and clipping identical to the ordinary image and pool tiles.
+static int image_pool4(InferLane *lane,unsigned row,unsigned col){
+    const InferBatch *b=lane->batch;
+    const InferImage *g=(const InferImage *)b->layer->window;
+    const unsigned width=g->window.out_width;
+    unsigned x=col*(IMAGE_SPAN/INFER_COLS),n=width-x;
+    if(n>IMAGE_SPAN)n=IMAGE_SPAN;
+    const uint32_t *y=g->axis+width+row*4;
+    const uint8_t *q=g->transfer,*a=b->src+y[0],*c=b->src+y[1],*d=b->src+y[2],*e=b->src+y[3];
+    uint8_t *dst=b->dst+row*(width/4)+x/4;
+    const uint32_t *map=g->axis+x;
+    for(unsigned i=0;i<n;i+=4){
+        const uint32_t *s=map+i;
+        dst[i/4]=(image_sum4(a,s,q)+image_sum4(c,s,q)+image_sum4(d,s,q)+image_sum4(e,s,q)+8)>>4;
+    }
+    return ++lane->tile<lane->limit;
+}
+
+// Bind once to a buffered model. Its original layers stay intact for
+// direct tensor input and receptive-field calculations.
+static inline void image_bind(NativeInference *image,NativeInference *model){
+    InferImage *g=(InferImage *)image->layers->window;
+    const NativeImage *f=&g->frame;
+    const InferWindow *pool=model->layers->window;
+    image->out=model->scratch[1];
+    if(model->count<2||!pool||pool->run!=infer_luma_pool||pool->kw!=4||pool->kh!=4||
+       pool->sx!=4||pool->sy!=4||((pool->width|pool->height)&3)||
+       f->format<INFER_NV12_601||g->window.channels!=1||g->window.out_width!=pool->width||
+       image->output_bytes!=model->input_bytes)return;
+    uint32_t *rows=g->axis+pool->width;
+    for(unsigned i=0;i<pool->height;i++){
+        unsigned y=rows[i];
+        rows[i]=f->format==INFER_NV12_Y_709?(y&~31u)*f->pitch+(y&31)*16:y*f->pitch;
+    }
+    g->window.run=image_pool4;
+    image->layers->tiles/=4;
+    image->output_bytes/=16;
+    image->out=model->scratch[0];
+}
+
 static int image_tile(InferLane *lane,unsigned row,unsigned col){
     InferBatch *b=lane->batch;
     const InferImage *g=(const InferImage *)b->layer->window;

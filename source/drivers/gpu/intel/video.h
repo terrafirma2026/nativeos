@@ -16,6 +16,7 @@ static struct {
     volatile uint64_t *pte;
     uint64_t seen;
     unsigned state,base,tail,ticket,irq,imr,stam,gt_mask,irq_count;
+    unsigned gt_wake,gt_ratio,gt_saved,gt_initial;
     const char *error;
 } vcs;
 static uint32_t vcs_read(unsigned offset){return skl_de_read(gpu.regs,offset);}
@@ -25,6 +26,30 @@ static void vcs_write(unsigned offset,uint32_t value){
 static void vcs_wake(int on){
     vcs_write(0xa270,0x10000|on);
     (void)vcs_read(0xd88);
+}
+// Skylake GT2. Acquire our own GT forcewake bit alongside the media
+// request. Never wait on it or take over an existing owner's request.
+enum { GT_WAKE=0xa188,GT_ACK=0x130044,GT_CAP=0x145998,GT_REQ=0xa008,GT_STAT=0xa01c };
+static void vcs_gt_start(void){
+    if(!vcs.gt_wake||!(vcs_read(GT_ACK)&1))return;
+    unsigned cap=vcs_read(GT_CAP),max=cap&255,base=(cap>>8)&255,min=(cap>>16)&255;
+    unsigned saved=vcs_read(GT_REQ);
+    // RP0 is in 50 MHz units. Gen9 requests are in 50/3 MHz units.
+    if(!min||min>base||base>max||max>85||saved&(1u<<31))return;
+    vcs.gt_initial=vcs_read(GT_STAT)>>23;
+    vcs.gt_saved=saved;
+    vcs.gt_ratio=3*max;
+    vcs_write(GT_REQ,vcs.gt_ratio<<23);
+}
+static void vcs_gt_stop(void){
+    if(!vcs.gt_wake)return;
+    if(vcs.gt_ratio){
+        vcs_write(GT_REQ,vcs.gt_saved);
+        (void)vcs_read(GT_REQ);
+    }
+    vcs_write(GT_WAKE,0x10000);
+    (void)vcs_read(GT_ACK);
+    vcs.gt_wake=vcs.gt_ratio=0;
 }
 static uint64_t skl_aperture(Device *d){
     unsigned units=((pci_read(d->key,0x60)>>16)&31)+1;
@@ -40,6 +65,7 @@ static int vcs_present(void){
     return gpu.device&&gpu.regs&&gpu.kind==GPU_INTEL&&skylake_programmable(gpu.device->id);
 }
 static void vcs_restore(void){
+    vcs_gt_stop();
     if(vcs.irq){
         vcs_write(SKL_MASTER,0);
         vcs_write(0x4431c,0);
@@ -82,6 +108,7 @@ static void vcs_notify(void){
 }
 static const FrameDecoder skl_decoder;
 static void vcs_fail(const char *why){
+    vcs_gt_stop();
     channel_cancel(&vcs.channel,vcs.ticket);
     vcs.state=VCS_FAILED;vcs.error=why;
     active_decoder=NULL;
@@ -214,6 +241,7 @@ static const char *vcs_bind(void){
     (void)vcs_read(0x12030);
     vcs_write(0x1203c,(VCS_RING_BYTES-4096)|1);
     if(!(vcs_read(0x1203c)&1))return "ring disabled";
+    vcs_gt_start();
     return NULL;
 }
 static void vcs_timer(NativeTimer *t,uint64_t late){
@@ -234,6 +262,12 @@ static int vcs_open(void){
     vcs.timer.fire=vcs_timer;
     if(!timer_after_ms(1,&vcs.timer))return 0;
     vcs.state=VCS_WAKING;
+    if(gpu.device->length[0]==(16u<<20)&&
+       display_mapping((uintptr_t)gpu.regs+GT_ACK,GT_CAP+4-GT_ACK,1)&&
+       !(vcs_read(GT_ACK)&1)){
+        vcs.gt_wake=1;
+        vcs_write(GT_WAKE,0x10001);
+    }
     vcs_wake(1);
     return 1;
 }

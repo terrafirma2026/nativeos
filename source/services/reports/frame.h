@@ -1,6 +1,5 @@
 #pragma once
-// Foreground owns the session. Both stages reuse the loaded model's input
-// bank. The frame remains owned until both callbacks have retired.
+// Foreground owns the session. The frame remains owned until both callbacks retire.
 static struct {
     NativeInference *image;
     uint8_t *data;
@@ -39,15 +38,13 @@ static void frame_done(void *ctx,int status){
 static void frame_mapped(void *ctx,int status){
     (void)ctx;
     vision.mapped=ticks();
-    NativeInference *p=model_plan;
-    if(!status)status=native_infer_submit(p,p->scratch[1],p->input_bytes,p->out,p->output_bytes,
-                                        frame_done,NULL);
+    if(!status)status=infer_mapped(model_plan,vision.image,frame_done);
     if(status)model_state=status;
 }
 static int frame_start(const uint8_t *source){
     NativeInference *p=vision.image;
     vision.started=ticks();
-    return native_infer_submit(p,source,p->input_bytes,model_plan->scratch[1],
+    return native_infer_submit(p,source,p->input_bytes,p->out,
                                p->output_bytes,frame_mapped,NULL);
 }
 static int frame_number(const char **args){
@@ -84,7 +81,9 @@ static NativeInference *frame_prepare(const char **args,const FrameDecoder *deco
     for(unsigned i=0;i<model_plan->workers;i++)mask|=1ull<<model_plan->lane[i].worker;
     *args=s;
     if(layout)*layout=f;
-    return native_image_prepare(f,shape,mask,0);
+    NativeInference *image=native_image_prepare(f,shape,mask,0);
+    if(image)image_bind(image,model_plan);
+    return image;
 }
 static const char *frame_file(const char *args,int remote_io){
     NativeInference *p=frame_prepare(&args,NULL,NULL);

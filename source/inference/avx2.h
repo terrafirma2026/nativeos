@@ -66,6 +66,38 @@ AVX_BLOCK void infer_block(const uint8_t *a,const int8_t *w,int32_t *sum,
         }
     }
 }
+// Four adjacent windows share weights and bias. Read the three input
+// rows in place. In a short last group duplicate the first valid address
+// for unused lanes and suppress their stores.
+__attribute__((target("avx2")))
+static int infer_conv_quad(InferLane *lane,unsigned group,unsigned col){
+    const InferBatch *b=lane->batch;
+    const InferLayer *d=b->layer;
+    const InferWindow *g=d->window;
+    unsigned groups=(g->out_width+3)/4,y=group/groups,x=group%groups*4;
+    unsigned left=g->out_width-x,step=g->sx*g->channels,pitch=g->width*g->channels;
+    unsigned dx1=left>1?step:0,dx2=left>2?2*step:0,dx3=left>3?3*step:0;
+    const uint8_t *src=b->src+y*g->sy*pitch+x*step;
+    const int8_t *w=d->weights+col*d->stride;
+    const __m256i one=_mm256_set1_epi16(1);
+    __m256i x0=_mm256_load_si256((const __m256i *)(d->bias+col));
+    __m256i y0=_mm256_load_si256((const __m256i *)(d->bias+col+8));
+    __m256i x1=x0,x2=x0,x3=x0,y1=y0,y2=y0,y3=y0;
+    for(unsigned j=0;j<3;j++){
+        const uint8_t *a=src+j*pitch;
+        for(unsigned i=0;i<3*g->channels;i+=4,w+=64){
+            __m256i l=_mm256_load_si256((const __m256i *)w);
+            __m256i h=_mm256_load_si256((const __m256i *)(w+32));
+            U8_ROW(0,a+i);U8_ROW(1,a+i+dx1);U8_ROW(2,a+i+dx2);U8_ROW(3,a+i+dx3);
+        }
+    }
+    uint8_t *out=b->dst+(y*g->out_width+x)*d->outputs+col;
+    infer_store(out,x0,y0,d);
+    if(left>1)infer_store(out+d->outputs,x1,y1,d);
+    if(left>2)infer_store(out+2*d->outputs,x2,y2,d);
+    if(left>3)infer_store(out+3*d->outputs,x3,y3,d);
+    return ++lane->tile<lane->limit;
+}
 // Eight independent 16-byte dots. Horizontal sums stay within each
 // 128-bit half, so interleave the even and odd rows before quantising.
 AVX_BLOCK __m256i infer_scores(const uint8_t *a,__m256i w,__m256i bias){

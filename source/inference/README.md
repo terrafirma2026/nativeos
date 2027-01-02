@@ -7,6 +7,19 @@ NativeOS applications linked into the system can use the [public C API](../sdk/i
 For variable-size boxes, see the [single-class luma trainer](examples/boxes/README.md).
 The C engine reads the tiled decoder's Y plane directly and returns one peak.
 
+For NV12 input followed by a complete 4 × 4 luma average with stride 4
+and at least one more layer, the frame path samples directly into the
+first pool's output. Each sample still goes through the original transfer
+table before averaging. At 640 × 640 this skips a 400 KiB write and read
+and one worker dispatch. The scratch banks remain available for ordinary
+tensor submissions. Other image layouts keep the separate mapping pass.
+
+On AVX2, complete 3 × 3 convolutions with safe weight pairs, 4–32 input
+channels in multiples of four and full 16-channel output blocks share one
+weight load across up to four adjacent windows. Each row is read in place.
+Short groups discard inactive lanes without reading beyond the image.
+See the [Dell replay measurements](ROADMAP.md#hd-530-replay-with-the-seven-layer-box-model).
+
 ## Quantised arithmetic
 
 Dense and convolution layers map unsigned bytes to unsigned bytes. Store signed weights in output-major order. The optional signed 32-bit bias is in accumulator units.

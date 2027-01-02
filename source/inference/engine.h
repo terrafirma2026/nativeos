@@ -76,6 +76,20 @@ static int infer_start(NativeInference *p,const uint8_t *src){
     return 1;
 }
 
+static int infer_begin(NativeInference *p,unsigned first,const uint8_t *src,
+                       uint8_t *dst,NativeInferred done,void *ctx){
+    p->index=first;p->out=dst;p->complete=done;p->context=ctx;
+    p->batch.cancel=0;
+    if(!infer_start(p,src))return INFER_BUSY;
+    infer_active=p;
+    return INFER_OK;
+}
+// Called by the completion of a bound image. The engine has retired all
+// image workers before handing their destination to the next layer.
+static inline int infer_mapped(NativeInference *p,const NativeInference *image,NativeInferred done){
+    unsigned first=image->layers->window->run==image_pool4;
+    return infer_begin(p,first,image->out,p->out,done,NULL);
+}
 int native_infer_submit(NativeInference *p,const uint8_t *src,size_t n,
                         uint8_t *dst,size_t m,NativeInferred done,void *ctx){
     if(!p||!src||!dst||!done)return INFER_INVALID;
@@ -84,11 +98,7 @@ int native_infer_submit(NativeInference *p,const uint8_t *src,size_t n,
     uintptr_t a=(uintptr_t)src,b=(uintptr_t)dst;
     if(n<in||m<out||in>UINTPTR_MAX-a||out>UINTPTR_MAX-b||
        (a<b+out&&b<a+in))return INFER_INVALID;
-    p->index=0;p->out=dst;p->complete=done;p->context=ctx;
-    p->batch.cancel=0;
-    if(!infer_start(p,src))return INFER_BUSY;
-    infer_active=p;
-    return INFER_OK;
+    return infer_begin(p,0,src,dst,done,ctx);
 }
 void native_infer_cancel(NativeInference *p){
     if(p&&infer_active==p)__atomic_store_n(&p->batch.cancel,1,__ATOMIC_RELEASE);
