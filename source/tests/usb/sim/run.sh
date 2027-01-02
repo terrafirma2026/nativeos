@@ -8,4 +8,6 @@ for role in 0 1;do
   "$S3_CC" -mabi=call0 -mtext-section-literals -Os -DFRONT=$role -I. -nostdlib -ffreestanding \
     -T tests/usb/sim/xtensa.ld tests/usb/sim/s3.c -o "s3-$role.elf"
 done
-python3 -u tests/usb/sim/bus.py
+for unplug in controller source;do
+  UNPLUG=$unplug python3 -u tests/usb/sim/bus.py
+done

@@ -162,7 +162,7 @@ static void intel_start(void){
     assert(u->radio.state==BT_READY&&!u->timer.due);drop(&b);
 }
 #include "sim/fixture.h"
-#include "drivers/usb/device/relay.h"
+#include "drivers/usb/routes.h"
 // Two identical external controllers, one pending receive and one removed.
 static unsigned aborted;
 static void relay_drop(UsbRelay *route,enum UsbDeviceEvent result,unsigned n){
@@ -176,6 +176,46 @@ static void answer(UsbBinding *b,unsigned op,const uint8_t *data,unsigned n){
     if(n)memcpy(p+4,data,n);
     done(b,2,s->active[2]->bytes);
     done(b,3,4+n);
+}
+static void routes_event(UsbClass *c,unsigned e){usb_routes_host(c->context,c,e);}
+static void routing(UsbDevicePort *port,UsbBinding *transport){
+    UsbRoutes session={0};
+    UsbRoute map[3]={0};
+    XSlot slot={0};
+    UsbClass c={.id=0xee03cafe,.event=routes_event,.context=&session};
+    UsbBinding b={.owner=&slot,.driver=&c,.allocate=page,.wake=wake,.mask=(1<<6)|(1<<7)|(1<<9)};
+    b.endpoint[6]=b.endpoint[7]=(UsbClassEndpoint){64,USB_PIPE_BULK,2};
+    b.endpoint[9]=(UsbClassEndpoint){3,USB_PIPE_INTERRUPT,2};
+    assert(usb_class_register(&c));c.bound=&b;
+    assert(!usb_routes_match(&b,1,port,map,3)&&!usb_routes_match(&b,2,port,map,2));
+    assert(usb_routes_match(&b,2,port,map,3)==3);
+    assert(map[0].target==1&&map[1].target==129&&map[2].target==130);
+    map[2].target=129;
+    assert(!usb_routes_start(&session,&c,port,map,3));
+    map[2].target=130;b.endpoint[9].payload=4;
+    assert(!usb_routes_start(&session,&c,port,map,3));
+    b.endpoint[9].payload=3;b.endpoint[9].kind=USB_PIPE_ISO;
+    assert(!usb_routes_start(&session,&c,port,map,3));
+    b.endpoint[9].kind=USB_PIPE_INTERRUPT;
+    assert(!b.pending&&!port->endpoint(port,1)->busy);
+    assert(usb_routes_start(&session,&c,port,map,3));
+    assert(b.pending==2&&slot.active[7]&&slot.active[9]);
+    done(transport,2,5);
+    usb_routes_device(&session,USB_DEV_INTERFACE);
+    assert(!usb_routes_idle(&session)&&!c.bound&&!usb_class_find(c.id));
+    // The host jobs can complete after unregister, without reaching the new alternate.
+    done(&b,7,3);done(&b,9,3);
+    answer(transport,XU_CANCEL,NULL,0);
+    assert(usb_routes_idle(&session)&&session.result==USB_DEV_INTERFACE);
+    assert(usb_class_register(&c));c.bound=&b;b.driver=&c;
+    assert(usb_routes_start(&session,&c,port,map,3));
+    done(transport,2,5);
+    usb_class_detach(&b);
+    assert(!usb_routes_idle(&session)&&session.result==USB_DEV_DETACH);
+    answer(transport,XU_CANCEL,NULL,0);
+    assert(usb_routes_idle(&session));
+    drop(&b);
+    puts("PASS dynamic interface routes, invalid maps, alternate change, late returns and source detach");
 }
 static void external(void){
     XSlot slot[3]={0};
@@ -214,6 +254,7 @@ static void external(void){
         assert(p->configured&&usb_device_pipe(p,129).data==pools[i]);
     }
     assert(!usb_device_next(ports[1]));
+    routing(ports[1],b+1);
     UsbRelay a={0},other={0};
     UsbPipe old=usb_device_pipe(ports[0],1),live=usb_device_pipe(ports[1],1);
     assert(usb_relay_start(&a,old,usb_device_pipe(ports[0],129),relay_drop));

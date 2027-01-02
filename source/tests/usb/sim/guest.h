@@ -1,6 +1,6 @@
 // Two isolated x86 guests boot the same image. PCI placement selects the role.
 #include "fixture.h"
-#include "drivers/usb/device/relay.h"
+#include "drivers/usb/routes.h"
 static const unsigned sizes[]={9,58,64};
 static uint8_t pattern[64];
 static unsigned sim_echo,sim_sent,sim_round;
@@ -25,28 +25,36 @@ static void sim_host(UsbClass *c,unsigned event){
         if(sim_echo==3&&++sim_round<3)sim_exchange(b);
     }
 }
-static void sim_return(UsbRelay *link,enum UsbDeviceEvent event,unsigned n){
-    (void)link;
-    if(event!=USB_DEV_COMPLETE||n!=sizes[sim_round])stop("FAIL relay");
-    sim_echo=1;
+static UsbRoutes sim_routes;
+static void sim_source(UsbClass *c,unsigned event){
+    usb_routes_host(&sim_routes,c,event);
 }
-static void sim_reported(UsbRelay *r,enum UsbDeviceEvent event,unsigned n){
-    (void)r;
-    if(event!=USB_DEV_COMPLETE||n!=sizeof sim_motion)stop("FAIL report completion");
-    sim_sent=1;
+static void sim_return(UsbRoute *r,unsigned n){
+    if(r->target==129){
+        if(sim_round>=3||n!=sizes[sim_round++])stop("FAIL relay");
+        if(sim_round==3)sim_mark("three echoes completed\n");
+    }else if(r->target==130){
+        if(n!=sizeof sim_motion)stop("FAIL interrupt");
+        sim_sent=1;
+    }
+}
+static void sim_change(void *ctx,enum UsbDeviceEvent e,unsigned key,unsigned value){
+    (void)ctx;(void)key;(void)value;
+    usb_routes_device(&sim_routes,e);
 }
 static void sim_test(void){
     static UsbClass listener={.id=0xee02cafe,.event=sim_host};
-    static UsbRelay route,move;
+    static UsbClass source={.id=0xee03cafe,.event=sim_source};
+    static UsbRoute map[3];
     static uint8_t arena[192] __attribute__((aligned(64)));
     static const UsbDescriptor tree={sim_config,sizeof sim_config};
-    UsbDeviceProfile profile={.device=sim_device,.full=&tree,.count=1,.arena=arena,.bytes=sizeof arena};
+    UsbDeviceProfile profile={.device=sim_device,.full=&tree,.count=1,.arena=arena,.bytes=sizeof arena,.event=sim_change};
     UINT64 limit=ticks()+30*hz;
     for(unsigned i=0;i<64;i++)pattern[i]=i*31;
     if(xhost_count!=1)stop("FAIL xHCI count");
     unsigned receiver=xhosts[0].dev->key==0x80003000;
     sim_mark(receiver?"receiver boot\n":"controller boot\n");
-    if(receiver&&!usb_class_register(&listener))stop("FAIL register");
+    if(!usb_class_register(receiver?&listener:&source))stop("FAIL register");
     int phase=0;
     for(;;){
         engine_dispatch();
@@ -59,32 +67,31 @@ static void sim_test(void){
             }
         }else{
             UsbDevicePort *p=usb_device_port();
-            if(!phase&&p){
+            if(!phase&&p&&source.bound){
                 sim_mark("controller registered\n");
                 if(p->caps.in!=6||p->caps.out!=2||p->caps.high_speed||!p->configure(p,&profile)||!p->connect(p,1))
                     stop("FAIL profile");
                 phase=1;
-            }else if(p&&p->configured&&(phase==1||(phase==2&&sim_echo))){
-                if(phase==1)sim_mark("remote configured\n");
-                else sim_round++;
-                sim_echo=0;
-                if(sim_round<3){
-                    if(!usb_relay_start(&route,usb_device_pipe(p,1),usb_device_pipe(p,129),sim_return))
-                        stop("FAIL route");
-                    phase=2;
+            }else if(phase==1&&p&&p->configured){
+                sim_routes.complete=sim_return;
+                unsigned count=usb_routes_match(source.bound,0,p,map,3);
+                if(count!=3||!usb_routes_start(&sim_routes,&source,p,map,count))stop("FAIL map");
+                sim_mark("remote configured, three source routes active\n");phase=2;
+            }else if(phase==2&&sim_sent&&sim_round==3){
+                sim_mark("report completed\n");phase=3;
+            }else if(phase==3&&usb_routes_idle(&sim_routes)){
+                if(source.bound)stop("FAIL source still bound");
+                if(p){
+                    if(!p->connect(p,0))stop("FAIL disconnect");
+                    phase=4;
                 }else{
-                    sim_mark("three echoes completed\n");
-                    if(!usb_relay_send(&move,usb_device_pipe(p,130),sim_motion,sizeof sim_motion,sim_reported))
-                        stop("FAIL input submission");
-                    phase=3;
+                    if(usb_device_live(&map[2].relay.to))stop("FAIL stale pipe");
+                    stop("PASS CONTROLLER controller unplug + stale pipe rejection");
                 }
-            }else if(phase==3&&sim_sent){
-                sim_mark("report completed\n");phase=4;
-            }else if(phase==4&&!p){
-                if(usb_relay_send(&move,move.to,sim_motion,sizeof sim_motion,sim_reported))
-                    stop("FAIL stale pipe");
-                stop("PASS CONTROLLER relay + detach + stale pipe rejection");
-            }
+            }else if(phase==4&&p&&!p->connected){
+                if(usb_device_live(&map[2].relay.to))stop("FAIL stale source");
+                stop("PASS CONTROLLER source unplug + peripheral disconnected");
+            }else if(phase==2&&!sim_routes.source)stop("FAIL route stopped");
         }
         engine_wait(limit,0);
     }

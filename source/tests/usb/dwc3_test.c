@@ -482,6 +482,13 @@ int main(void){
     finish(2,503);test_relay_forwarded();
     finish(3,0);assert(test_returns==1);
     puts("PASS DWC3 shared OUT to IN relay");
+    route_begin(p,0);pump();finish(2,503);route_host_return();
+    assert(usb_routes_idle(&routes)&&routes.result==USB_DEV_COMPLETE);
+    route_begin(p,1);route_host_return();pump();
+    assert(p->endpoint(p,129)->data[8]==9);
+    finish(3,0);
+    assert(usb_routes_idle(&routes)&&routes.result==USB_DEV_COMPLETE);
+    puts("PASS DWC3 mapped host class transfers in both directions");
     UsbTransfer a={out.data,512,done},b={in.data,64,done};
     assert(usb_pipe_submit(&out,&a)&&usb_pipe_submit(&in,&b));
     pump();finish(2,400);finish(3,0);

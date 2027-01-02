@@ -31,8 +31,36 @@ the route. The cancellation reply or detach returns the request exactly once.
 After detach or reconfiguration reacquire the pipes. The same API works with
 DWC2, DWC3 and external ports.
 
-The [four-guest simulation](../../tests/usb/sim) exercises a fixed test
-profile. The simulated S3 images are test fixtures only.
+### Routing a selected host interface
+
+[USB routes](routes.h) connect a dedicated host class to a configured
+device port. The application chooses the source attachment and target port.
+The host binding exposes only the endpoints it owns in the active alternate.
+The target profile supplies its own identity, descriptors and control policy.
+
+1. Register a dedicated `UsbClass` and pass its events to
+   `usb_routes_host(&session, driver, event)`. Pass peripheral events to
+   `usb_routes_device(&session, event)` before handling them in the app.
+2. Once both sides are configured, call
+   `usb_routes_match(binding, interface_number, port, routes, capacity)`
+   with zeroed, persistent `UsbRoute` storage. Zero means no complete, unique
+   match. To resolve ambiguity, supply explicit `source` and `target` addresses.
+3. Call `usb_routes_start(&session, driver, port, routes, count)` on the I/O
+   foreground. It checks the whole map before queuing. Each route moves one
+   packet at a time. IN travels from the selected device to the remote host.
+   OUT travels back. Completion schedules the next packet independently.
+4. Call `usb_routes_stop(&session, USB_DEV_CANCELLED)` to end the session.
+   Stop unregisters its dedicated class. Wait for `usb_routes_idle(&session)`
+   before releasing storage or reconnecting. Disconnect the port separately
+   if its other functions should also go away.
+
+Both endpoints must agree on direction, bulk or interrupt type, and payload
+size. A reset, halt, configuration or alternate change ends the selection.
+Register again and match the new live endpoints. ISO scheduling, arbitrary
+control forwarding and descriptor cloning are outside this packet API.
+
+The [four-guest simulation](../../tests/usb/sim) binds a separate virtual
+source to the test profile. The simulated S3 images are test fixtures only.
 
 ## Control-only enumeration
 

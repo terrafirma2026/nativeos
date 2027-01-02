@@ -55,7 +55,13 @@ class Port:
                          "-kernel", f"s3-{role}.elf", *chardev("phy", end),
                          "-global", "esp32s3-usb.chardev=phy", *chardev("wire", uart),
                          "-serial", "chardev:wire"], f"s3-{role}", end, uart)
-        self.host, pc = pair()
+        host, pc = pair()
+        extra, fds = [], []
+        if role:
+            source, peer = pair()
+            self.source = Loopback(source)
+            extra = [*chardev("source", peer), "-device", "usb-redir,chardev=source,bus=x.0,port=2"]
+            fds.append(peer)
         self.pc = spawn(["qemu-system-x86_64", "-L", env["QEMU_DATA"], "-machine", "q35",
                          "-cpu", "max", "-smp", "4,cores=4,threads=1,sockets=1",
                          "-accel", "tcg", "-m", "384", "-nic", "none", "-display", "none",
@@ -66,8 +72,12 @@ class Port:
                          "-drive", "if=none,id=disk,format=raw,file=hd.img",
                          "-device", "nvme,drive=disk,serial=TestOnly,addr=7,bootindex=1",
                          "-device", f"qemu-xhci,id=x,addr={6-role}",
-                         *chardev("port", pc), "-device", "usb-redir,chardev=port,bus=x.0,port=1"],
-                        self.name, pc)
+                         *chardev("port", pc), "-device", "usb-redir,chardev=port,bus=x.0,port=1", *extra],
+                        self.name, pc, *fds)
+        self.init_bus(host)
+
+    def init_bus(self, host):
+        self.host = host
         self.send(0, 0, pack("<64sI", b"NativeOS simulated USB bus", 0x72))
         self.ready = self.attached = False
         self.incoming = {}
@@ -132,7 +142,7 @@ class Port:
         self.send(5, 0, types + intervals + interfaces + pack("<32H", *sizes))
         self.send(1, 0, bytes([1]) + dev[4:7] + dev[8:14])
         self.attached = True
-        print(self.name, "S3 enumerated", "%04x:%04x" % unpack("<HH",dev[8:12]), cfg[4], "interfaces")
+        print(self.name, "enumerated", "%04x:%04x" % unpack("<HH",dev[8:12]), cfg[4], "interfaces")
 
     def recv(self, size):
         buf = bytearray()
@@ -219,15 +229,52 @@ class Port:
                 self.send(103, 0, pack("<BBH", ep, 0, len(data))+data)
 
 
+class Loopback(Port):
+    """Independent vendor device on xHCI port 2. No direct link to either S3."""
+    def __init__(self, host):
+        self.name = "source"
+        self.init_bus(host)
+        self.replies = []
+
+    def control(self, typ, req, value, index, length):
+        if req == 9:
+            return b""
+        assert req == 6, (typ, req, value)
+        desc = {256: bytes([18,1,0,2,0,0,0,64,0xfe,0xca,3,0xee,0,1,0,0,0,1]),
+                512: bytes([9,2,39,0,1,1,0,128,50, 9,4,0,0,3,255,0,0,0,
+                            7,5,3,2,64,0,0, 7,5,131,2,64,0,0, 7,5,132,3,3,0,1])}
+        return desc[value][:length]
+
+    def token(self, line):
+        if line == "state":
+            return {"dctl": 0}
+        if line in ("reset", "enum"):
+            self.replies.clear()
+            return
+        if line.startswith("out 3 "):
+            self.replies.append(line[6:])
+            return {"result":"ACK"}
+        if line == "in 3" and self.replies:
+            return {"result":"DATA", "data":self.replies.pop(0)}
+        if line == "in 4" and len(self.bulk)==6 and not self.motion:
+            return {"result":"DATA", "data":"0003fe"}
+        assert line in ("in 3", "in 4"), line
+        return {"result":"NAK"}
+
+
 def test():
     left, right = pair()
     a, b = Port(1, left), Port(0, right)
+    ports = (a, b, a.source)
+    unplug = env.get("UNPLUG", "controller")
+    finish = {"controller": "controller unplug + stale pipe rejection",
+              "source": "source unplug + peripheral disconnected"}[unplug]
     end = time.monotonic()+55
     disconnected = False
     while time.monotonic()<end:
-        ready = select.select([a.host, b.host], [], [], .003)[0]
-        for port in (a, b):
-            if port.pc.poll() is not None or port.s3.poll() is not None:
+        ready = select.select([p.host for p in ports], [], [], .003)[0]
+        for port in ports:
+            if port is not a.source and (port.pc.poll() is not None or port.s3.poll() is not None):
                 raise RuntimeError(port.name+" guest exited")
             if port.host in ready:
                 port.process()
@@ -237,19 +284,22 @@ def test():
         if any("FAIL" in s for s in logs):
             raise RuntimeError(logs)
         if all("boot\n" in s for s in logs):
-            for port in (a, b):
+            for port in ports:
                 if port.ready and not port.attached and not disconnected:
                     port.attach()
         if "PASS RECEIVER" in logs[1] and "report completed" in logs[0] and not disconnected:
-            a.send(2, 0)
+            (a.source if unplug == "source" else a).send(2, 0)
             disconnected = True
-        if disconnected and "PASS CONTROLLER" in logs[0]:
-            assert b.motion == ["0003fe"]
+        # The VM writes the debug console one byte at a time.
+        if disconnected and "PASS CONTROLLER " + finish in logs[0]:
+            assert b.motion == a.source.motion == ["0003fe"]
             expected = [(ep, bytes(i*31 % 256 for i in range(n)).hex())
                         for n in (9, 58, 64) for ep in (1, 129)]
             assert b.bulk == expected, b.bulk
+            assert a.source.bulk == [(ep+2, data) for ep, data in expected], a.source.bulk
+            print("PASS independent xHCI source 03/83/84 mapped to 01/81/82")
             print("Receiver bulk OUT and IN equal at 9, 58 and 64 bytes. Mouse IN", b.motion)
-            print("PASS dual x86 + dual S3, bidirectional bulk, synthetic mouse and controller withdrawal")
+            print("PASS dual x86 + dual S3, bidirectional bulk, synthetic mouse and", unplug, "withdrawal")
             return
     raise TimeoutError("virtual USB link")
 

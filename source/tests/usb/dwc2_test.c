@@ -258,6 +258,13 @@ static void queued_bulk(UsbDevicePort *d){
     complete(17,1,503);test_relay_forwarded();
     complete(1,1,0);assert(test_returns==1);
     puts("PASS DWC2 shared OUT to IN relay");
+    route_begin(d,0);complete(17,1,503);route_host_return();
+    assert(usb_routes_idle(&routes)&&routes.result==USB_DEV_COMPLETE);
+    route_begin(d,1);route_host_return();
+    assert(d->endpoint(d,129)->data[8]==9);
+    complete(1,1,0);
+    assert(usb_routes_idle(&routes)&&routes.result==USB_DEV_COMPLETE);
+    puts("PASS DWC2 mapped host class transfers in both directions");
     UsbDeviceTransfer a={.data=arena+8192,.bytes=4096,.done=done};
     UsbDeviceTransfer b={.data=arena+12288,.bytes=600,.done=done};
     UsbDeviceTransfer c={.data=arena+16384,.bytes=0,.done=done};
