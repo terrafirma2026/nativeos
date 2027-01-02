@@ -108,6 +108,7 @@ static int module_shutdown(void);
 static int power_pending;
 #include "ui/adapters/settings.h"
 static const char *ui_power(int off){
+    if(!model_idle())return "Model busy";
     if(!ws_all_idle()||!usb_idle())return "Storage busy";
     if(!settings_drain())return settings_warning;
     if(!usb_flush_all())return "Storage flush failed";

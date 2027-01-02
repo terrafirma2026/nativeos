@@ -5,6 +5,25 @@
 NativeOS applications linked into the system can use the [public C API](../sdk/inference.h). The engine uses NativeOS pages, worker mailboxes and foreground events. It has no scheduler, device registry or background job of its own. Dynamically loaded programs do not yet have an inference binding.
 
 For variable-size boxes, see the [single-class luma trainer](examples/boxes/README.md).
+
+## Video path
+
+```text
+Detected GPU → registered AVC decoder → model media open
+                                        ↓
+UDP fragments or file → decoder input → hardware decode
+                                        ↓ completion interrupt
+                          NV12 surface → crop and map → INT8 workers → peak
+```
+
+Call `decoder_register` with a [FrameDecoder](../drivers/video/decoder.h)
+from the platform's driver startup after device discovery. The first
+matching built-in provider serves one stream. Its probe uses the existing
+device binding. Opening may start asynchronously. The driver keeps its
+buffers until close confirms DMA has stopped, even after a timeout.
+The [HD 530 driver](../drivers/gpu/intel/video.h) is the current provider.
+Raw frames and tensor jobs work without a hardware decoder.
+
 The mapper and decoder share the [Y-tile layout](../drivers/video/layout.h).
 The mapper prepares byte offsets once and reads luma directly. Only colour
 output from NV12 needs a chroma row table (four bytes per output row).

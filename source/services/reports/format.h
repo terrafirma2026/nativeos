@@ -1,7 +1,7 @@
 #ifndef NATIVE_REPORT_FORMAT_H
 #define NATIVE_REPORT_FORMAT_H
 #include <stdint.h>
-typedef struct {unsigned char *dst;unsigned n,cap;} Report;
+typedef struct Report {unsigned char *dst;unsigned n,cap;} Report;
 // Share these loops across the diagnostic reports, even at -O3.
 static __attribute__((noinline)) void say(Report *r,const char *s){
     while(*s&&r->n<r->cap)r->dst[r->n++]=*s++;

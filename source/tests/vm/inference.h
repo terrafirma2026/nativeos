@@ -10,6 +10,9 @@ static int vm_model(const char *command){
     return lab_model(command,reply,sizeof reply,1)>0;
 }
 static void vm_inference(void){
+    if(!decoder_driver&&(!vm_model("media")||vm_model("media open")||
+       vm_model("media decode /workspace/missing")||!vm_model("media close")||decoder_owner))
+        stop("VM absent video decoder");
     static int8_t weights[33*5],last[33];
     static uint8_t input[5*5],output[5];
     for(unsigned i=0;i<sizeof weights;i++)weights[i]=1;

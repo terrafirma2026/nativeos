@@ -15,7 +15,6 @@ static struct {
     unsigned error_flags,blocks,frames;
     uint8_t *mem;
     volatile uint64_t *pte;
-    uint64_t seen;
     unsigned state,base,tail,ticket,irq,imr,stam,gt_mask,irq_count;
     unsigned gt_wake,gt_ratio,gt_saved,gt_initial;
     const char *error;
@@ -98,7 +97,6 @@ static int vcs_close(void){
     }
     if(vcs.irq)return 0;
     channel_quiesce(&vcs.channel);
-    active_decoder=NULL;
     vcs.state=VCS_IDLE;vcs.error=NULL;
     return 1;
 }
@@ -107,20 +105,17 @@ static void vcs_notify(void){
     vcs.signal=NULL;
     if(signal)signal();
 }
-static const FrameDecoder skl_decoder;
 static void vcs_fail(const char *why){
     vcs_gt_stop();
     channel_cancel(&vcs.channel,vcs.ticket);
     vcs.state=VCS_FAILED;vcs.error=why;
-    active_decoder=NULL;
     vcs_notify();
 }
 static volatile uint32_t *vcs_fence(void){
     return (volatile uint32_t *)(vcs.mem+VCS_FENCE);
 }
 static void vcs_event(void){
-    vcs.seen=gpu_irqs;
-    if(!(vcs_read(0x44318)&1))return;
+    if(!vcs.irq||!(vcs_read(0x44318)&1))return;
     vcs_write(0x44318,1);
     (void)vcs_read(0x44318);
     vcs.irq_count++;
@@ -139,7 +134,7 @@ static void vcs_event(void){
         }
         vcs.frames++;
         vcs_notify();
-    }else active_decoder=&skl_decoder;
+    }
 }
 static int vcs_submit(const uint32_t *cmd,unsigned count){
     if(vcs.state!=VCS_READY||count>VCS_RING_BYTES/8||!vcs_idle())return 0;
@@ -213,7 +208,6 @@ static int vcs_describe(NativeImage *f){
 static const uint8_t *vcs_result(void){
     return vcs.state==VCS_READY&&vcs.frames?vcs.mem+MFX_OUTPUT:NULL;
 }
-static const FrameDecoder skl_decoder={MFX_MAX,vcs_input,vcs_fragment,vcs_describe,vcs_decode,vcs_result};
 static const char *vcs_bind(void){
     if(vcs_read(0xd88)!=1)return "media wake unavailable";
     if(vcs_read(0x1229c)||vcs_read(0x1203c)||vcs_read(0x12038)||vcs_read(0x12080)||
@@ -233,7 +227,7 @@ static const char *vcs_bind(void){
     if(!vcs.mem)return "DMA unavailable";
     vcs.imr=vcs_read(0x120a8);vcs.gt_mask=vcs_read(0x44314);vcs.stam=vcs_read(0x12098);
     if(!device_irq_start(d,VECTOR_GPU,0,&vcs.irq))return "IRQ unavailable";
-    vcs.base=base;vcs.pte=pte;vcs.tail=0;vcs.seen=gpu_irqs;
+    vcs.base=base;vcs.pte=pte;vcs.tail=0;
     __builtin_memset(vcs.mem,0,MFX_END);
     dma_release();
     for(unsigned i=0;i<VCS_PAGES;i++)pte[i]=((uintptr_t)vcs.mem+4096*i)|1;
@@ -281,3 +275,46 @@ static int vcs_open(void){
     vcs_wake(1);
     return 1;
 }
+// Only explicit diagnostic export untiles the entire frame.
+static unsigned vcs_readback(uint8_t *dst){
+    const uint8_t *src=vcs_result();
+    if(!src)return 0;
+    VcsSurface s=vcs.surface;
+    unsigned bytes=s.width*s.height*3/2;
+    if(!dst)return bytes;
+    for(unsigned j=0;j<s.height*3/2;j++){
+        unsigned y=j<s.height?j:j-s.height+s.uv;
+        for(unsigned i=0;i<s.width;i+=16)
+            __builtin_memcpy(dst+j*s.width+i,src+video_y_offset(s.pitch,i,y),16);
+    }
+    return bytes;
+}
+#include "../../../services/reports/format.h"
+static void skl_media_info(Report *r){
+    SAY("VCS ");DEC(vcs.state);SAY(" | interrupts ");DEC(vcs.irq_count);
+    if(vcs.error){SAY(" | ");SAY(vcs.error);}
+    if(!vcs.pte)return;
+    SAY(" | fence ");DEC(*vcs_fence());SAY(" / ");DEC(vcs.ticket);ENDL();
+    SAY("Head ");HEX(vcs_read(0x12034),8);SAY(" tail ");HEX(vcs_read(0x12030),8);
+    SAY(" mode ");HEX(vcs_read(0x1209c),8);SAY(" IIR ");HEX(vcs_read(0x44318),8);
+    SAY(" errors ");HEX(vcs_read(0x120b0),8);
+    if(vcs.gt_ratio){
+        ENDL();SAY("GT MHz | initial ");DEC((vcs.gt_initial*50+1)/3);
+        SAY(" | requested ");DEC(vcs.gt_ratio*50/3);
+        SAY(" | current ");DEC(((vcs_read(GT_STAT)>>23)*50+1)/3);
+    }
+    if(vcs.surface.width){
+        ENDL();SAY("AVC ");DEC(vcs.frames);SAY(" | MFD ");HEX(vcs.error_flags,8);
+        SAY(" | MB ");HEX(vcs.blocks,8);SAY(" | ticks ");DEC(vcs.elapsed);
+    }
+}
+#undef DEC
+#undef HEX
+#undef SAY
+#undef ENDL
+static const FrameDecoder skl_decoder={
+    .name="Intel Skylake VCS0",.present=vcs_present,.open=vcs_open,.close=vcs_close,
+    .event=vcs_event,.report=skl_media_info,.readback=vcs_readback,
+    .max_bytes=MFX_MAX,.input=vcs_input,.fragment=vcs_fragment,
+    .describe=vcs_describe,.submit=vcs_decode,.result=vcs_result
+};

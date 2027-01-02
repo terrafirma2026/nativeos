@@ -35,7 +35,7 @@ static void engine_progress(Engine *e,void *owner,unsigned backlog){
 static inline void device_advance(Engine *wait,void *owner,unsigned backlog){
     if(gpu.irq)gpu_flip_irq();
 #ifdef INFER_X64
-    if(vcs.irq&&vcs.seen!=gpu_irqs)vcs_event();
+    if(decoder_owner)decoder_irq(gpu_irqs);
 #endif
     if(wait){
         engine_progress(wait,owner,backlog);

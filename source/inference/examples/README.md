@@ -69,6 +69,7 @@ Create the model and 48-frame moving test sequence on the sender. Copy just
 python train.py lfw_subset.npy face.nim --frames moving.nv
 ```
 
+Run `model media` to see the registered decoder and compressed byte limit.
 On the Dell run `model media open`, then check `model media`. State `VCS 2`
 with a completed fence means ready. Opening is explicit and requires an idle
 Skylake HD 530 (8086:1912) video ring, available interrupts and a free

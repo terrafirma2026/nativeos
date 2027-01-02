@@ -72,7 +72,7 @@ static void stream_packet(const uint8_t *p,unsigned n){
     if(!end)return;
     unsigned len=n-FRAME_HEADER;
     if(feed.rx.remaining+len==feed.rx.size)feed.arrival=ticks();
-    if(feed.decoder)feed.decoder->fragment(feed.rx.data,end-len,end);
+    if(feed.decoder&&feed.decoder->fragment)feed.decoder->fragment(feed.rx.data,end-len,end);
     if(!feed.rx.remaining){
         feed.queued=ticks();
         infer_pending=stream_dispatch;
@@ -94,8 +94,9 @@ static uint32_t stream_peer(const char *s){
 }
 static const char *stream_open(const char *args){
     int compressed=begins(args,"avc ");
-    const FrameDecoder *decoder=compressed?active_decoder:NULL;
-    if(compressed&&!decoder)return "Open a hardware decoder first";
+    const FrameDecoder *decoder=compressed?decoder_owner:NULL;
+    uint8_t *input=decoder?decoder->input():NULL;
+    if(compressed&&!input)return "Open an idle hardware decoder first";
     NativeImage layout;
     NativeInference *image=frame_prepare(&args,decoder,&layout);
     uint32_t peer=stream_peer(args);
@@ -105,7 +106,7 @@ static const char *stream_open(const char *args){
         native_infer_release(image);return "Check source IP, wired lease and 16 MiB limit";
     }
     unsigned pages=(bytes+4095)/4096;
-    uint8_t *a=decoder?NULL:native_pages(pages),*b=decoder?decoder->input():native_pages(pages);
+    uint8_t *a=decoder?NULL:native_pages(pages),*b=decoder?input:native_pages(pages);
     if((!decoder&&!a)||!b||!net_host.subscribe(peer,VIDEO_PORT,stream_packet)){
         if(a)native_release(a);
         if(b&&!decoder)native_release(b);

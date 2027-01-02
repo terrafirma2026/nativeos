@@ -7,6 +7,7 @@
 // After PCI discovery and display cache setup, before the first frame.
 static void drivers_detect(void){
     gpu_start();
+    decoder_register(&skl_decoder);
     drivers_probe();
 }
 
