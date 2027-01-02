@@ -1,5 +1,7 @@
 #pragma once
 #include <stdint.h>
+#define MODEL_USAGE "model load [mask] /path | run /path | result | save /path | cancel | close"
+int lab_model(const char *args,uint8_t *out,unsigned cap,int remote_io);
 enum { PARK,DONE,AGAIN };
 typedef struct {
     uint64_t counters[17];

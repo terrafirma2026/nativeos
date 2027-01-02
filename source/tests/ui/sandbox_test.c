@@ -359,6 +359,8 @@ int main(void){
     screen=(Display){NULL,1920,1080,1920,0};
     uint32_t *arena=calloc(1,canvas_bytes());assert(arena);
     canvas_init(arena);desktop_start();check_parser();check_app();check_nx64();check_drivers();check_network_window();
+    command("model result");
+    assert(!strcmp(term.lines[(term.written-1)%96],"model result"));
     free(arena);
     printf("PASS bounded NAPP text, workspace load and replacement, private state, timer wrap, paused paint, input queue and stop (%zu bytes)\n",sizeof sandbox+sizeof sandbox_view);
 }

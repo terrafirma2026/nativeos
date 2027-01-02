@@ -39,9 +39,80 @@ static int infer_shape(const NativeLayer *a,NativeShape *shape,NativeDense *d,In
     return 1;
 }
 
-static NativeInference *infer_prepare(const NativeDense *dense,const NativeLayer *image,
-        unsigned count,NativeShape input,NativeShape *output,uint64_t workers,int scalar){
-    unsigned lanes=1,in=infer_bytes(input);
+// One calculation for admission and placement. Zero signals overflow.
+static uint64_t infer_layout(const NativeDense *d,unsigned op,unsigned *stride,unsigned *columns){
+    *columns=(d->outputs+15)&~15u;
+    if(!*columns)return 0;
+    if(op==INFER_DEPTHWISE){
+        // Only the bias and the next layer need alignment. Do not pad
+        // every depthwise tap to 16 channels for a narrow input.
+        *stride=d->outputs;
+        return (uint64_t)*columns*sizeof(int32_t)+(((uint64_t)*stride*d->inputs+63)&~63ull);
+    }
+    *stride=(d->inputs+3)&~3u;
+    if(!*stride)return 0;
+    return (uint64_t)*columns*((uint64_t)*stride+sizeof(int32_t));
+}
+static int infer_pack(InferLayer *l,const NativeDense *d,int fast,const uint8_t *bias_bytes,
+                      void (*turn)(void)){
+    int depth=l->window&&l->window->op==INFER_DEPTHWISE;
+    if(!bias_bytes)bias_bytes=(const uint8_t *)d->bias;
+    unsigned budget=32768;
+    for(unsigned j=0;j<d->outputs;j++){
+        int32_t initial=0;
+        if(bias_bytes)__builtin_memcpy(&initial,bias_bytes+4*j,4);
+        int64_t bias=initial,negative=0,positive=0;
+        const int8_t *w=d->weights+(size_t)j*d->inputs;
+        int8_t *dst=l->weights+(depth?j:(j&~15u)*l->stride+4*(j&15));
+        for(unsigned k=0;k<d->inputs;){
+            unsigned n=d->inputs-k;
+            if(turn&&n>budget)n=budget&~3u;
+            unsigned end=k+n;
+            // Dense blocks store four coefficients per column. Check both
+            // adjacent pairs while the four coefficients are in registers.
+            if(!depth)for(;end-k>=4;k+=4){
+                __builtin_memcpy(dst+(k/4)*64,w+k,4);
+                for(unsigned i=0;i<4;i++){
+                    int x=w[k+i];
+                    if(x<0)negative+=x;
+                    else positive+=x;
+                }
+#ifdef INFER_X64
+                fast&=u8_safe(w[k],w[k+1],255)&u8_safe(w[k+2],w[k+3],255);
+#endif
+            }
+            for(;k<end;k++){
+                int x=w[k];
+                dst[depth?k*l->stride:(k/4)*64+k%4]=x;
+                if(x<0)negative+=x;
+                else positive+=x;
+#ifdef INFER_X64
+                if(!depth&&(k&1))fast&=u8_safe(w[k-1],x,255);
+#endif
+            }
+            if(turn&&(budget-=n)<4){turn();budget=32768;}
+        }
+        // The same extrema bound centred and folded accumulators.
+        // Depthwise subtracts the offset before each multiplication.
+        if(depth)l->bias[j]=(int32_t)bias;
+        bias-=d->input_zero*(positive+negative);
+        if(bias+255*negative<INT32_MIN||bias+255*positive>INT32_MAX)return 0;
+        if(!depth)l->bias[j]=(int32_t)bias;
+    }
+    if(depth)return 1;
+    l->kernel=infer_scalar;
+#ifdef INFER_X64
+    if(fast)l->kernel=infer_avx2;
+#else
+    (void)fast;
+#endif
+    return 1;
+}
+
+#include "model.h"
+static NativeInference *infer_prepare(InferSource source,NativeModelInfo *info,
+                                      uint64_t workers,int scalar){
+    unsigned count=info->layers,lanes=1,in=infer_bytes(info->input);
     if(!in||!count||(workers&1))return NULL;
     int fast=0;
 #ifdef INFER_X64
@@ -51,33 +122,30 @@ static NativeInference *infer_prepare(const NativeDense *dense,const NativeLayer
 #endif
     fast=fast&&!scalar;
     uint64_t head=sizeof(NativeInference)+(uint64_t)count*sizeof(InferLayer);
-    if(image)head+=(uint64_t)count*sizeof(InferWindow);
-    head=(head+63)&~63ull;
-    uint64_t total=head+lanes*sizeof(InferLane);
-    if(total>UINT32_MAX)return NULL;
+    if(head>source.limit)return NULL;
+    uint64_t packed=0;
+    InferWindow *window=NULL;
     unsigned bank[2]={0,0},patch=0;
     NativeInference *p=NULL;
     uint8_t *next=NULL;
     // Size and validate the complete chain before allocating. Repeat the
     // same layout calculation to place the filters in that single array.
     for(unsigned pass=0;pass<2;pass++){
-        NativeShape shape=input;
+        NativeShape shape=info->input;
+        InferSource cursor=source;
         for(unsigned i=0;i<count;i++){
             NativeDense d;
             InferWindow g={0};
-            if(image){
-                if(!infer_shape(image+i,&shape,&d,&g))goto fail;
-            }else{
-                d=dense[i];
-                if(!d.weights||d.inputs!=shape.channels||d.input_zero!=shape.zero||d.shift>31)goto fail;
-                shape.channels=d.outputs;shape.zero=d.output_zero;
-            }
+            const uint8_t *bias=NULL;
+            if(cursor.turn&&i&&!(i&63))cursor.turn();
+            if(!infer_next(&cursor,&shape,&d,&g,&bias))goto fail;
             unsigned out=infer_bytes(shape),columns=0,stride=0;
             uint64_t bytes=d.weights?infer_layout(&d,g.op,&stride,&columns):0;
             if(!out||(d.weights&&!bytes))goto fail;
             if(!pass){
-                if(bytes>UINT32_MAX-total)goto fail;
-                total+=bytes;
+                if(g.op)head+=sizeof(InferWindow);
+                packed+=bytes;
+                if(packed>source.limit)return NULL;
                 if(i+1<count&&out>bank[i&1])bank[i&1]=out;
                 if(g.op==INFER_CONV&&d.inputs>patch)patch=d.inputs;
                 continue;
@@ -88,7 +156,7 @@ static NativeInference *infer_prepare(const NativeDense *dense,const NativeLayer
             unsigned rows=shape.width*shape.height;
             l->tiles=l->blocks*rows;
             if(g.op){
-                l->window=(InferWindow *)(p->layers+count)+i;
+                l->window=window++;
                 g.run=g.op==INFER_CONV?infer_convolve:infer_channels;
                 g.fast=fast;
                 *l->window=g;
@@ -104,23 +172,38 @@ static NativeInference *infer_prepare(const NativeDense *dense,const NativeLayer
                 if(g.op!=INFER_DEPTHWISE)
                     __builtin_memset(l->weights+(columns-INFER_COLS)*stride,0,INFER_COLS*stride);
             }
-            if(!infer_pack(l,&d,fast))goto fail;
+            if(!infer_pack(l,&d,fast,bias,cursor.turn))goto fail;
 #ifdef INFER_X64
             if(!g.op)infer_select_rows(l,rows,lanes);
 #endif
         }
+        if(cursor.left)goto fail;
         if(pass){
-            if(output)*output=shape;
+            info->output=shape;
             return p;
         }
         if(patch>INFER_STEP)patch=INFER_STEP;
         patch=(patch+63)&~63u;
-        total+=(uint64_t)bank[0]+bank[1]+lanes*patch;
-        if(total>UINT32_MAX-4095)return NULL;
-        p=native_pages((unsigned)(total+4095)/4096);
+        head=(head+63)&~63ull;
+        uint64_t base=head+lanes*(sizeof(InferLane)+patch)+packed;
+        if(base+bank[0]+bank[1]>(source.limit&~4095u))return NULL;
+        // Bank 1 is idle while the first layer consumes the input. The
+        // final output uses the opposite bank to its source. On even chains
+        // keep it after the input so a rejected run preserves the last result.
+        unsigned out=infer_bytes(shape);
+        if(source.buffered){
+            if((uint64_t)in+out>source.limit)return NULL;
+            unsigned need=in+((count&1)?0:out);
+            if(bank[1]<need)bank[1]=need;
+            if((count&1)&&bank[0]<out)bank[0]=out;
+        }
+        uint64_t pages=(base+bank[0]+bank[1]+4095)/4096;
+        if(pages>UINT32_MAX/4096)return NULL;
+        p=native_pages((unsigned)pages);
         if(!p)return NULL;
-        *p=(NativeInference){.input_bytes=in,.output_bytes=infer_bytes(shape),
+        *p=(NativeInference){.input_bytes=in,.output_bytes=out,
                              .workers=workers?lanes:0,.count=count};
+        window=(InferWindow *)(p->layers+count);
         p->lane=(InferLane *)((uint8_t *)p+head);
         next=(uint8_t *)(p->lane+lanes);
         for(unsigned j=0;j<lanes;j++){
@@ -132,7 +215,8 @@ static NativeInference *infer_prepare(const NativeDense *dense,const NativeLayer
         }
         p->scratch[0]=next;
         p->scratch[1]=next+bank[0];
-        next=(uint8_t *)p+((total+4095)&~4095ull);
+        if(source.buffered)p->out=(count&1)?next:p->scratch[1]+in;
+        next=(uint8_t *)p+pages*4096;
     }
 fail:
     if(p)native_release(p);
@@ -141,12 +225,32 @@ fail:
 NativeInference *native_infer_prepare(const NativeDense *layers,unsigned count,
                                       unsigned rows,uint64_t workers,int scalar){
     if(!layers||!count)return NULL;
-    NativeShape input={1,rows,layers->inputs,layers->input_zero};
-    return infer_prepare(layers,NULL,count,input,NULL,workers,scalar);
+    NativeModelInfo info={.input={1,rows,layers->inputs,layers->input_zero},.layers=count};
+    return infer_prepare((InferSource){.dense=layers,.limit=UINT32_MAX},&info,workers,scalar);
 }
 NativeInference *native_infer_prepare_2d(const NativeLayer *layers,unsigned count,
                                          NativeShape input,NativeShape *output,
                                          uint64_t workers,int scalar){
     if(!layers||!output)return NULL;
-    return infer_prepare(NULL,layers,count,input,output,workers,scalar);
+    NativeModelInfo info={.input=input,.layers=count};
+    NativeInference *p=infer_prepare((InferSource){.image=layers,.limit=UINT32_MAX},&info,workers,scalar);
+    if(p)*output=info.output;
+    return p;
+}
+
+static NativeInference *infer_decode(InferSource source,NativeModelInfo *info,uint64_t workers,int scalar){
+    const uint8_t *data=source.data;
+    if(!info||!data||source.left<20||source.left>source.limit||
+       __builtin_memcmp(data,"NIM1",4)||data[7])return NULL;
+    NativeModelInfo model={.input={infer_u32(data+8),infer_u32(data+12),infer_u32(data+16),data[6]},
+                           .layers=infer_u16(data+4)};
+    source.data+=20;source.left-=20;
+    NativeInference *p=infer_prepare(source,&model,workers,scalar);
+    if(p)*info=model;
+    return p;
+}
+NativeInference *native_infer_decode(const void *data,size_t bytes,NativeModelInfo *info,
+                                     uint64_t workers,int scalar){
+    if(bytes>UINT32_MAX)return NULL;
+    return infer_decode((InferSource){.data=data,.left=bytes,.limit=UINT32_MAX},info,workers,scalar);
 }

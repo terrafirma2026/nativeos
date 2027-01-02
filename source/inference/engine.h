@@ -40,52 +40,6 @@ static void infer_scalar(const InferLayer *l,const uint8_t *a,const int8_t *w,
 #endif
 #include "spatial.h"
 
-// One calculation for admission and placement. Zero signals overflow.
-static uint64_t infer_layout(const NativeDense *d,unsigned op,unsigned *stride,unsigned *columns){
-    *columns=(d->outputs+15)&~15u;
-    if(!*columns)return 0;
-    if(op==INFER_DEPTHWISE){
-        // Only the bias and the next layer need alignment. Do not pad
-        // every depthwise tap to 16 channels for a narrow input.
-        *stride=d->outputs;
-        return (uint64_t)*columns*sizeof(int32_t)+(((uint64_t)*stride*d->inputs+63)&~63ull);
-    }
-    *stride=(d->inputs+3)&~3u;
-    if(!*stride)return 0;
-    return (uint64_t)*columns*(*stride+sizeof(int32_t));
-}
-static int infer_pack(InferLayer *l,const NativeDense *d,int fast){
-    int depth=l->window&&l->window->op==INFER_DEPTHWISE;
-    for(unsigned j=0;j<d->outputs;j++){
-        int64_t bias=d->bias?d->bias[j]:0,negative=0,positive=0;
-        const int8_t *w=d->weights+(size_t)j*d->inputs;
-        int8_t *dst=l->weights+(depth?j:(j&~15u)*l->stride+4*(j&15));
-        for(unsigned k=0;k<d->inputs;k++){
-            int x=w[k];
-            dst[depth?k*l->stride:(k/4)*64+k%4]=x;
-            if(x<0)negative+=x;
-            else positive+=x;
-#ifdef INFER_X64
-            if(fast&&!depth&&(k&1)&&!u8_safe(w[k-1],x,255))fast=0;
-#endif
-        }
-        // The same extrema bound centred and folded accumulators.
-        // Depthwise subtracts the offset before each multiplication.
-        if(depth)l->bias[j]=(int32_t)bias;
-        bias-=d->input_zero*(positive+negative);
-        if(bias+255*negative<INT32_MIN||bias+255*positive>INT32_MAX)return 0;
-        if(!depth)l->bias[j]=(int32_t)bias;
-    }
-    if(depth)return 1;
-    l->kernel=infer_scalar;
-#ifdef INFER_X64
-    if(fast)l->kernel=infer_avx2;
-#else
-    (void)fast;
-#endif
-    return 1;
-}
-
 #include "prepare.h"
 
 static int infer_start(NativeInference *p,const uint8_t *src){

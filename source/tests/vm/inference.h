@@ -1,8 +1,13 @@
+#include "tests/cpu/model_fixture.h"
 // Exercise the real mailbox, completion IPI and foreground dispatcher.
 static int vm_infer_result;
 static void vm_inferred(void *ctx,int status){
     if(ctx!=&vm_infer_result||vm_infer_result)stop("VM inference callback");
     vm_infer_result=status+1;
+}
+static int vm_model(const char *command){
+    uint8_t reply[320];
+    return lab_model(command,reply,sizeof reply,1)>0;
 }
 static void vm_inference(void){
     static int8_t weights[33*5],last[33];
@@ -61,6 +66,33 @@ static void vm_inference(void){
     }
     if(vm_infer_result!=1||native_infer_release(p))stop("VM spatial completion");
     for(unsigned j=0;j<sizeof mapped;j++)if(mapped[j]!=3*(1+j%16))stop("VM spatial output");
+    const char *path="/workspace/NimTest.nim";
+    unsigned h,written;
+    if(ws_open(path,42,&h)||ws_io(h,1,0,(uint8_t *)model_example,sizeof model_example,&written)||
+       written!=sizeof model_example||ws_close(h))stop("VM model file");
+    unsigned desktop_handle;
+    if(ws_open("/efi/EFI/NVTest.txt",1,&desktop_handle)||!vm_model("load 14 /workspace/NimTest.nim")||
+       vm_model("run /workspace/NimTest.nim")||ws_close(desktop_handle)||
+       ws_change(13,path,NULL))stop("VM model load");
+    uint8_t sample[]={11,12,13,14};
+    if(ws_open(path,42,&h)||ws_io(h,1,0,sample,4,&written)||written!=4||ws_close(h)||
+       vm_model("load /workspace/NimTest.nim")||!vm_model("run /workspace/NimTest.nim"))
+        stop("VM model submit");
+    timeout=ticks()+hz;
+    while(infer_active){
+        if(!tick_before(ticks(),timeout))stop("VM model timeout");
+        engine_dispatch();
+        if(infer_active)engine_wait(timeout,0);
+    }
+    if(model_state!=INFER_OK)stop("VM model completion");
+    if(vm_model("save /workspace/NimTest.nim"))stop("VM model overwrite");
+    if(ws_change(13,path,NULL))stop("VM model remove input");
+    if(ws_open("/efi/EFI/NVTest.txt",1,&desktop_handle)||!vm_model("save /workspace/NimTest.nim")||
+       ws_close(desktop_handle)||!vm_model("close"))stop("VM model save");
+    if(ws_open(path,1,&h)||ws_io(h,0,0,output,5,&written)||written!=2||ws_close(h))
+        stop("VM model readback");
+    if(output[0]!=116||output[1]!=93)stop("VM model output");
+    if(ws_change(13,path,NULL))stop("VM model cleanup");
 #ifdef NATIVE_INT8
     uint8_t report[64];
     for(unsigned code=98;code<=109;code++){

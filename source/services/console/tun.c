@@ -16,6 +16,10 @@
 #include "../../core/cpu/topology.h"
 #include "../../core/cpu/target.h"
 uint8_t lab_cpu_count(void){return 32;}
+int lab_model(const char *args,uint8_t *out,unsigned cap,int remote_io){
+    (void)args;(void)remote_io;
+    return -snprintf((char *)out,cap,"No model engine in transport fixture\r\n");
+}
 // Hosted filesystem calls complete inline. Native uses the same ABI and
 // completes the callback from its device queue.
 void lab_async(void (*run)(void *),void *arg){run(arg);}

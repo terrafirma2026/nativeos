@@ -17,7 +17,7 @@ static Span token(Span *s){
 }
 #define IS(s,v) ((s).n==sizeof(v)-1&&!memcmp((s).p,v,sizeof(v)-1))
 #define PREFIX(s,v) ((s).n>=sizeof(v)-1&&!memcmp((s).p,v,sizeof(v)-1))
-enum { UNKNOWN,CPU,ALL,FILES,HELP,QUIT,PLATFORM };
+enum { UNKNOWN,CPU,ALL,FILES,HELP,QUIT,MODEL,PLATFORM };
 static void core_args(Command *c,Span s){
     c->kind=CPU;c->arg=255;
     token(&s);
@@ -43,7 +43,8 @@ static int common_args(Command *c,Span s){
     if(IS(s,"ls")||PREFIX(s,"ls ")||IS(s,"cat")||PREFIX(s,"cat ")||
        IS(s,"write")||PREFIX(s,"write ")||IS(s,"save")||PREFIX(s,"save ")){
         c->kind=FILES;c->io=c->files=1;
-    }else if(IS(s,"cores"))c->kind=ALL;
+    }else if(IS(s,"model")||PREFIX(s,"model ")){c->kind=MODEL;c->io=1;}
+    else if(IS(s,"cores"))c->kind=ALL;
     else if(IS(s,"core")||PREFIX(s,"core "))core_args(c,s);
     else if(IS(s,"help")){c->kind=HELP;c->allowed=1;}
     else if(IS(s,"exit")||IS(s,"quit")){c->kind=QUIT;c->allowed=c->quit=1;}
@@ -59,5 +60,15 @@ static int file_step(Command *c,const uint8_t *line,unsigned len,uint8_t *out){
     int n=file_command(line,len,out,c->state);
     if(!n)return AGAIN;
     report(c,n>0?n-1:n);
+    return DONE;
+}
+static int model_step(Command *c,const uint8_t *line,unsigned len,uint8_t *out){
+    char args[512];
+    unsigned skip=len>5?6:5;
+    if(len<skip||len-skip>=sizeof args){c->status=2;return DONE;}
+    len-=skip;
+    for(unsigned i=0;i<len;i++)if(!(args[i]=line[skip+i])){c->status=2;return DONE;}
+    args[len]=0;
+    report(c,lab_model(args,out,8192,1));
     return DONE;
 }

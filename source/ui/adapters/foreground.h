@@ -7,6 +7,7 @@ static int ui_keys(char *out){*out=0;return 0;}
 void *native_pages(unsigned n){return (void *)(UINTN)pages_get(n,0);}
 void native_release(void *p){pages_put((UINTN)p);}
 #include "inference/engine.h"
+#include "services/reports/model.h"
 void directory_turn(void){device_turn();}
 static unsigned ready_ui;
 volatile unsigned foreground_irqs;

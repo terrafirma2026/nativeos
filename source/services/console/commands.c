@@ -108,6 +108,7 @@ int console_step(Command *c,const uint8_t *line,unsigned len,uint8_t *out){
         report(c,n);return DONE;
     case STORE:report(c,lab_store(c->arg,c->op,out,8192));return DONE;
     case FILES:return file_step(c,line,len,out);
+    case MODEL:return model_step(c,line,len,out);
 #ifndef NATIVE_PORTABLE
     case BOOT:c->status=boot_reply((Span){(const char *)line,len},r);break;
 #endif
@@ -161,6 +162,7 @@ int console_step(Command *c,const uint8_t *line,unsigned len,uint8_t *out){
             "dma      NVMe queues | dma reads N (both), desktop N or remote N (0..3)\r\n"
             "fs       Workspace and read-only boot check\r\n"
             "ls [dir] List files\r\n"
+            MODEL_USAGE "\r\n"
             "cat file Text preview\r\n"
             "write file text   Save or replace text (alias save)\r\n"
             "reboot   Restart the computer\r\n"

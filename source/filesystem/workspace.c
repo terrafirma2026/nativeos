@@ -4,6 +4,8 @@
 #include <string.h>
 #include "fatfs/ff.h"
 #include "disk.h"
+#include "blob.h"
+#include "../core/host.h"
 #include "fatfs/diskio.h"
 extern int lab_blocks(int,uint32_t,unsigned,uint8_t*);
 extern int esp_blocks(int,uint32_t,unsigned,uint8_t*);
@@ -409,6 +411,46 @@ static int stat_handle(Client *u,const char *s,unsigned h,unsigned *a){
 }
 int ws_stat(const char *s,unsigned h,unsigned *a){return stat_handle(&desktop,s,h,a);}
 int ws_remote_stat(const char *s,unsigned h,unsigned *a){return stat_handle(&remote,s,h,a);}
+
+// A directory listing and a file have independent cursors. Let open_handle
+// arbitrate the file, including per-volume ownership and hot unplug.
+extern void device_turn(void);
+static int blob_transfer(Client *u,unsigned h,int write,uint8_t *data,unsigned bytes){
+    for(unsigned pos=0;pos<bytes;){
+        unsigned n,chunk=bytes-pos;
+        if(chunk>32768)chunk=32768;
+        if(transfer(u,h,write,pos,data+pos,chunk,&n)||n!=chunk)return 0;
+        pos+=n;
+        if(pos<bytes)device_turn();
+    }
+    return 1;
+}
+unsigned ws_read_blob(int remote_io,const char *path,uint8_t **data,unsigned limit){
+    Client *u=remote_io?&remote:&desktop;
+    unsigned h,a[3];
+    if(!data||!limit||open_handle(u,path,1,&h))return 0;
+    unsigned volume=u->fp,rev=ws_revision(volume);
+    int ok=!stat_handle(u,NULL,h,a)&&!a[2]&&a[0]&&a[0]<=limit&&(a[1]&0170000)==0100000;
+    uint8_t *buf=*data;
+    if(ok){
+        if(!buf)buf=native_pages(1+(a[0]-1)/4096);
+        else if(a[0]!=limit)ok=0;
+        if(ok)ok=buf&&blob_transfer(u,h,0,buf,a[0]);
+    }
+    if(close_handle(u,h)||!ok||rev!=ws_revision(volume)){
+        if(!*data&&buf)native_release(buf);
+        return 0;
+    }
+    *data=buf;
+    return a[0];
+}
+int ws_create_blob(int remote_io,const char *path,uint8_t *data,unsigned bytes){
+    Client *u=remote_io?&remote:&desktop;
+    unsigned h;
+    if(!data||!bytes||open_handle(u,path,2|8|32,&h))return 1;
+    int ok=blob_transfer(u,h,1,data,bytes);
+    return close_handle(u,h)||!ok?2:0;
+}
 static int list_next(Client *u,unsigned h,char *name,unsigned *a){
     a[2]=0;
     if(!h||u->dh!=h)return 4;

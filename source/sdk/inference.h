@@ -31,6 +31,11 @@ typedef struct {
     uint8_t output_zero,shift;
 } NativeLayer;
 
+typedef struct {
+    NativeShape input,output;
+    unsigned layers;
+} NativeModelInfo;
+
 typedef struct NativeInference NativeInference;
 enum { INFER_OK, INFER_BUSY, INFER_INVALID, INFER_CANCELLED };
 typedef void (*NativeInferred)(void *context,int status);
@@ -44,6 +49,13 @@ NativeInference *native_infer_prepare(const NativeDense *layers,unsigned count,
 NativeInference *native_infer_prepare_2d(const NativeLayer *layers,unsigned count,
                                          NativeShape input,NativeShape *output,
                                          uint64_t workers,int scalar);
+// NIM1 sequential models. Keep bytes stable until decode returns. Load uses
+// the foreground filesystem task. The caller's limit bounds file size and
+// prepared storage separately. On failure info is left unchanged.
+NativeInference *native_infer_decode(const void *data,size_t bytes,NativeModelInfo *info,
+                                     uint64_t workers,int scalar);
+NativeInference *native_infer_load(const char *path,unsigned limit,NativeModelInfo *info,
+                                   uint64_t workers,int scalar);
 // One submission in flight. Byte lengths must cover the contiguous tensors.
 // On success, retain disjoint input and output until the callback. Submit
 // never calls back inline. Failed submissions produce no completion.

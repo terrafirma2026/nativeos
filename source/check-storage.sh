@@ -220,6 +220,7 @@ print("PASS shared INTx gates, simultaneous sources, stale vector and targeted w
 print("PASS single detached reset, independent timer progress and terminal timeout without a parked task")
 print("PASS worker reply interrupts, concurrent AP jobs, speed change, stops and timed completion")
 print("PASS three-worker dense inference, cancellation and resubmission")
+print("PASS NIM1 workspace load, reuse after removal, output and exclusive save")
 print("PASS shared convolution, depthwise, max and average pooling, pointwise projection")
 print("PASS asynchronous NVMe read, exclusive submission and data after dispatch")
 print("PASS direct completion, suspended stack, timer and transport during IO, timeout and resumption")

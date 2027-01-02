@@ -11,7 +11,59 @@ acc[j] = bias[j] + sum((input[k] - input_zero) * weights[j][k])
 out[j] = clamp(round(acc[j] / 2^shift) + output_zero, 0, 255)
 ```
 
-Rounding breaks ties toward positive infinity. A zero output offset implements a rectified output. Adjacent widths and zero points must agree. The format is an in-memory C description. Applications own file parsing, data conversion and interpretation of results.
+Rounding breaks ties toward positive infinity. A zero output offset implements a rectified output. Adjacent widths and zero points must agree. Applications choose how to convert input data and interpret the output.
+
+## Load a model
+
+The desktop Console and operator SSH session share one prepared model. To try a three-layer example, compile this small host program from the `source` directory and run it in an empty directory. It writes the [same model used in the VM test](../tests/cpu/model_fixture.h).
+
+```c
+#include <stdio.h>
+#include <stdint.h>
+#include "tests/cpu/model_fixture.h"
+static int save(const char *name, const uint8_t *data, size_t n) {
+    FILE *f = fopen(name, "wbx");
+    if (!f) return 1;
+    size_t written = fwrite(data, 1, n, f);
+    return fclose(f) || written != n;
+}
+int main(void) {
+    const uint8_t input[] = {11, 12, 13, 14};
+    return save("demo.nim", model_example, sizeof model_example)
+        || save("input.raw", input, sizeof input);
+}
+```
+
+Copy both files to `/workspace`. In NativeOS, run the following commands one at a time.
+
+```text
+model load /workspace/demo.nim
+model run /workspace/input.raw
+model result
+model save /workspace/output.raw
+model close
+```
+
+Wait for `model result` to show `Output bytes 2 | 116 93` before saving. It previews up to 16 bytes. Save writes the full output to a new file. Use another `model run` with a different input to reuse the prepared weights, scratch and I/O buffers. To stop a run, use `model cancel` and wait for completion before closing. A failed load leaves the last successful model in place.
+
+The default runs foreground tiles on any supported CPU. On x86-64, `model load 14 /workspace/demo.nim` selects cores 1–3 with a decimal bit mask. Bit 0 is reserved. The console applies a separate 64 MiB limit to the file, the prepared plan before I/O and the combined input and output sizes. During replacement the previous plan stays live until the new one succeeds.
+
+The Console uses one persistent allocation. It places the input and output in the two alternating work buffers and grows them only where necessary. For even layer counts, the final output follows the input in the same buffer. The regions stay disjoint so a rejected input leaves the previous result available. A file snapshot also occupies memory during loading. Applications using the C API still provide their own input and output storage.
+
+Linked C applications can use `native_infer_load(path, limit, &info, workers, scalar)` or `native_infer_decode(bytes, size, &info, workers, scalar)`. Both return a prepared plan and fill `NativeModelInfo` on success. Load snapshots the file in 32 KiB chunks and releases the snapshot after packing. The byte limit applies separately to the file and page-rounded plan. Submit raw unsigned H × W × C bytes using the same callback API below.
+
+### NIM1 file layout
+
+All integers use little-endian byte order. Concatenate the header and layer records without alignment padding or trailing bytes. The extension is conventional. The loader checks the file contents.
+
+| Record | Fields in byte order |
+| --- | --- |
+| Header, 20 bytes | ASCII `NIM1`, u16 layer count, u8 input zero point, u8 reserved zero, u32 width, u32 height, u32 channels |
+| Layer, 24 bytes | u8 operation, u8 right shift (0–31), u8 output zero point, u8 bias flag (0 or 1), u32 outputs, then eight u16 values for kernel width, kernel height, stride X, stride Y, left, top, right and bottom padding |
+| Optional bias | One signed i32 per output channel, present only when the flag is 1 |
+| Weights | Signed i8 in the spatial layer order below. Pooling has no payload. |
+
+Operations are 1 for convolution, 2 for depthwise convolution, 3 for max pooling and 4 for average pooling. Only convolution sets the outputs field. Depthwise uses the incoming channel count. Pooling requires zero shift, output zero field, bias flag and outputs. Encode dense rows as a 1 × 1 convolution with unit strides and input shape (width 1, height rows, channels inputs). Each layer consumes the previous layer's output. Branching graphs and model conversion are outside this format.
 
 ## A two-input model
 
@@ -91,6 +143,12 @@ Submit the prepared model with the same callback API as the dense example. This 
 
 Keep the scalar kernel as the arithmetic reference. [AVX2](avx2.h) is selected once per layer when every selected CPU has verified support and every adjacent weight pair is safe for the full unsigned input range. Unsafe layers use exact scalar arithmetic. The model weights stay unchanged.
 
-For a new CPU kernel, implement the [tile contract](tile.h), select it during [preparation](engine.h) and compare against the C reference. Future hardware accelerators should use the existing driver and DMA engines. No GPU or NPU inference driver is included.
+For a new CPU kernel, implement the [tile contract](tile.h), select it during [preparation](prepare.h) and compare against the C reference. Future hardware accelerators should use the existing driver and DMA engines. No GPU or NPU inference driver is included.
 
 The [host tests](../tests/cpu/inference_test.c) compare dense results and [spatial outputs](../tests/cpu/spatial.h) with independent 64-bit calculations. The [QEMU test](../tests/vm/inference.h) runs dense and spatial chains on three guest workers. The [optional physical diagnostic](../core/ENGINE.md#optional-x64-int8-benchmark) times each prepared operator from submission through callback with automatic selection or scalar C. It checks every byte of the final output after timing.
+
+## Open performance issue on the Dell
+
+On the Core i5-6500T, median dense latency with `infer scalar` rose from 369.808 µs to 374.691 µs (+1.3%) after the model loading refactor. The AVX2 median stayed near 17.57 µs. Each median covers 2,020 timed submissions of a 120 × 256 by 256 × 96 product. Core 0 ran NativeOS while cores 1–3 computed.
+
+In a separate run, core 2 finished last in the slowest sample of each of 20 rounds. The trace captures only those peak samples. The cause remains open. To isolate it, rotate the same tile ranges among cores 1–3 and record each worker’s elapsed ticks. Check whether the delay follows a core or a tile range.

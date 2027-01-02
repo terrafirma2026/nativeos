@@ -26,10 +26,12 @@ int console_step(Command *c,const uint8_t *line,unsigned len,uint8_t *out){
     Report text={out,0,8192},*r=&text;
     switch(c->kind){
     case FILES:return file_step(c,line,len,out);
+    case MODEL:return model_step(c,line,len,out);
 #ifdef BOARD_SENSORS
     case SENSORS:r->n=board_sensor_report(out,r->cap);break;
 #endif
     case HELP:
+        SAY(MODEL_USAGE "\r\n");
 #ifdef BOARD_SENSORS
         SAY("sensors ");
 #endif

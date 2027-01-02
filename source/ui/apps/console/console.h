@@ -1,3 +1,4 @@
+#include "services/console/commands.h"
 #include "services/reports/commands.h"
 // Local command interpreter. Share board, CPU and mount services without
 // running an SSH client or giving boot-variable access to a local keyboard.
@@ -78,6 +79,7 @@ static void terminal_elapsed(void){
 // Tab completion and launch dispatch use the same command names.
 static const struct {char name[10];uint8_t target;} terminal_commands[]={
     {"files",GO_HOME},{"computer",GO_COMPUTER},{"notepad",APP_NOTEPAD},{"monitor",APP_MONITOR},
+    {"model",0},
     {"settings",GO_SETTINGS+SEC_SYSTEM},{"elapsed",GO_ELAPSED},{"store",APP_STORE},
     {"help",0},{"devices",0},{"status",0},{"net",0},{"cpu",0},{"temp",0},{"freq",0},{"mem",0},{"fs",0},{"ls",0},{"app",0},
 #if defined(NATIVE_X64_HOST)||defined(NATIVE_USB_MODULES)
@@ -115,6 +117,7 @@ static void terminal_run(void){
 #endif
         terminal_line("dma    All channels | dma reads N (both), desktop N or remote N (0..3)");
         terminal_line("files    computer    notepad    monitor    settings    clear    exit");
+        terminal_line(MODEL_USAGE);
         terminal_line("elapsed [stats]    store [list | refresh | install | update | remove]");
 #ifdef NATIVE_TIMER_H
         terminal_app_help();
@@ -123,6 +126,12 @@ static void terminal_run(void){
         terminal_line("driver    Manage local drivers. Type driver for help.");
 #endif
     }else if(same_text(s,"devices")||begins(s,"devices "))terminal_devices(s[7]?s+8:"");
+    else if(same_text(s,"model")||begins(s,"model ")){
+        const char *args=s[5]?s+6:s+5;
+        uint8_t buf[320];
+        int n=lab_model(args,buf,sizeof buf-1,0);
+        buf[n<0?-n:n]=0;terminal_text((char *)buf);
+    }
     else if(same_text(s,"exit"))win_action(APP_CONSOLE,WIN_CLOSE);
 #if defined(NATIVE_X64_HOST)||defined(NATIVE_USB_MODULES)
     else if(same_text(s,"driver")||begins(s,"driver "))terminal_driver(s[6]?s+7:"");

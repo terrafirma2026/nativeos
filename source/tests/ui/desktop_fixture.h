@@ -13,6 +13,10 @@ static unsigned leds=1;
 static void ui_locks(unsigned n){leds=n;}
 #include "drivers/usb/classes/hid/keyboard.h"
 #include "ui/desktop/desktop.h"
+int lab_model(const char *args,uint8_t *out,unsigned cap,int remote_io){
+    assert(!remote_io);
+    return snprintf((char *)out,cap,"model %s",args);
+}
 static unsigned char *workspace_notice;
 void ws_watch(unsigned char *notice){workspace_notice=notice;}
 #include "hardware_fixture.h"

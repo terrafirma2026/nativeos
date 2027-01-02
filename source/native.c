@@ -126,6 +126,7 @@ void native_release(void *p){pages_put((UINTN)p);}
 #include "ui/adapters/settings.h"
 #define INFER_X64 1
 #include "inference/engine.h"
+#include "services/reports/model.h"
 #include "services/board.h"
 static int module_shutdown(void);
 static void module_irq_dispatch(void);
