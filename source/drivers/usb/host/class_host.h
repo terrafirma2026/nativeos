@@ -15,6 +15,7 @@ static void *usb_class_page(void *owner,unsigned pages){
     return p;
 }
 static void usb_class_free(void *p){pages_put((UINTN)p);}
+#include "../classes/builtin.h"
 // Only admitted, class-owned slices reach this queue.
 static int usb_class_queue(void *owner,unsigned ep,UsbTransfer *t){
     XSlot *s=owner;
@@ -34,6 +35,7 @@ static void usb_class_release(XSlot *s){
     UsbBinding *b=s->external;
     if(!b)return;
     usb_jobs_release(b,usb_class_free);
+    if(b->builtin)usb_class_free(b->builtin);
     pages_put((UINTN)b);s->external=NULL;
 }
 // Open every default interface or just the selected alternate.
@@ -108,16 +110,24 @@ static int usb_class_probe(XSlot *s){
         for(unsigned m=b->mask;m&&!s->retiring;m&=m-1){
             unsigned ep=__builtin_ctz(m);
             XRing *r=s->extra+ep;
-            if(r->fault||(!b->driver&&r->active))usb_host_cancel(s,usb_address_from_dci(ep));
+            unsigned a=usb_address_from_dci(ep);
+            if(b->driver&&b->service&&b->service->op==USB_CANCEL&&b->setup.index==a)continue;
+            if(r->fault){
+                if(b->driver&&xresume_td(s,r))continue;
+                s->diag=r->fault;
+            }
+            if(r->fault||(!b->driver&&r->active))usb_host_cancel(s,a);
         }
         if(s->retiring)return 0;
         if(b->driver){
             if(b->service)usb_class_run(s,b);
+            if(!s->retiring&&usb_radio(b->driver))bt_load(b->driver);
             return b->driver!=NULL;
         }
         if(b->pending)return 0;
     }
-    UsbClass *d=usb_class_find(usb_class_id(s));
+    unsigned id=usb_class_id(s);
+    UsbClass *d=usb_class_find(id);
     if(b&&(!d||d->bound||b->alternates)){
         if(!usb_class_close(s,b,256))return 0;
         // A shared device cannot be reset with SET_CONFIGURATION. Restore
@@ -128,13 +138,16 @@ static int usb_class_probe(XSlot *s){
             }
         }
         usb_class_release(s);b=NULL;
-        d=usb_class_find(usb_class_id(s));
+        d=usb_class_find(id);
+        if(!d)return 0;
     }
-    if(!d||d->bound)return 0;
+    const UINT8 *config=s->tree?s->tree:s->data;
+    unsigned kind=usb_builtin_kind(id,config);
+    if(d?d->bound!=NULL:!kind)return 0;
     if(!b||!b->config){
         if(!b)b=s->external=(void *)(UINTN)pages_get(1,0);
         if(!b)return 0;
-        *b=(UsbBinding){.owner=s,.config=s->tree?s->tree:s->data,.id=d->id,.speed=s->speed,
+        *b=(UsbBinding){.owner=s,.config=config,.id=id,.speed=s->speed,
                         .available=s->available,.shared=!!s->tree,
                         .allocate=usb_class_page,.wake=usb_class_wake};
         if((!s->tree&&!usb_host_setup(s,(UsbSetup){0,9,s->data[5],0,0}))||
@@ -145,6 +158,7 @@ static int usb_class_probe(XSlot *s){
     }
     // Configuration can park. Resolve registration again after the wait.
     d=usb_class_find(b->id);
+    if(!d&&kind&&!s->retiring&&!b->builtin)d=usb_builtin_create(b,kind);
     if(!d||d->bound||s->retiring)return 0;
     d->bound=b;b->driver=d;
     d->event(d,USB_CLASS_ATTACH);

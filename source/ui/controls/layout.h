@@ -1,6 +1,6 @@
 // Logical bounds are shared by painting and pointer dispatch. Negative
 // horizontal offsets anchor a button to the right edge of its container.
-enum { BUTTON_H=27, SIDE_W=158, SIDE_STEP=30, SIDE_H=29, SIDE_GUTTER=9, SIDE_TOP=10 };
+enum { BUTTON_H=27, SIDE_W=158, SIDE_STEP=28, SIDE_H=SIDE_STEP-1, SIDE_GUTTER=9, SIDE_TOP=10 };
 typedef struct {short x,y,w;} Button;
 static Bounds button_rect(Bounds box,Button spec){
     return (Bounds){box.x+spec.x+(spec.x<0?box.w:0),box.y+spec.y,spec.w,BUTTON_H};

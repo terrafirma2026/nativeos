@@ -21,7 +21,7 @@ static void button(int x,int y,int w,const char *s,int active){
     label(x+10,y+19,x+w-6,16,active?DESK_ACCENT:FG,s);
 }
 static void side_button(int x,int y,const char *s,int active){
-    if(active){box(x,y,SIDE_W,SIDE_H,DESK_SEL);box(x,y+6,3,20,DESK_ACCENT);}
+    if(active){box(x,y,SIDE_W,SIDE_H,DESK_SEL);box(x,y+4,3,SIDE_H-8,DESK_ACCENT);}
     label(x+14,y+22,x+155,17,active?FG:DESK_DIM,s);
 }
 static void statusbar(Bounds b,const char *message){

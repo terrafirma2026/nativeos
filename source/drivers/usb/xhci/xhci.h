@@ -16,7 +16,7 @@ typedef struct {
     UINT16 tail;
     UINT8 cycle,ep,stages,kind,fault,managed;
     UINT16 payload,packet;
-    UINT8 burst,superspeed;
+    UINT8 burst,superspeed,retries;
     EngineChannel channel;
     UINT64 active;
     UsbQueue queue;
@@ -47,7 +47,7 @@ typedef struct XSlot {
     unsigned failed_io,failed_phase,failed_lba,failed_result,writes,slowest;
     UINT8 *input,*output,*data,*tree,*bot;
     UsbInterfaces available;
-    unsigned class_due,bulk_in,bulk_out;
+    unsigned class_due,bulk_in,bulk_out,retries;
     XRing ep0,rx,tx;
     XRing *extra; // lazy DCI table for class drivers with additional endpoints
     unsigned extra_mask;

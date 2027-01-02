@@ -68,7 +68,11 @@ static UsbInfo usb_slot_info(const XSlot *s,unsigned controller){
         .ports=s->ports,.speed=s->speed,.diag=s->diag};
     // Borrow the live binding only for this read. Detach clears driver
     // before outstanding transfers and their DMA pages are retired.
-    if(s->external&&s->external->driver)u.driver=s->external->driver->name;
+    if(s->external&&s->external->driver){
+        UsbClass *d=s->external->driver;
+        u.driver=d->name;u.radio=usb_radio(d);
+        if(s->external->builtin==d)u.status=usb_builtin_status(d);
+    }
     if(s->cls==USB_EXTERNAL)u.ready=s->external&&s->external->driver;
     if(s->cls==USB_HID){
         if((s->protocol&HID_KEYS)&&!s->key_plan.bytes)u.boot|=HID_KEYS;

@@ -32,7 +32,7 @@ static int driver_bind_usb(XSlot *s,const UsbConfig *cfg,unsigned value){
     }
     if(s->tree){
         if(usb_remaining(&s->available,s->tree)){
-            if(usb_class_find(usb_class_id(s)))usb_class_wake(s);
+            if(usb_class_find(usb_class_id(s))||usb_builtin_kind(usb_class_id(s),s->tree))usb_class_wake(s);
         }else{pages_put((UINTN)s->tree);s->tree=NULL;}
     }
     if(f.cls==USB_STORAGE){

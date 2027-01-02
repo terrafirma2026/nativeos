@@ -14,6 +14,7 @@ static const char *device_pci_status(unsigned state){
 static const CpuTopology *hw_topology(void);
 static unsigned hw_load(unsigned);
 static const char *device_usb_type(UsbInfo u){
+    if(u.status&&u.driver)return u.driver;
     if(u.cls==3&&u.protocol==3)return "Keyboard + Mouse";
     if(u.cls==3&&u.protocol==2)return "Mouse";
     if(u.cls==3&&u.protocol==1)return "Keyboard";
@@ -28,6 +29,7 @@ static char *device_port(char *out,UsbInfo u){
     return p;
 }
 static const char *device_usb_status(UsbInfo u){
+    if(u.status)return u.status;
     return u.ejected?"Safe to remove":u.ready?"Ready":"Unbound";
 }
 static const char *device_usb_driver(UsbInfo u){

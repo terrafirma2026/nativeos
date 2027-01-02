@@ -46,6 +46,7 @@ static void xring_stop(XRing *r,int stopped){
     if(r->wait)io_signal(&r->wait->wake);
     if(!stopped){xcancel(r);return;}
     channel_quiesce(&r->channel);
+    r->retries=0;
     r->active=0;
     if(r->queue.head){
         usb_queue_retire(&host_returns,&r->queue,r->fault?USB_DEV_ERROR:USB_DEV_CANCELLED,0);
@@ -223,6 +224,17 @@ static int xep_command(XSlot *s,unsigned type,unsigned ep,UINT64 input){
 static inline UINT64 xproducer(XRing *r){return (UINTN)&r->p[r->tail]|r->cycle;}
 static int xskip(XSlot *s,XRing *r){
     return xep_command(s,X_SET_DEQUEUE,r->ep,xproducer(r));
+}
+// xHCI Reset Endpoint with Transfer State Preserve resumes the halted TD.
+// Keep its dequeue position, sequence state and original DMA ticket intact.
+static int xresume_td(XSlot *s,XRing *r){
+    if(r->fault!=4||r->kind==USB_PIPE_ISO||s->tt||r->retries>=3||
+       !channel_live(&r->channel)||(mm32(s->output,s->host->stride*r->ep)&7)!=2)return 0;
+    unsigned flags=(s->slot<<24)|(r->ep<<16)|(X_RESET_EP<<10)|(1u<<9);
+    if(!xcommand(s->host,s,flags,0,NULL)||s->retiring)return 0;
+    r->fault=0;r->retries++;s->retries++;
+    xkick(s,r->ep);
+    return 1;
 }
 // A Stop Endpoint completion follows any final transfer event on this
 // interrupter (xHCI 4.6.9). Halted and Error need different transitions

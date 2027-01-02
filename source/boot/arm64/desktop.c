@@ -163,6 +163,7 @@ uint64_t arm_io_deadline(uint64_t now){
 static __attribute__((cold)) void start_ui(void){
     open_workspace(&boot_board->storage);
     driver_restore();
+    bt_storage_online();
     canvas_init((uint32_t *)&canvas);
     foreground_open();
     arm_log(panel_valid?"Desktop ready\n":"Display unavailable\n");

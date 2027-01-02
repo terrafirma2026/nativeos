@@ -31,6 +31,7 @@ static __attribute__((cold)) void driver_mount(void){
     nv_bind_workers();
     store_init();
     driver_restore();
+    bt_storage_online();
     boot_desktop();
 }
 // The I/O task stack and DMA translations are live. Queue each xHCI

@@ -150,6 +150,7 @@ static void start_link(void){
 static __attribute__((cold)) void open_desktop(void){
     storage_start();
     driver_restore();
+    bt_storage_online();
     if(!lab_enabled)mb_fail("Workspace unavailable");
     foreground_open();
     if(virt.common)wired_start(&net);

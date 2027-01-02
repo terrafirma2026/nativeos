@@ -523,6 +523,35 @@ static void periodic_class(void){
     assert(usb_class_submit(&b,130,512,0,NULL));
     xtransfer_event(&hc,extra[5].active,1,5,1,0);
     assert(!usb_dispatch(&host_returns)&&!b.pending&&results[0]==USB_DEV_COMPLETE&&lengths[0]==512);
+    // A halted interrupt endpoint preserves its first TD and the TD behind it.
+    XRing *pipe=extra+3;
+    delivered[1]=delivered[2]=0;
+    assert(usb_class_submit(&b,129,64,1,NULL)&&usb_class_submit(&b,129,64,2,NULL));
+    UINT64 first=pipe->active;
+    unsigned ticket=channel_ticket(&pipe->channel),tail=pipe->tail;
+    output[3*32]=2;
+    xtransfer_event(&hc,first,1,3,4,64);
+    assert(pipe->fault==4&&!usb_dispatch(&host_returns)&&b.pending==2);
+    event(0,(UINTN)commands[8],33,1,0,1u<<24);
+    assert(usb_class_probe(&disk)&&!pipe->fault&&pipe->retries==1);
+    assert((commands[8][3]>>10&63)==X_RESET_EP&&(commands[8][3]&(1u<<9)));
+    assert(channel_ticket(&pipe->channel)==ticket&&channel_pending(&pipe->channel)==2);
+    assert(first==pipe->active&&tail==pipe->tail&&!delivered[1]);
+    xtransfer_event(&hc,first,1,3,13,7);
+    xtransfer_event(&hc,pipe->active,1,3,1,0);
+    assert(!usb_dispatch(&host_returns)&&!b.pending&&!pipe->retries);
+    assert(lengths[1]==57&&lengths[2]==64);
+    // A persistent transaction fault must terminate and return both buffers once.
+    delivered[1]=delivered[2]=0;
+    assert(usb_class_submit(&b,129,64,1,NULL)&&usb_class_submit(&b,129,64,2,NULL));
+    for(unsigned i=0;i<4;i++){
+        xtransfer_event(&hc,pipe->active,1,3,4,64);
+        event(0,(UINTN)commands[9+i],33,1,0,1u<<24);
+        if(i==3)event(1,(UINTN)commands[13],33,1,0,1u<<24);
+        assert(usb_class_probe(&disk));
+    }
+    assert(!usb_dispatch(&host_returns)&&!b.pending&&!pipe->retries);
+    assert(results[1]==USB_DEV_ERROR&&results[2]==USB_DEV_CANCELLED&&disk.diag==4);
     usb_class_unregister(&d);
     puts("PASS composite USB, concurrent bulk, interrupt wrap, EP0 short, ISO duplex and stop-before-return");
 }

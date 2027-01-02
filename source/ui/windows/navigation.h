@@ -40,7 +40,7 @@ static void nav_request(int request){
     static const int routes[]={-1,GO_HOME,APP_CONSOLE,APP_MONITOR,GO_SETTINGS+SEC_SYSTEM,
                                GO_DESKTOP,GO_SETTINGS+SEC_ABOUT,GO_COMPUTER,APP_NOTEPAD,
                                GO_SETTINGS+SEC_DEVICES,GO_SETTINGS+SEC_SOUND,GO_SETTINGS+SEC_WIFI,
-                               GO_SETTINGS+SEC_DISPLAY};
+                               GO_SETTINGS+SEC_DISPLAY,GO_SETTINGS+SEC_BLUETOOTH};
     if(request==5&&foreground()<0){desk.menu=0;return;}
     if(request>0&&(unsigned)request<sizeof routes/sizeof routes[0])nav_open(routes[request]);
 }

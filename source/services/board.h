@@ -268,6 +268,14 @@ __attribute__((cold)) int lab_board(unsigned code,unsigned char *dst,unsigned ca
     case 8:watch_report(r);break;
     case 9:sata_report(r);break;
     case 10:case 11:usb_report(r,code==11);break;
+    case 12:case 13:case 14:{
+        UsbInfo device=bt_current(0);
+        BtRadio *bt=device.radio;
+        if(!bt){SAY("No Bluetooth controller");ENDL();break;}
+        if((code==13&&bt->state==BT_READY)||(code==14&&bt->state==BT_SCANNING))bt_scan(bt);
+        SAY(device.driver);SAY(" | ");SAY(bt_status(bt));SAY(" | LE devices ");DEC(bt->count);ENDL();break;
+    }
+    case 15:desktop_report(r,13);break;
     default:
         if(code>=20&&code<28){
             extern int ws_audit(unsigned,unsigned*);

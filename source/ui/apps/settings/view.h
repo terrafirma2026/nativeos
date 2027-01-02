@@ -14,6 +14,10 @@ static int draw_settings(Bounds b){
     }
     y=body.y;
     switch(desk.section){
+    case SEC_BLUETOOTH:
+        if(!draw_bluetooth(body))return 0;
+        statusbar(b,"R  Scan / Stop    N  Next radio    Tab  Sections");
+        return 1;
     case SEC_MOUSE:
         draw_pointer_speed(body);
         break;

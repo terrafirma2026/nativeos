@@ -30,6 +30,28 @@ static void usb_host_report(Report *r,Device *d){
                 SAY(" speed ID ");DEC(s->speed);
             }
             SAY(" ");HEX(s->vid,4);SAY(":");HEX(s->pid,4);
+            if(s->external&&s->external->driver){
+                UsbClass *d=s->external->driver;
+                SAY(" ");SAY(d->name?d->name:"USB module");SAY(" | ");SAY(usb_builtin_status(d));
+                BtRadio *rbt=usb_radio(d);
+                if(rbt){
+                    BtUsb *u=d->context;
+                    SAY(" | op ");HEX(rbt->error?rbt->failed_op:rbt->opcode,4);SAY(" error ");DEC(rbt->error);
+                    if(rbt->error==261){SAY(" endpoint ");HEX(u->failed_ep,2);}
+                    SAY(" variant ");DEC(rbt->variant);SAY(" revision ");DEC(rbt->revision);
+                    SAY(" | peers ");DEC(rbt->count);
+                    unsigned named=0;
+                    for(unsigned k=0;k<rbt->count;k++)named+=!!rbt->peer[k].name[0];
+                    SAY(" named ");DEC(named);
+                    if(u->fw.attempted){
+                        SAY(" | firmware bytes ");DEC(u->fw.pos);
+                        if(u->fw.accepted)SAY(" accepted");
+                        if(u->fw.booting)SAY(" reset sent");
+                        if(u->fw.ddc_pos){SAY(" DDC ");DEC(u->fw.ddc_pos);}
+                    }
+                }
+                SAY(" | endpoints ");HEX(s->external->mask,8);
+            }
             if(s->cls==USB_HID){
                 if(s->protocol&1){SAY(s->key_plan.bytes?" keyboard HID":" keyboard boot");SAY(" | local actions ");DEC(s->keys);}
                 if(s->mouse){
@@ -79,7 +101,10 @@ static void usb_host_report(Report *r,Device *d){
                     }
                 }
             }
-            SAY(s->ejected?" ejected":s->ready?" ready":s->probe_due?" probing":" unbound");if(s->diag){SAY(" code ");DEC(s->diag);}
+            if(!s->external||!s->external->driver)
+                SAY(s->ejected?" ejected":s->ready?" ready":s->probe_due?" probing":" unbound");
+            if(s->retries){SAY(" | TD resumes ");DEC(s->retries);}
+            if(s->diag){SAY(" code ");DEC(s->diag);}
         }
         ENDL();
     }

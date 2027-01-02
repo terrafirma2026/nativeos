@@ -14,7 +14,8 @@ typedef struct {
     unsigned controller,port,route,vid,pid,cls,protocol,ready,ejected,ports,speed,diag,mount,writable;
     uint64_t capacity;
     unsigned interval_us,report_rate;
-    const char *format,*driver;
+    const char *format,*driver,*status;
+    struct BtRadio *radio; // Borrow for this foreground turn only.
     unsigned boot;
 } UsbInfo;
 static unsigned hw_pci_count(void);

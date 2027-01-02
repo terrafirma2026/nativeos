@@ -31,7 +31,7 @@ enum { DRAG_NONE,DRAG_MOVE,DRAG_SIZE,DRAG_SCROLL,DRAG_LEVEL,DRAG_MONITOR };
 #include "blank_options.h"
 enum { WIN_MINIMIZE,WIN_MAXIMIZE,WIN_CLOSE };
 enum { ACTION_READY=1, ACTION_HELD };
-static const char sections[SECTIONS][16]={"System","Display","Network","Storage","Processor","USB","Sound","Wi-Fi","Mouse","Device Manager","About"};
+static const char sections[SECTIONS][16]={"System","Display","Network","Storage","Processor","USB","Sound","Wi-Fi","Bluetooth","Mouse","Device Manager","About"};
 static struct {
     Window windows[APPS];
     int order[APPS],tab,menu,menu_x,menu_y,item,drag,owner,grab_x,grab_y,buttons;
@@ -55,6 +55,9 @@ static struct {
     int last_win,last_row;
 } desk;
 static inline void desktop_media(void){desk.media=1;}
+static inline void desktop_bluetooth(void){
+    if(desk.section==SEC_BLUETOOTH||desk.section==SEC_USB||desk.section==SEC_DEVICES)desk.dirty=1;
+}
 static inline void desktop_keys_changed(void){if(desk.key_test)desk.action=ACTION_READY;}
 static inline void desktop_request(int request){desk.requested=request;desk.action=ACTION_READY;}
 

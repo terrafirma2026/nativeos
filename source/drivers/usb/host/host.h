@@ -125,14 +125,16 @@ static void usb_host_event(XSlot *s,XRing *r,UINT64 ptr,unsigned result,unsigned
         if(!r->fault&&channel_live(&r->channel))xkick(s,ep);
         return;
     }
-    if(r->fault||ptr!=r->active||!channel_retire(&r->channel,channel_ticket(&r->channel)))return;
+    if(r->fault||ptr!=r->active||!channel_live(&r->channel))return;
     int n=usb_host_actual(result,left,r->queue.head->bytes,ep&1);
     if(n<0&&r->managed){
-        // Subsequent TDs can still belong to hardware. The topology task
-        // stops the ring and confirms the dequeue position before return.
-        r->fault=result;s->diag=result;s->class_due=1;xdeadline(s->host,1);
+        // The topology task either resumes this TD or fences the whole
+        // queue before returning buffers. Neither path retires it here.
+        r->fault=result;s->class_due=1;xdeadline(s->host,1);
         return;
     }
+    if(!channel_retire(&r->channel,channel_ticket(&r->channel)))return;
+    r->retries=0;
     r->active=0;
     usb_queue_retire(&host_returns,&r->queue,n<0?USB_DEV_ERROR:USB_DEV_COMPLETE,n<0?0:(unsigned)n);
     if(n<0)s->diag=result;

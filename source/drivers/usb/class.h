@@ -8,7 +8,7 @@ typedef struct UsbJob UsbJob;
 typedef struct UsbBinding UsbBinding;
 enum { USB_CLASS_ATTACH,USB_CLASS_DONE,USB_CLASS_DETACH };
 enum { USB_DATA,USB_CONTROL,USB_ALTERNATE,USB_CANCEL };
-enum { USB_JOB_BYTES=65536, USB_BUCKETS=11, USB_INLINE_JOBS=53 };
+enum { USB_JOB_BYTES=65536, USB_BUCKETS=11, USB_INLINE_JOBS=52 };
 struct UsbJob {
     UsbTransfer request;
     UsbJob *page;
@@ -26,6 +26,7 @@ _Static_assert(sizeof(UsbJobBlock)<=4096,"USB request block");
 typedef struct { uint16_t payload; uint8_t kind,iface; } UsbClassEndpoint;
 struct UsbBinding {
     UsbClass *driver;
+    UsbClass *builtin; // Private instance retained until slot DMA retires.
     const uint8_t *config;
     UsbInterfaces available;
     unsigned id,speed,mask,pending,alternates,shared;
@@ -69,6 +70,12 @@ static inline void usb_class_detach(UsbBinding *b){
     d->event(d,USB_CLASS_DETACH);
 }
 static inline void usb_class_unregister(UsbClass *d){
+    if(d->bound&&d->bound->builtin==d){
+        UsbBinding *b=d->bound;
+        usb_class_detach(b);
+        b->wake(b->owner);
+        return;
+    }
     UsbClass **link=&usb_classes;
     while(*link&&*link!=d)link=&(*link)->next;
     if(!*link)return;

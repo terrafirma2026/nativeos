@@ -24,6 +24,7 @@ static Bounds settings_body(Bounds b){
 }
 #include "sound.h"
 #include "wireless.h"
+#include "bluetooth.h"
 static void settings_visit(int n,int history){
     if(desk.section==SEC_DISPLAY&&timing.remaining)return;
     if(!history&&(n<0||n>=SECTIONS||n==desk.section))return;
@@ -75,13 +76,14 @@ static void settings_action(int action){
 #endif
 }
 static Scroll settings_scroll(Bounds b){
+    if(desk.section==SEC_BLUETOOTH)return bt_rows(settings_body(b),bt_current(0).radio);
     if(desk.section==SEC_WIFI)return wireless_scroll(settings_body(b));
     if(desk.section==SEC_ABOUT)return about_scroll(b);
     if(desk.section==SEC_DEVICES)return device_scroll(b);
     return (Scroll){0};
 }
 static int settings_wheel(Bounds b,int wheel,int x){
-    if(x>=b.x+SIDE&&(desk.section==SEC_ABOUT||desk.section==SEC_DEVICES||desk.section==SEC_WIFI))return 0;
+    if(x>=b.x+SIDE&&(desk.section==SEC_ABOUT||desk.section==SEC_DEVICES||desk.section==SEC_WIFI||desk.section==SEC_BLUETOOTH))return 0;
     select_section(clamp_value(desk.section-wheel,0,SECTIONS-1));
     return 1;
 }
@@ -118,6 +120,13 @@ static void settings_key(int key,int mods){
         if(scroll_key(about_scroll(b),key))return;
     }
     if(desk.section==SEC_WIFI&&!(mods&(MOD_ALT|MOD_CTRL))&&wireless_key(key,mods))return;
+    if(desk.section==SEC_BLUETOOTH&&!(mods&MOD_SHORTCUT)){
+        if(key==HID_R||key==HID_N||key==HID_ENTER){
+            if(!(mods&KEY_REPEAT))bt_action(key==HID_N);
+            return;
+        }
+        if(scroll_key(settings_scroll(desk.windows[APP_SETTINGS].b),key))return;
+    }
     int section=desk.section;
     int row_keycode=key==HID_PAGE_UP?HID_UP:key==HID_PAGE_DOWN?HID_DOWN:key;
     if(cycle_row(&section,SECTIONS,row_keycode,mods))select_section(section);
@@ -172,6 +181,7 @@ static void settings_click(Bounds b,int x,int y){
         body=display_controls(body,1);
     }
     if(desk.section==SEC_WIFI){wireless_click(body,x,y);return;}
+    if(desk.section==SEC_BLUETOOTH){bt_click(body,x,y);return;}
     if(desk.section==SEC_SOUND){sound_click(body,x,y);return;}
     if(desk.section==SEC_MOUSE){
         level_start(body,0,x,y);
