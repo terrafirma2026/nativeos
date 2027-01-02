@@ -122,6 +122,7 @@ void native_release(void *p){pages_put((UINTN)p);}
 #include "boot/x86/display_cache.h"
 #include "core/memory/large.h"
 #include "drivers/gpu/driver.h"
+#include "drivers/gpu/intel/video.h"
 #include "drivers/gpu/virtio.h"
 #include "ui/adapters/settings.h"
 #define INFER_X64 1

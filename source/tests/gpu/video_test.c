@@ -1,0 +1,83 @@
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include "core/dma.h"
+#include "core/timers/queue.h"
+enum {SKL_MASTER=0x44200,VECTOR_GPU=234,GPU_INTEL=1};
+typedef struct {unsigned id,key,length[3];} Device;
+static uint8_t bar[16<<20] __attribute__((aligned(4096)));
+static Device d={0x19128086,1,{sizeof bar}};
+static struct {unsigned kind,irq,capacity;Device *device;volatile uint8_t *regs;} gpu={1,0,0,&d,bar};
+static uint64_t hz=1000000000,gpu_irqs;
+static unsigned live;
+static uint64_t ticks(void){return 100;}
+static int timer_at_ticks(uint64_t due,NativeTimer *t){t->due=due;return 1;}
+static int timer_after_ms(unsigned ms,NativeTimer *t){return timer_at_ticks(ticks()+ms*1000000,t);}
+static void timer_cancel(NativeTimer *t){t->due=0;}
+static unsigned pci_read(unsigned key,unsigned reg){
+    assert(key==1);
+    return reg==4?7:reg==0x50?0x1c1:1<<16;
+}
+static int display_mapping(uintptr_t base,uint64_t n,int regs){
+    return regs&&base==(uintptr_t)bar+(8<<20)+524288&&n==4096;
+}
+static int skylake_programmable(unsigned id){return id==d.id;}
+static unsigned skl_de_read(volatile uint8_t *p,unsigned offset){return *(volatile uint32_t *)(p+offset);}
+static void *dma_pages(unsigned key,unsigned n){
+    assert(key==d.key&&!live);live=1;return aligned_alloc(4096,4096*n);
+}
+static void native_release(void *p){assert(live);live=0;free(p);}
+static int device_irq_start(Device *dev,unsigned v,unsigned n,unsigned *irq){
+    assert(dev==&d&&v==VECTOR_GPU&&!n&&!*irq);*irq=1;return 1;
+}
+static void irq_stop(Device *dev,unsigned *irq,void *pin){
+    assert(dev==&d&&*irq&&!pin);*irq=0;
+}
+#include "drivers/gpu/intel/video.h"
+static void wake(void){
+    vcs_write(0xd88,0);
+    assert(vcs_open()&&!vcs_open()&&!vcs_close());
+    vcs_write(0xd88,1);vcs_write(0x1209c,512);
+    vcs_timer(&vcs.timer,0);
+}
+int main(void){
+    vcs_write(0x1203c,1);
+    wake();
+    assert(!live&&vcs.state==VCS_FAILED&&vcs_close());
+    vcs_write(0x1203c,0);
+    vcs_write(0x880000,3);
+    wake();
+    assert(!live&&vcs_read(0x880000)==3&&vcs_close());
+    vcs_write(0x880000,0);
+    wake();
+    assert(live&&vcs.state==VCS_WAIT&&vcs.ticket==1&&vcs.tail==24);
+    assert(vcs_read(0x12038)==0x10001000&&vcs_read(0x12080)==0x10000000);
+    vcs_write(0x44318,1);gpu_irqs++;vcs_event();
+    assert(vcs.state==VCS_WAIT);
+    *vcs_fence()=1;gpu_irqs++;vcs_event();
+    assert(vcs.state==VCS_READY);
+    NativeImage too_big={.width=1280,.height=720};
+    assert(!active_decoder->describe(&too_big));
+    vcs_write(0x12034,24);
+    uint8_t stream[]={0,0,1,0x67,0x42,0xc0,0x1f,0x95,0x90,0x0a,0x01,0x46,0xc0,
+        0,0,1,0x68,0xcb,0x8f,0x20,0,0,1,0x65,0xb8,4,0x0c,0xf1,0x18,0xa0};
+    assert(!vcs_decode(stream,18,NULL,NULL)&&vcs_decode(stream,sizeof stream,NULL,NULL));
+    NativeImage f={.width=640,.height=640};
+    assert(active_decoder&&!active_decoder->describe(&f));
+    assert(vcs.surface.width==640&&vcs.surface.pitch==640&&vcs.surface.uv==640);
+    assert(mfx_offset(&vcs.surface,639,959)==614399);
+    uint32_t *cmds=(uint32_t *)(vcs.mem+VCS_RING+24);
+    assert(cmds[0]==0x70000003&&cmds[MFX_WORDS-6]==0x71280004);
+    assert(cmds[MFX_WORDS-2]==0x4008c&&vcs.mem[MFX_INPUT]==0x65);
+    vcs_write(0x12034,vcs.tail);vcs_write(0x12868,1600u<<16);
+    *vcs_fence()=vcs.ticket;gpu_irqs++;vcs_event();
+    assert(vcs.state==VCS_READY&&vcs.frames==1&&active_decoder->describe(&f)&&f.uv_offset==409600);
+    uint32_t cmd[2]={0,0};
+    assert(vcs_submit(cmd,2));
+    vcs_timer(&vcs.timer,0);
+    assert(vcs.state==VCS_FAILED&&!vcs_close()&&live);
+    vcs_write(0x12034,vcs.tail);
+    assert(vcs_close()&&!live&&!vcs_read(0x880000)&&!vcs.irq);
+    puts("PASS Gen9 exclusion, ring ownership, completion fence and timeout quarantine");
+}

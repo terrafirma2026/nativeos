@@ -1,5 +1,8 @@
 // Both PC desktops drain outstanding work before releasing DMA owners.
 static int drivers_idle(void){
+#ifdef INFER_X64
+    if(!model_idle())return 0;
+#endif
     return radio_idle(NULL)&&!audio_busy()&&usb_idle();
 }
 // After shutdown notification the controller must never accept more I/O.

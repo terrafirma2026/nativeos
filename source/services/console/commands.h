@@ -1,6 +1,6 @@
 #pragma once
 #include <stdint.h>
-#define MODEL_USAGE "model load [mask] /path | run /path | frame rgb|bgr|601|709 w h /path | bench | listen fmt w h peer-ip | stop | result | save /path | cancel | close"
+#define MODEL_USAGE "model load [mask] /path | run /path | frame rgb|bgr|601|709 w h /path | bench | listen fmt w h peer-ip | stop | media | result | save /path | cancel | close"
 int lab_model(const char *args,uint8_t *out,unsigned cap,int remote_io);
 enum { PARK,DONE,AGAIN };
 typedef struct {

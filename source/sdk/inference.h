@@ -60,7 +60,7 @@ NativeInference *native_infer_load(const char *path,unsigned limit,NativeModelIn
 // Pixel coordinates are absolute. Chroma samples cover 2 x 2 source pixels.
 // Output is interleaved RGB (3 channels) or luma (1). Apply a common Q8
 // multiplier to each byte, round, add output.zero and clamp. Identity = 256.
-enum { INFER_RGB=1, INFER_BGR, INFER_NV12_601, INFER_NV12_709 };
+enum { INFER_RGB=1, INFER_BGR, INFER_NV12_601, INFER_NV12_709, INFER_NV12_Y_709 };
 typedef struct {
     uint16_t width,height,x,y,crop_width,crop_height;
     uint32_t pitch,uv_offset,uv_pitch;

@@ -6,7 +6,7 @@ typedef struct {
     InferWindow window;
     NativeImage frame;
     uint8_t transfer[256];
-    uint16_t axis[];
+    uint32_t axis[];
 } InferImage;
 
 static uint8_t image_clip(int v){return v<0?0:v>255?255:v;}
@@ -19,8 +19,10 @@ static int image_tile(InferLane *lane,unsigned row,unsigned col){
     unsigned width=g->window.out_width,c=g->window.channels;
     unsigned x=col*(IMAGE_SPAN/INFER_COLS),y=g->axis[width+row],n=width-x;
     if(n>IMAGE_SPAN)n=IMAGE_SPAN;
-    const uint16_t *map=g->axis+x;
-    const uint8_t *src=b->src+y*f->pitch,*q=g->transfer;
+    const uint32_t *map=g->axis+x;
+    int tiled=f->format==INFER_NV12_Y_709;
+    unsigned yoff=tiled?(y&~31u)*f->pitch+(y&31)*16:y*f->pitch;
+    const uint8_t *src=b->src+yoff,*q=g->transfer;
     uint8_t *dst=b->dst+(row*width+x)*c;
     if(f->format<=INFER_BGR){
         unsigned red=f->format==INFER_BGR?2:0;
@@ -32,13 +34,15 @@ static int image_tile(InferLane *lane,unsigned row,unsigned col){
         }
     }else if(c==1){
         // Luma-only models need no chroma fetch or RGB intermediate.
-        if(f->crop_width==width){
+        if(!tiled&&f->crop_width==width){
             src+=map[0];
             for(unsigned i=0;i<n;i++)dst[i]=q[src[i]];
         }else for(unsigned i=0;i<n;i++)dst[i]=q[src[map[i]]];
     }else{
-        const uint8_t *uv=b->src+f->uv_offset+(y/2)*f->uv_pitch;
-        int hd=f->format==INFER_NV12_709;
+        unsigned vrow=y/2;
+        unsigned uvoff=tiled?(vrow&~31u)*f->uv_pitch+(vrow&31)*16:vrow*f->uv_pitch;
+        const uint8_t *uv=b->src+f->uv_offset+uvoff;
+        int hd=f->format!=INFER_NV12_601;
         for(unsigned i=0;i<n;i++,dst+=3){
             unsigned j=map[i];
             int l=298*(src[j]-16)+128,u=uv[j&~1u]-128,v=uv[j|1u]-128;
@@ -49,7 +53,7 @@ static int image_tile(InferLane *lane,unsigned row,unsigned col){
     }
     return ++lane->tile<lane->limit;
 }
-static void image_axis(uint16_t *map,unsigned start,unsigned span,unsigned n){
+static void image_axis(uint32_t *map,unsigned start,unsigned span,unsigned n){
     for(unsigned i=0;i<n;i++)map[i]=start+(i*span+span/2)/n;
 }
 NativeInference *native_image_prepare(NativeImage f,NativeShape out,uint64_t workers,int scalar){
@@ -58,19 +62,23 @@ NativeInference *native_image_prepare(NativeImage f,NativeShape out,uint64_t wor
     if(!lanes||!bytes||out.width>65535||out.height>65535||
        (out.channels!=1&&out.channels!=3)||!f.gain_q8||
        !f.crop_width||!f.crop_height||f.x+f.crop_width>f.width||f.y+f.crop_height>f.height||
-       f.format<INFER_RGB||f.format>INFER_NV12_709)return NULL;
+       f.format<INFER_RGB||f.format>INFER_NV12_Y_709)return NULL;
     int nv=f.format>=INFER_NV12_601;
     unsigned line=f.width*(nv?1u:3u);
     uint64_t in=(uint64_t)(f.height-1)*f.pitch+line;
     if(f.pitch<line)return NULL;
-    if(nv){
+    if(f.format==INFER_NV12_Y_709){
+        if((f.pitch&127)||f.pitch!=f.uv_pitch||(f.uv_offset&4095)||
+           f.uv_offset<(uint64_t)((f.height+31)&~31u)*f.pitch)return NULL;
+        in=f.uv_offset+(uint64_t)(((f.height+1)/2+31)&~31u)*f.uv_pitch;
+    }else if(nv){
         unsigned chroma=(f.width+1u)&~1u;
         if(f.uv_offset<in||f.uv_pitch<chroma)return NULL;
         in=f.uv_offset+(uint64_t)((f.height-1)/2)*f.uv_pitch+chroma;
     }
     if(in>UINT32_MAX)return NULL;
     unsigned head=(sizeof(NativeInference)+sizeof(InferLayer)+sizeof(InferImage)+
-                   (out.width+out.height)*sizeof(uint16_t)+63)&~63u;
+                   (out.width+out.height)*sizeof(uint32_t)+63)&~63u;
     NativeInference *p=native_pages((head+lanes*sizeof(InferLane)+4095)/4096);
     if(!p)return NULL;
     infer_init(p,head,0,lanes,workers,1,(unsigned)in,bytes);
@@ -80,6 +88,10 @@ NativeInference *native_image_prepare(NativeImage f,NativeShape out,uint64_t wor
     g->window=(InferWindow){.run=image_tile,.channels=out.channels,.out_width=out.width};
     g->frame=f;
     image_axis(g->axis,f.x,f.crop_width,out.width);
+    if(f.format==INFER_NV12_Y_709)for(unsigned i=0;i<out.width;i++){
+        unsigned x=g->axis[i];
+        g->axis[i]=(x>>4)*512+(x&15);
+    }
     image_axis(g->axis+out.width,f.y,f.crop_height,out.height);
     for(unsigned i=0;i<256;i++){
         unsigned v=nv&&out.channels==1?image_luma(i):i;

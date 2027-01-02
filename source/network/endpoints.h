@@ -243,6 +243,14 @@ static void service_packet(void *arg,struct udp_pcb *pcb,struct pbuf *p,
     }
     pbuf_free(p);
 }
+static int service_reply(const void *data,unsigned n){
+    if(!service_udp||!data||!n||n>1472)return 0;
+    struct pbuf *p=pbuf_alloc(PBUF_TRANSPORT,n,PBUF_RAM);
+    if(!p)return 0;
+    int ok=pbuf_take(p,data,n)==ERR_OK&&udp_send(service_udp,p)==ERR_OK;
+    pbuf_free(p);
+    return ok;
+}
 static int subscribe_udp(uint32_t peer,unsigned port,void (*rx)(const uint8_t *,unsigned)){
     if(!rx){
         if(service_udp){udp_remove(service_udp);net_host.udp--;}
@@ -290,7 +298,7 @@ static unsigned connections(void){
     return count;
 }
 static void endpoints_start(void){
-    net_host.connections=connections;net_host.subscribe=subscribe_udp;
+    net_host.connections=connections;net_host.subscribe=subscribe_udp;net_host.reply=service_reply;
     net_host.api=&socket_api;net_host.release=release_endpoints;
     net_host.bound=bound_port;net_host.resolved=neighbor_ready;
     net_host.pending=net_host.subscribed;
@@ -298,7 +306,7 @@ static void endpoints_start(void){
 static void endpoints_stop(void){
     void (*rx)(const uint8_t *,unsigned)=service_rx;
     subscribe_udp(0,0,NULL);
-    net_host.subscribe=NULL;
+    net_host.subscribe=NULL;net_host.reply=NULL;
     if(rx)rx(NULL,0);
     release_endpoints();
     net_host.connections=NULL;

@@ -17,7 +17,8 @@ static void frame_close(void){
     if(vision.data)native_release(vision.data);
     __builtin_memset(&vision,0,sizeof vision);
 }
-static int frame_start(void);
+static void stream_result(void);
+static int frame_start(const uint8_t *source);
 static void frame_done(void *ctx,int status){
     (void)ctx;
     if(!status){
@@ -27,8 +28,9 @@ static void frame_done(void *ctx,int status){
         uint64_t now=ticks();
         vision.elapsed+=now-vision.started;
         vision.last=now;
+        stream_result();
         if(++vision.completed<vision.repeats){
-            status=frame_start();
+            status=frame_start(vision.data);
             if(!status)return;
         }
     }
@@ -42,10 +44,10 @@ static void frame_mapped(void *ctx,int status){
                                         frame_done,NULL);
     if(status)model_state=status;
 }
-static int frame_start(void){
+static int frame_start(const uint8_t *source){
     NativeInference *p=vision.image;
     vision.started=ticks();
-    return native_infer_submit(p,vision.data,p->input_bytes,model_plan->scratch[1],
+    return native_infer_submit(p,source,p->input_bytes,model_plan->scratch[1],
                                p->output_bytes,frame_mapped,NULL);
 }
 static int frame_number(const char **args){
@@ -59,26 +61,28 @@ static int frame_number(const char **args){
     *args=s+1;
     return n;
 }
-static NativeInference *frame_prepare(const char **args){
+static NativeInference *frame_prepare(const char **args,const FrameDecoder *decoder,NativeImage *layout){
     const char *s=*args;
     unsigned mode=begins(s,"rgb ")?INFER_RGB:begins(s,"bgr ")?INFER_BGR:
                   begins(s,"601 ")?INFER_NV12_601:begins(s,"709 ")?INFER_NV12_709:0;
-    if(!mode)return NULL;
+    if(!mode&&!decoder)return NULL;
     s+=4;
     unsigned w=frame_number(&s),h=frame_number(&s);
     if(!w||!h)return NULL;
     NativeImage f={.width=w,.height=h,.crop_width=w,.crop_height=h,.format=mode,
                    .gain_q8=256,.pitch=w*3};
     if(mode>=INFER_NV12_601){f.pitch=w;f.uv_offset=w*h;f.uv_pitch=(w+1)&~1u;}
+    if(decoder&&!decoder->describe(&f))return NULL;
     NativeShape shape=model_info.input;
     shape.zero=0;
     uint64_t mask=0;
     for(unsigned i=0;i<model_plan->workers;i++)mask|=1ull<<model_plan->lane[i].worker;
     *args=s;
+    if(layout)*layout=f;
     return native_image_prepare(f,shape,mask,0);
 }
 static const char *frame_file(const char *args,int remote_io){
-    NativeInference *p=frame_prepare(&args);
+    NativeInference *p=frame_prepare(&args,NULL,NULL);
     if(!p)return "Use model frame rgb|bgr|601|709 width height /path";
     uint8_t *data=NULL;
     if(p->input_bytes>(32u<<20)||ws_read_blob(remote_io,args,&data,p->input_bytes)!=p->input_bytes){
@@ -88,7 +92,7 @@ static const char *frame_file(const char *args,int remote_io){
     }
     frame_close();
     vision.image=p;vision.data=data;vision.repeats=1;
-    if(frame_start()){frame_close();return "Frame workers busy";}
+    if(frame_start(vision.data)){frame_close();return "Frame workers busy";}
     model_state=MODEL_RUNNING;
     return NULL;
 }

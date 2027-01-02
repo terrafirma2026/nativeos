@@ -14,6 +14,7 @@ typedef struct {
     unsigned (*connections)(void);
     // Independent of window lifetime. A null callback closes the binding.
     int (*subscribe)(uint32_t peer,unsigned port,void (*rx)(const uint8_t *,unsigned));
+    int (*reply)(const void *,unsigned);
     unsigned udp,listeners;
     unsigned long long rx,tx;
 } NetworkHost;

@@ -7,10 +7,20 @@ enum { MODEL_READY=-1, MODEL_RUNNING=-2 };
 static NativeInference *model_plan;
 static NativeModelInfo model_info;
 static int model_state;
+#include "../../drivers/video/decoder.h"
 #include "frame.h"
 #include "stream.h"
-#if defined(INFER_X64) && defined(NATIVE_INT8)
-#include "../../drivers/gpu/intel/video.h"
+#ifdef INFER_X64
+#include "media.h"
+// Power requests suspend ordinary foreground dispatch. Drain one completion
+// per turn and retain the surface until the last reader has returned.
+static int model_idle(void){
+#ifdef NATIVE_NETWORK_HOST
+    if(feed.running)stream_stop();
+#endif
+    if(infer_ready())infer_turn();
+    return !infer_active&&!infer_pending&&(vcs.state==VCS_IDLE||vcs_close());
+}
 #endif
 static void model_done(void *ctx,int status){
     (void)ctx;
@@ -40,7 +50,19 @@ static void model_shape(Report *r,NativeShape s){
 }
 static const char *model_action(const char *args,Report *r,int remote_io){
     NativeInference *p=model_plan;
-#if defined(INFER_X64) && defined(NATIVE_INT8)
+#ifdef INFER_X64
+    if(begins(args,"media ")&&(feed.running||model_state==MODEL_RUNNING))
+        return "Stop the active job first";
+    if(begins(args,"media decode "))return media_decode_file(args+13,r,remote_io);
+    if(begins(args,"media save "))return media_save_file(args+11,r,remote_io);
+    if(same_text(args,"media close")){
+        if(!vcs_close())return "Video still active";
+        SAY("Video engine closed");return NULL;
+    }
+    if(same_text(args,"media open")){
+        if(!vcs_open())return "Media unavailable";
+        SAY("Media wake requested");return NULL;
+    }
     if(same_text(args,"media")){skl_media_info(r);return NULL;}
 #endif
     if(!*args||same_text(args,"result")){
@@ -98,9 +120,9 @@ static const char *model_action(const char *args,Report *r,int remote_io){
         return error;
     }
     if(same_text(args,"bench")){
-        if(!vision.image||!vision.completed)return "Load a frame first";
+        if(!vision.data||!vision.completed)return "Load a frame first";
         stream_release();
-        if(frame_start())return "Frame workers busy";
+        if(frame_start(vision.data))return "Frame workers busy";
         vision.elapsed=vision.conversion=vision.completed=0;
         vision.repeats=101;model_state=MODEL_RUNNING;
         SAY("Started. Use model result");return NULL;

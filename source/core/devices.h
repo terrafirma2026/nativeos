@@ -34,6 +34,9 @@ static void engine_progress(Engine *e,void *owner,unsigned backlog){
 // active work. A parked request already supplied its time and delay cap.
 static inline void device_advance(Engine *wait,void *owner,unsigned backlog){
     if(gpu.irq)gpu_flip_irq();
+#ifdef INFER_X64
+    if(vcs.irq&&vcs.seen!=gpu_irqs)vcs_event();
+#endif
     if(wait){
         engine_progress(wait,owner,backlog);
         // An anonymous register wait may itself own the codec.

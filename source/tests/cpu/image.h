@@ -88,5 +88,24 @@ static void image_tests(void){
         }
         assert(!native_infer_release(p));
     }
+    static uint8_t tiled[24576],linear[192*70],actual[137*34*3],expect[sizeof actual];
+    for(unsigned i=0;i<sizeof linear;i++){
+        unsigned x=i%192,y=i/192;
+        unsigned off=y<40?0:16384;
+        if(off)y-=40;
+        unsigned tile=(y/32)*2+x/128,chunk=((x%128)/16)*32+y%32;
+        tiled[off+tile*4096+chunk*16+x%16]=linear[i]=(uint8_t)(i*17+i/27);
+    }
+    f=(NativeImage){192,40,3,3,189,37,192,7680,192,INFER_NV12_709,256};
+    shape=(NativeShape){137,34,3,0};
+    for(unsigned i=0;i<2;i++){
+        if(i){f.pitch=f.uv_pitch=256;f.uv_offset=16384;f.format=INFER_NV12_Y_709;}
+        p=native_image_prepare(f,shape,0,0);
+        assert(p&&!native_infer_submit(p,i?tiled:linear,i?sizeof tiled:sizeof linear,
+                                      i?actual:expect,sizeof actual,done,&received));
+        drain(INFER_OK);
+        assert(!native_infer_release(p));
+    }
+    assert(!memcmp(actual,expect,sizeof actual));
     puts("PASS fused crop, resize, RGB/BGR, NV12 601/709, luma, odd edges and cancellation");
 }
