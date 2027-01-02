@@ -41,6 +41,7 @@ static void drain(int status){
 }
 #include "spatial.h"
 #include "model.h"
+#include "image.h"
 static int32_t dot(const uint8_t *x,const NativeDense *d,unsigned j){
     int64_t v=d->bias?d->bias[j]:0;
     for(unsigned k=0;k<d->inputs;k++)v+=(x[k]-d->input_zero)*d->weights[j*d->inputs+k];
@@ -165,6 +166,7 @@ int main(void){
     compare(1027,19,10,1);
     boundaries();
     model_tests();
+    image_tests();
     spatial_tests();
     spatial_chain();
     // Recreate the three-worker dense plan after exercising larger windows.

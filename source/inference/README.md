@@ -129,6 +129,24 @@ NativeInference *prepare_features(const int8_t weights[16*3*3*3], NativeShape *o
 
 Submit the prepared model with the same callback API as the dense example. This example takes 3,072 input bytes and writes 4,096 output bytes. General convolutions reserve up to 1,024 bytes of patch storage per lane and reuse it across layers. Depthwise and pooling operate directly on input pixels. Large kernels resume in slices of at most 1,024 input bytes for convolution or 1,024 window positions for depthwise and pooling.
 
+## Camera and video input
+
+Prepare a `NativeImage` once with `native_image_prepare(frame, input_shape, mask, scalar)`.
+Submit it just like a model. The input is one byte-addressed buffer with row pitches.
+The output is a contiguous U8 tensor suitable for direct submission to the model.
+The image plan stores two axis maps and a 256-byte quantisation table. Each tile
+writes up to 128 pixels. There is no full-size converted frame or per-frame allocation.
+
+Choose RGB24, BGR24, or limited-range NV12 (BT.601 or BT.709). Set the UV offset
+and pitch in bytes for NV12. The first sample of each UV pair is U. Crop coordinates
+are absolute and may be odd. The nearest source sample for output index i is
+`start + floor((i + 0.5) * crop_size / output_size)`. One-channel NV12 output
+expands video luma directly. RGB luma uses weights 77, 150 and 29 divided by 256.
+Three-channel output is always RGB. Each converted byte becomes
+`clamp(round(value * gain_q8 / 256) + output.zero, 0, 255)`. For raw pixels set
+gain to 256 and the image output offset to 0. The model separately subtracts its
+input zero point during inference.
+
 ## Execution and ownership
 
 - Prepare once from the foreground. Preparation is synchronous and scales with weight count. It validates shapes and INT32 bounds, folds input offsets into the bias and packs weights. The caller may then discard the source arrays.

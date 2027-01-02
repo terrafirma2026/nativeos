@@ -56,6 +56,18 @@ NativeInference *native_infer_decode(const void *data,size_t bytes,NativeModelIn
                                      uint64_t workers,int scalar);
 NativeInference *native_infer_load(const char *path,unsigned limit,NativeModelInfo *info,
                                    uint64_t workers,int scalar);
+// Packed RGB/BGR or limited-range NV12 in one allocation, with byte pitches.
+// Pixel coordinates are absolute. Chroma samples cover 2 x 2 source pixels.
+// Output is interleaved RGB (3 channels) or luma (1). Apply a common Q8
+// multiplier to each byte, round, add output.zero and clamp. Identity = 256.
+enum { INFER_RGB=1, INFER_BGR, INFER_NV12_601, INFER_NV12_709 };
+typedef struct {
+    uint16_t width,height,x,y,crop_width,crop_height;
+    uint32_t pitch,uv_offset,uv_pitch;
+    uint16_t format,gain_q8;
+} NativeImage;
+NativeInference *native_image_prepare(NativeImage image,NativeShape output,
+                                      uint64_t workers,int scalar);
 // One submission in flight. Byte lengths must cover the contiguous tensors.
 // On success, retain disjoint input and output until the callback. Submit
 // never calls back inline. Failed submissions produce no completion.

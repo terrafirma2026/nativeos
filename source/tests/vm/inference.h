@@ -66,6 +66,22 @@ static void vm_inference(void){
     }
     if(vm_infer_result!=1||native_infer_release(p))stop("VM spatial completion");
     for(unsigned j=0;j<sizeof mapped;j++)if(mapped[j]!=3*(1+j%16))stop("VM spatial output");
+    static uint8_t frame[6][160],luma[4][160];
+    for(unsigned y=0;y<4;y++)for(unsigned x=0;x<160;x++)frame[y][x]=(x+y)&1?16:235;
+    NativeImage image={160,4,0,0,160,4,160,640,160,INFER_NV12_709,256};
+    p=native_image_prepare(image,(NativeShape){160,4,1,0},14,0);
+    vm_infer_result=0;
+    if(!p||native_infer_submit(p,&frame[0][0],sizeof frame,&luma[0][0],sizeof luma,
+                              vm_inferred,&vm_infer_result))stop("VM image submit");
+    timeout=ticks()+hz;
+    while(!vm_infer_result){
+        if(!tick_before(ticks(),timeout))stop("VM image timeout");
+        engine_dispatch();
+        if(!vm_infer_result)engine_wait(timeout,0);
+    }
+    if(vm_infer_result!=1||native_infer_release(p))stop("VM image completion");
+    for(unsigned y=0;y<4;y++)for(unsigned x=0;x<160;x++)
+        if(luma[y][x]!=(((x+y)&1)?0:255))stop("VM image output");
     const char *path="/workspace/NimTest.nim";
     unsigned h,written;
     if(ws_open(path,42,&h)||ws_io(h,1,0,(uint8_t *)model_example,sizeof model_example,&written)||

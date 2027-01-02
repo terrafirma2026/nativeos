@@ -110,17 +110,39 @@ static int infer_pack(InferLayer *l,const NativeDense *d,int fast,const uint8_t 
 }
 
 #include "model.h"
+static unsigned infer_lanes(uint64_t workers,int scalar,int *fast){
+    unsigned lanes=1;
+    *fast=0;
+#ifdef INFER_X64
+    if((workers&1)||!infer_cpus(workers,&lanes,fast))return 0;
+    *fast&=!scalar;
+#else
+    if(workers)return 0;
+    (void)scalar;
+#endif
+    return lanes;
+}
+
+static uint8_t *infer_init(NativeInference *p,unsigned head,unsigned patch,unsigned lanes,
+                           uint64_t workers,unsigned count,unsigned in,unsigned out){
+    *p=(NativeInference){.input_bytes=in,.output_bytes=out,
+                         .workers=workers?lanes:0,.count=count};
+    p->lane=(InferLane *)((uint8_t *)p+head);
+    uint8_t *next=(uint8_t *)(p->lane+lanes);
+    for(unsigned j=0;j<lanes;j++){
+        p->lane[j].patch=next;
+        next+=patch;
+#ifdef INFER_X64
+        if(workers){p->lane[j].worker=__builtin_ctzll(workers);workers&=workers-1;}
+#endif
+    }
+    return next;
+}
 static NativeInference *infer_prepare(InferSource source,NativeModelInfo *info,
                                       uint64_t workers,int scalar){
-    unsigned count=info->layers,lanes=1,in=infer_bytes(info->input);
-    if(!in||!count||(workers&1))return NULL;
-    int fast=0;
-#ifdef INFER_X64
-    if(!infer_cpus(workers,&lanes,&fast))return NULL;
-#else
-    if(workers)return NULL;
-#endif
-    fast=fast&&!scalar;
+    int fast;
+    unsigned count=info->layers,in=infer_bytes(info->input),lanes=infer_lanes(workers,scalar,&fast);
+    if(!in||!count||!lanes)return NULL;
     uint64_t head=sizeof(NativeInference)+(uint64_t)count*sizeof(InferLayer);
     if(head>source.limit)return NULL;
     uint64_t packed=0;
@@ -186,7 +208,6 @@ static NativeInference *infer_prepare(InferSource source,NativeModelInfo *info,
         patch=(patch+63)&~63u;
         head=(head+63)&~63ull;
         uint64_t base=head+lanes*(sizeof(InferLane)+patch)+packed;
-        if(base+bank[0]+bank[1]>(source.limit&~4095u))return NULL;
         // Bank 1 is idle while the first layer consumes the input. The
         // final output uses the opposite bank to its source. On even chains
         // keep it after the input so a rejected run preserves the last result.
@@ -198,21 +219,11 @@ static NativeInference *infer_prepare(InferSource source,NativeModelInfo *info,
             if((count&1)&&bank[0]<out)bank[0]=out;
         }
         uint64_t pages=(base+bank[0]+bank[1]+4095)/4096;
-        if(pages>UINT32_MAX/4096)return NULL;
+        if(pages>source.limit/4096)return NULL;
         p=native_pages((unsigned)pages);
         if(!p)return NULL;
-        *p=(NativeInference){.input_bytes=in,.output_bytes=out,
-                             .workers=workers?lanes:0,.count=count};
+        next=infer_init(p,(unsigned)head,patch,lanes,workers,count,in,out);
         window=(InferWindow *)(p->layers+count);
-        p->lane=(InferLane *)((uint8_t *)p+head);
-        next=(uint8_t *)(p->lane+lanes);
-        for(unsigned j=0;j<lanes;j++){
-            p->lane[j].patch=next;
-            next+=patch;
-#ifdef INFER_X64
-            if(workers){p->lane[j].worker=__builtin_ctzll(workers);workers&=workers-1;}
-#endif
-        }
         p->scratch[0]=next;
         p->scratch[1]=next+bank[0];
         if(source.buffered)p->out=(count&1)?next:p->scratch[1]+in;

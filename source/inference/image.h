@@ -1,0 +1,89 @@
+#pragma once
+// Precompute the two nearest-centre axes and the byte transfer curve.
+// The existing worker tile coordinates are row and 16-column block.
+enum { IMAGE_SPAN=128 };
+typedef struct {
+    InferWindow window;
+    NativeImage frame;
+    uint8_t transfer[256];
+    uint16_t axis[];
+} InferImage;
+
+static uint8_t image_clip(int v){return v<0?0:v>255?255:v;}
+static uint8_t image_luma(unsigned y){return image_clip((298*((int)y-16)+128)>>8);}
+
+static int image_tile(InferLane *lane,unsigned row,unsigned col){
+    InferBatch *b=lane->batch;
+    const InferImage *g=(const InferImage *)b->layer->window;
+    const NativeImage *f=&g->frame;
+    unsigned width=g->window.out_width,c=g->window.channels;
+    unsigned x=col*(IMAGE_SPAN/INFER_COLS),y=g->axis[width+row],n=width-x;
+    if(n>IMAGE_SPAN)n=IMAGE_SPAN;
+    const uint16_t *map=g->axis+x;
+    const uint8_t *src=b->src+y*f->pitch,*q=g->transfer;
+    uint8_t *dst=b->dst+(row*width+x)*c;
+    if(f->format<=INFER_BGR){
+        unsigned red=f->format==INFER_BGR?2:0;
+        for(unsigned i=0;i<n;i++,dst+=c){
+            const uint8_t *p=src+3*map[i];
+            int r=p[red],green=p[1],blue=p[2-red];
+            if(c==1)*dst=q[(77*r+150*green+29*blue+128)>>8];
+            else {dst[0]=q[r];dst[1]=q[green];dst[2]=q[blue];}
+        }
+    }else if(c==1){
+        // Luma-only models need no chroma fetch or RGB intermediate.
+        if(f->crop_width==width){
+            src+=map[0];
+            for(unsigned i=0;i<n;i++)dst[i]=q[src[i]];
+        }else for(unsigned i=0;i<n;i++)dst[i]=q[src[map[i]]];
+    }else{
+        const uint8_t *uv=b->src+f->uv_offset+(y/2)*f->uv_pitch;
+        int hd=f->format==INFER_NV12_709;
+        for(unsigned i=0;i<n;i++,dst+=3){
+            unsigned j=map[i];
+            int l=298*(src[j]-16)+128,u=uv[j&~1u]-128,v=uv[j|1u]-128;
+            dst[0]=q[image_clip((l+(hd?459:409)*v)>>8)];
+            dst[1]=q[image_clip((l-(hd?55:100)*u-(hd?136:208)*v)>>8)];
+            dst[2]=q[image_clip((l+(hd?541:516)*u)>>8)];
+        }
+    }
+    return ++lane->tile<lane->limit;
+}
+static void image_axis(uint16_t *map,unsigned start,unsigned span,unsigned n){
+    for(unsigned i=0;i<n;i++)map[i]=start+(i*span+span/2)/n;
+}
+NativeInference *native_image_prepare(NativeImage f,NativeShape out,uint64_t workers,int scalar){
+    int fast;
+    unsigned lanes=infer_lanes(workers,scalar,&fast),bytes=infer_bytes(out);
+    if(!lanes||!bytes||out.width>65535||out.height>65535||
+       (out.channels!=1&&out.channels!=3)||!f.gain_q8||
+       !f.crop_width||!f.crop_height||f.x+f.crop_width>f.width||f.y+f.crop_height>f.height||
+       f.format<INFER_RGB||f.format>INFER_NV12_709)return NULL;
+    int nv=f.format>=INFER_NV12_601;
+    unsigned line=f.width*(nv?1u:3u);
+    uint64_t in=(uint64_t)(f.height-1)*f.pitch+line;
+    if(f.pitch<line)return NULL;
+    if(nv){
+        unsigned chroma=(f.width+1u)&~1u;
+        if(f.uv_offset<in||f.uv_pitch<chroma)return NULL;
+        in=f.uv_offset+(uint64_t)((f.height-1)/2)*f.uv_pitch+chroma;
+    }
+    if(in>UINT32_MAX)return NULL;
+    unsigned head=(sizeof(NativeInference)+sizeof(InferLayer)+sizeof(InferImage)+
+                   (out.width+out.height)*sizeof(uint16_t)+63)&~63u;
+    NativeInference *p=native_pages((head+lanes*sizeof(InferLane)+4095)/4096);
+    if(!p)return NULL;
+    infer_init(p,head,0,lanes,workers,1,(unsigned)in,bytes);
+    InferImage *g=(InferImage *)(p->layers+1);
+    unsigned chunks=(out.width+IMAGE_SPAN-1)/IMAGE_SPAN;
+    *p->layers=(InferLayer){.window=&g->window,.blocks=chunks,.tiles=chunks*out.height};
+    g->window=(InferWindow){.run=image_tile,.channels=out.channels,.out_width=out.width};
+    g->frame=f;
+    image_axis(g->axis,f.x,f.crop_width,out.width);
+    image_axis(g->axis+out.width,f.y,f.crop_height,out.height);
+    for(unsigned i=0;i<256;i++){
+        unsigned v=nv&&out.channels==1?image_luma(i):i;
+        g->transfer[i]=image_clip(((v*f.gain_q8+128)>>8)+out.zero);
+    }
+    return p;
+}
