@@ -43,8 +43,8 @@ descriptor read gets fresh random bytes from the synthetic source.
 
 | Check | Expected |
 | --- | --- |
-| Active endpoint discovery | Source 03, 83, 84 map to 01, 81, 82 |
-| Single vendor function | Device and configuration bytes match, endpoints 01, 81, 82 unchanged |
+| Endpoint mapping | Source 03, 83, 84 map to 01, 81, 82 |
+| Direct forwarding | Device and configuration bytes match, endpoints 01, 81, 82 unchanged |
 | Live EP0 | Two fresh function descriptors, 13-byte vendor OUT and short IN |
 | Bulk echo | 9, 58 and 64 bytes, unchanged |
 | Framing | 58 payload bytes fill 64 with the reply header, followed by a zero-length packet |

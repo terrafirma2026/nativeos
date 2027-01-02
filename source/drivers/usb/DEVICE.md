@@ -34,12 +34,19 @@ the route. The cancellation reply or detach returns the request exactly once.
 After detach or reconfiguration reacquire the pipes. The same API works with
 DWC2, DWC3 and external ports.
 
-### Routing a selected host interface
+### Endpoint mapping
 
 [USB routes](routes.h) connect a dedicated host class to a configured
 device port. The application chooses the source attachment and target port.
 The host binding exposes only the endpoints it owns in the active alternate.
 The target profile supplies its own identity, descriptors and control policy.
+
+Each route group uses one source binding. Both layouts use the same API.
+
+| Relay mode | Endpoint addresses |
+| --- | --- |
+| Direct forwarding | Keep the source addresses, for example `0x81` → `0x81`. |
+| Endpoint mapping | Assign compatible target addresses, for example `0x83` → `0x81`. |
 
 1. Register a dedicated `UsbClass` and pass its events to
    `usb_routes_host(&session, driver, event)`. Pass peripheral events to
