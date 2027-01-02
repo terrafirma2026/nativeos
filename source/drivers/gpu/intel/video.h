@@ -9,6 +9,7 @@ static struct {
     EngineChannel channel;
     NativeTimer timer;
     VcsSurface surface;
+    AvcScan scan;
     void (*signal)(void);
     uint64_t started,elapsed;
     unsigned error_flags,blocks,frames;
@@ -178,17 +179,26 @@ static int vcs_submit(const uint32_t *cmd,unsigned count){
     vcs_write(0x12030,vcs.tail);
     return 1;
 }
+static uint8_t *vcs_input(void){
+    return vcs.state==VCS_READY?vcs.mem+MFX_INPUT:NULL;
+}
+static void vcs_fragment(const uint8_t *data,unsigned start,unsigned end){
+    avc_fragment(&vcs.scan,data,start,end);
+}
 static int vcs_decode(const uint8_t *data,unsigned n,const NativeImage *expected,void (*signal)(void)){
     AvcPicture a;
     VcsSurface surface;
     uint32_t cmd[MFX_WORDS];
-    if(vcs.state!=VCS_READY||n>MFX_MAX||!avc_picture(data,n,&a))return 0;
+    uint8_t *dst=vcs_input();
+    if(!dst||n>MFX_MAX)return 0;
+    if(data==dst){
+        if(!avc_finish(&vcs.scan,data,n,&a))return 0;
+    }else if(!avc_picture(data,n,&a))return 0;
     if(expected&&(expected->width!=a.width||expected->height!=a.height))return 0;
     unsigned words=mfx_frame(cmd,vcs.base,&a,&surface);
     if(!words)return 0;
-    uint8_t *dst=vcs.mem+MFX_INPUT;
-    __builtin_memcpy(dst,data+a.offset,a.length);
-    __builtin_memset(dst+a.length,0,64);
+    if(data!=dst)__builtin_memcpy(dst+a.offset,data+a.offset,a.length);
+    __builtin_memset(dst+a.offset+a.length,0,64);
     vcs.started=ticks();
     if(!vcs_submit(cmd,words))return 0;
     vcs.surface=surface;vcs.signal=signal;
@@ -203,7 +213,7 @@ static int vcs_describe(NativeImage *f){
 static const uint8_t *vcs_result(void){
     return vcs.state==VCS_READY&&vcs.frames?vcs.mem+MFX_OUTPUT:NULL;
 }
-static const FrameDecoder skl_decoder={MFX_MAX,vcs_describe,vcs_decode,vcs_result};
+static const FrameDecoder skl_decoder={MFX_MAX,vcs_input,vcs_fragment,vcs_describe,vcs_decode,vcs_result};
 static const char *vcs_bind(void){
     if(vcs_read(0xd88)!=1)return "media wake unavailable";
     if(vcs_read(0x1229c)||vcs_read(0x1203c)||vcs_read(0x12038)||vcs_read(0x12080)||

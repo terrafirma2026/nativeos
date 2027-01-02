@@ -24,6 +24,36 @@ int main(void){
     assert(p.width==640&&p.height==640&&p.qp==14&&p.header_bits==36&&
            p.deblock==0&&p.offset==24&&p.length==7);
     for(unsigned n=0;n<29;n++)assert(!avc_picture(stream,n,&p));
+    uint8_t frame[64];
+    memcpy(frame,stream,sizeof stream);
+    memset(frame+sizeof stream,0x55,sizeof frame-sizeof stream);
+    frame[63]=frame[62]=0;
+    AvcScan scan={0};
+    AvcPicture full;
+    assert(avc_picture(frame,sizeof frame,&full));
+    for(unsigned split=1;split<sizeof frame;split++){
+        avc_fragment(&scan,frame,0,split);
+        avc_fragment(&scan,frame,split,sizeof frame);
+        assert(avc_finish(&scan,frame,sizeof frame,&p)&&!memcmp(&p,&full,sizeof p));
+    }
+    avc_fragment(&scan,frame,0,32);
+    avc_fragment(&scan,frame,32,48);
+    avc_fragment(&scan,frame,48,64);
+    assert(scan.checked==64&&avc_finish(&scan,frame,64,&p)&&p.length==38);
+    avc_fragment(&scan,frame,0,32);
+    avc_fragment(&scan,frame,48,64);
+    avc_fragment(&scan,frame,32,48);
+    assert(scan.checked!=64&&avc_finish(&scan,frame,64,&p)&&!memcmp(&p,&full,sizeof p));
+    frame[47]=0; // A fragment may end on a zero inside the slice.
+    avc_fragment(&scan,frame,0,48);
+    avc_fragment(&scan,frame,48,64);
+    assert(scan.checked==64&&avc_finish(&scan,frame,64,&p)&&p.length==38);
+    frame[45]=frame[46]=0;frame[47]=1;frame[48]=0x65;
+    for(unsigned split=45;split<50;split++){
+        avc_fragment(&scan,frame,0,split);
+        avc_fragment(&scan,frame,split,64);
+        assert(!avc_finish(&scan,frame,64,&p));
+    }
     stream[24]=0x41;
     assert(!avc_picture(stream,sizeof stream,&p));
     stream[24]=0x65;

@@ -14,7 +14,8 @@ typedef struct {
 static uint32_t frame_word(const uint8_t *p){
     return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|p[2]<<8|p[3];
 }
-static int frame_receive(FrameRx *f,const uint8_t *p,unsigned n){
+// Return the exclusive end of an accepted fragment, zero for a drop.
+static unsigned frame_receive(FrameRx *f,const uint8_t *p,unsigned n){
     if(n<=FRAME_HEADER||__builtin_memcmp(p,"NVF1",4))goto bad;
     uint32_t id=frame_word(p+4),bytes=frame_word(p+8),part=frame_word(p+12);
     if(!bytes||bytes>f->capacity||bytes>FRAME_LIMIT||(f->exact&&bytes!=f->exact)||
@@ -38,9 +39,8 @@ static int frame_receive(FrameRx *f,const uint8_t *p,unsigned n){
     *word|=bit;
     __builtin_memcpy(f->data+offset,p+FRAME_HEADER,len);
     f->remaining-=len;
-    if(f->remaining)return 0;
-    f->complete++;
-    return 1;
+    if(!f->remaining)f->complete++;
+    return offset+len;
 bad:
     f->bad++;
     return 0;

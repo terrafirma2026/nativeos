@@ -68,6 +68,34 @@ idle power until `model media close` restores the prior request. A decoder
 fault also releases it. See the [Gen9 request units](https://codebrowser.dev/linux/linux/drivers/gpu/drm/i915/gt/intel_rps.c.html#1158)
 and [frequency registers](https://codebrowser.dev/linux/linux/drivers/gpu/drm/i915/gt/intel_gt_regs.h.html#772).
 
+### Receiving into decoder memory
+
+The same 96 pictures were replayed 30 times per build over 1 GbE. The
+receiver now scans incoming fragments during assembly and passes the slice
+offset to the HD 530. This removes a full compressed-slice copy and a
+1,020 KiB staging allocation. Decode time starts at dispatch. Receiver time
+includes the scan under both implementations.
+
+| 1080p, median / P99 in ms | Separate buffer | Decoder buffer |
+|---|---:|---:|
+| Dispatch through decode completion | 0.681 / 1.081 | 0.609 / 0.888 |
+| First fragment through peak | 2.177 / 4.215 | 2.113 / 4.025 |
+| Sender preparation through reply | 5.770 / 12.634 | 5.103 / 30.862 |
+
+Throughput was 248.97 and 248.35 replies/s respectively. The longer
+9,600-frame repeat averaged 176.97 replies/s with 2.109 / 4.024 ms inside
+the receiver. All boxes and scores matched the software reference. There
+were no decoder errors or queue drops. Of the slowest 85.227 ms round trip,
+1.947 ms fell inside the receiver. These runs show a receiver improvement
+without establishing an end-to-end speedup. A separate 2,880-frame run
+with the build tools idle measured 2.108 / 4.025 ms inside the receiver
+and 6.191 / 30.883 ms from sender preparation through reply.
+
+Assembly and dispatch took 0.953 ms median in the repeat. For comparison,
+transmitting the bytes after the first fragment at line rate takes an
+estimated 0.952 ms median with 1,400-byte chunks and 82 bytes of framing
+per chunk, including the interpacket gap.
+
 ## Full HD receiver and CPU measurements
 
 The [1080p example](examples/README.md#full-desktop-or-1080p-file) decodes

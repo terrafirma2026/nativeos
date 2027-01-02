@@ -99,6 +99,10 @@ static unsigned avc_prefix(const uint8_t *p,unsigned n,unsigned i){
     }
     return n;
 }
+static unsigned avc_payload_end(const uint8_t *p,unsigned end){
+    while(end&&p[end-1]==0)end--;
+    return end;
+}
 static int avc_picture(const uint8_t *p,unsigned n,AvcPicture *out){
     if(!p||!out||!n||n>4*1024*1024)return 0;
     AvcPicture a={0};
@@ -108,8 +112,7 @@ static int avc_picture(const uint8_t *p,unsigned n,AvcPicture *out){
         unsigned start=off+3;
         if(start>=n||p[start]&128)return 0;
         off=avc_prefix(p,n,start+1);
-        unsigned end=off;
-        while(end>start&&p[end-1]==0)end--;
+        unsigned end=avc_payload_end(p,off);
         if(end<=start+1)return 0;
         unsigned type=p[start]&31;
         if(type==6||type==9||type==12)continue;
@@ -123,5 +126,24 @@ static int avc_picture(const uint8_t *p,unsigned n,AvcPicture *out){
     }
     if(phase!=3)return 0;
     *out=a;
+    return 1;
+}
+
+// Extend an IDR header parse across consecutive fragments. Check the
+// previous two bytes too, in case a start code crosses the boundary.
+typedef struct { AvcPicture picture; unsigned checked; } AvcScan;
+static inline void avc_fragment(AvcScan *s,const uint8_t *data,unsigned start,unsigned end){
+    if(!start){
+        AvcPicture *a=&s->picture;
+        s->checked=avc_picture(data,end,a)&&a->offset+a->length==avc_payload_end(data,end)?end:0;
+    }else if(start==s->checked){
+        s->checked=avc_prefix(data,end,start-2)==end?end:0;
+    }
+}
+static inline int avc_finish(const AvcScan *s,const uint8_t *data,unsigned n,AvcPicture *a){
+    // Reordering, split headers or another NAL require a complete parse.
+    if(!n||s->checked!=n)return avc_picture(data,n,a);
+    *a=s->picture;
+    a->length=avc_payload_end(data,n)-a->offset;
     return 1;
 }

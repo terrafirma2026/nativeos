@@ -20,7 +20,7 @@ static void stream_stop(void){
 static void stream_release(void){
     if(!feed.rx.data)return;
     stream_stop();
-    native_release(feed.rx.data);
+    if(!feed.decoder)native_release(feed.rx.data);
     __builtin_memset(&feed,0,sizeof feed);
 }
 // NVR1 returns the input sequence and model-coordinate peak, followed by
@@ -63,16 +63,17 @@ static void stream_dispatch(void){
     if(!feed.submitted++)feed.first=feed.dispatch;
     model_state=MODEL_RUNNING;
 }
-// Only assemble and signal here. A completed frame waiting for dispatch
-// is immutable. The other slot belongs to the image workers.
+// Assemble and scan accepted fragments. Freeze the input from the last
+// fragment through dispatch and, for compressed data, the decode fence.
 static void stream_packet(const uint8_t *p,unsigned n){
     if(!p){stream_stop();return;}
     if(infer_pending||feed.decoding){feed.overrun++;return;}
-    uint32_t prev=feed.rx.sequence;
-    int empty=!feed.rx.size;
-    int ready=frame_receive(&feed.rx,p,n);
-    if((empty&&feed.rx.size)||feed.rx.sequence!=prev)feed.arrival=ticks();
-    if(ready){
+    unsigned end=frame_receive(&feed.rx,p,n);
+    if(!end)return;
+    unsigned len=n-FRAME_HEADER;
+    if(feed.rx.remaining+len==feed.rx.size)feed.arrival=ticks();
+    if(feed.decoder)feed.decoder->fragment(feed.rx.data,end-len,end);
+    if(!feed.rx.remaining){
         feed.queued=ticks();
         infer_pending=stream_dispatch;
     }
@@ -104,10 +105,10 @@ static const char *stream_open(const char *args){
         native_infer_release(image);return "Check source IP, wired lease and 16 MiB limit";
     }
     unsigned pages=(bytes+4095)/4096;
-    uint8_t *a=decoder?NULL:native_pages(pages),*b=native_pages(pages);
+    uint8_t *a=decoder?NULL:native_pages(pages),*b=decoder?decoder->input():native_pages(pages);
     if((!decoder&&!a)||!b||!net_host.subscribe(peer,VIDEO_PORT,stream_packet)){
         if(a)native_release(a);
-        if(b)native_release(b);
+        if(b&&!decoder)native_release(b);
         native_infer_release(image);return "Insufficient memory or UDP port in use";
     }
     frame_close();

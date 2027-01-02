@@ -28,7 +28,7 @@ static int mfx_surface(unsigned width,unsigned height,VcsSurface *out){
     return 1;
 }
 static unsigned mfx_frame(uint32_t *cmd,unsigned base,const AvcPicture *a,VcsSurface *out){
-    if(!a->length||a->length>MFX_MAX||a->header_bits>=8*a->length||base>UINT32_MAX-MFX_END||
+    if(!a->length||a->length>MFX_MAX||a->offset>MFX_MAX-a->length||a->header_bits>=8*a->length||base>UINT32_MAX-MFX_END||
        !mfx_surface(a->width,a->height,out))return 0;
     unsigned w=a->width/16,h=out->mb_rows;
     int filtered=a->deblock!=1;
@@ -65,6 +65,7 @@ static unsigned mfx_frame(uint32_t *cmd,unsigned base,const AvcPicture *a,VcsSur
     p[5]=h<<16;p[6]=1<<19;
     p=next;next=mfx_cmd(p,0x7128,6);
     p[1]=a->length;
+    p[2]=a->offset; // Byte offset within the assembled access unit.
     p[4]=((a->header_bits>>3)<<16)|0x88|(a->header_bits&7);
     return next-cmd;
 }

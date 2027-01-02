@@ -124,7 +124,13 @@ with NVENC. The CSV contains timing and detection results. The sender never
 writes desktop pictures to disk. An unchanged desktop can repeat, so reply
 throughput can exceed the display refresh rate.
 
-The Dell decodes the full picture. The image engine samples the central
+The Dell writes each UDP payload into the decoder input buffer and checks
+the H.264 headers as packets arrive. The [HD 530 slice command](https://github.com/intel/media-driver/blob/master/media_driver/agnostic/gen9/hw/vdbox/mhw_vdbox_mfx_g9_X.h#L1346-L1381)
+takes a byte offset and length. This stream has one slice per picture, so
+the Dell waits for all fragments before submitting it. A crop selects pixels
+after decode. It cannot identify a range of compressed bytes to discard.
+
+The image engine reads the tiled luma plane directly. It samples the central
 1080 × 1080 square into the model's 640 × 640 input. Convert model coordinates
 back to desktop pixels with `x = 420 + x_model × 1080 / 640` and
 `y = y_model × 1080 / 640`. Use `crop 640 220 640 640` for a centre crop

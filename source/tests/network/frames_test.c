@@ -12,7 +12,9 @@ static int part(FrameRx *rx,unsigned seq,unsigned size,unsigned i){
     unsigned bytes=size-i*FRAME_CHUNK;
     if(bytes>FRAME_CHUNK)bytes=FRAME_CHUNK;
     memset(packet+16,(i+seq)&255,bytes);
-    return frame_receive(rx,packet,16+bytes);
+    unsigned end=frame_receive(rx,packet,16+bytes);
+    assert(!end||end==i*FRAME_CHUNK+bytes);
+    return end&&!rx->remaining;
 }
 int main(void){
     FrameRx rx={.data=out,.capacity=FRAME_LIMIT};
