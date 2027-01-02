@@ -9,9 +9,9 @@
 | 5. Model loading | NIM1 rejection, reuse, file load, run and exclusive save in the VM. |
 | 6. Image input | RGB/BGR and NV12 byte comparisons, padded rows, odd crops, worker cancellation, QEMU, i686 and ARM64 foreground tests. |
 | 7. [Trained example](examples/README.md) | Dell NV12 frame, all 15,376 scores matched NumPy. Single-scale example only. |
-| 8. HD 530 H.264 decode | Pending hardware proof. |
-| 9. Ethernet frames | Raw NV12 passed on the Dell. Compressed input is pending. |
-| 10. End-to-end latency | Pending encoded video input and measured decode. |
+| 8. HD 530 H.264 decode | HD 530 VCS0 hardware completion interrupt, decoded NV12 byte comparison, timeout quarantine tested on host. |
+| 9. Ethernet frames | Separate 3,600-frame raw NV12 and H.264 runs on the Dell. |
+| 10. End-to-end latency | 3,600 timed encode-to-reply measurements with independent box and score checks. |
 
 ## Dell frame test
 
@@ -26,6 +26,7 @@ then 0.923 ms after grouping unpadded luma pooling and copying whole filter
 rows. Mapping took 0.112 ms. Times include dispatch through peak search,
 excluding file I/O, transport and decoding. These are batch means, not tails.
 The [scalar dense timing issue](README.md#open-performance-issue-on-the-dell) remains open.
+
 ## Ethernet check
 
 A Windows PC replayed the same held-out NV12 fixture at 60 Hz via UDP.
@@ -34,3 +35,71 @@ The counters recorded no incomplete frames, sequence gaps or worker rejections.
 Mean time from dispatch to peak was 0.930 ms. The final 15,376 bytes matched
 the reference. This measures raw input and a repeated scene. It excludes source
 capture, encode, packet transit and hardware decode.
+
+## Hardware video and end-to-end timing
+
+The sender was a Windows PC with an RTX 4080 SUPER. PyAV fed NV12 from a file
+to NVENC, then sent an independent H.264 IDR picture over wired Ethernet for
+each frame. The Dell ran NativeOS 21.19 directly on the i5-6500T. Core 0 ran
+the system, network and GPU completion handling. The HD 530 decoded to tiled
+NV12 and cores 1–3 mapped luma and ran the CPU detector. The Dell returned
+one peak box and score to the sender. No camera or screen capture is timed.
+
+The [example](examples/README.md#hardware-h264-round-trip) repeats 48 positions
+of one held-out crop on a neutral background 75 times. At 60 Hz, all 3,600
+requests returned matching boxes and scores in 59.991 s. No partial frames,
+gaps, queue drops or decoder errors were reported. The [independent check](examples/reference.py)
+re-encoded the 48 inputs on the same PC and used FFmpeg software decode plus
+NumPy integer arithmetic. All 614,400 NV12 bytes and all 15,376 score bytes
+of the last frame matched. This measures a controlled workload. The model
+has one scale and always returns the peak, including on an empty scene.
+
+| Interval in ms | Median | P99 | Maximum |
+|---|---:|---:|---:|
+| PC frame preparation | 0.116 | 0.347 | 0.519 |
+| NVENC call and packet copy | 2.884 | 4.971 | 6.327 |
+| Dell decode submission through completion | 1.150 | 1.152 | 1.154 |
+| Direct tiled luma mapping | 0.145 | 0.153 | 0.154 |
+| Three-worker inference and peak selection | 0.816 | 1.169 | 1.368 |
+| Dell first chunk through peak | 2.114 | 2.471 | 2.664 |
+| Remaining transport and wake time | 0.141 | 6.236 | 22.019 |
+| PC preparation through matching reply | 5.288 | 11.346 | 28.837 |
+
+Each row uses its own distribution. Dell intervals use its reported tick
+rate (792,001,549 Hz). The PC measures round trips using its monotonic clock.
+The CSV's `encode_ms` includes preparation. Subtract `prepare_ms` for the
+encoder call and packet copy. The residual subtracts `encode_ms` and
+`receiver_ms` from the round trip. It includes the socket send, transit,
+work outside the Dell timestamps and PC wake-up. `send_ms` is a diagnostic
+subset which can overlap receiver work. These clocks cannot identify one-way delay.
+
+15 round trips exceeded 16.67 ms. Including the PC's start lateness relative
+to the planned cadence, 20 replies missed that frame deadline. All 15 long
+round trips spent the largest share in the residual. The slowest frame took
+4.703 ms to prepare and encode, 2.116 ms on the Dell and 22.019 ms elsewhere.
+The Dell package reported 45 °C with thermal status clear at the end.
+
+A separate Windows-only receive-timeout experiment returned another 3,600
+correct replies. The receiver median stayed at 2.114 ms. Round-trip median
+was 4.512 ms and P99 was 11.786 ms, with 12 over 16.67 ms. Encoder timings
+also changed between runs. The portable sender remains the default because
+the trial showed no clear P99 benefit.
+
+## What was exercised
+
+The host suite reported 350 PASS lines. For the unrelated RGA fixture the
+local harness linked libfdt and supplied the RK3588 device tree instead of
+the default packet capture. GCC and Clang also ran the inference, reassembly,
+AVC and video-ring tests under address and undefined-behaviour sanitizers.
+The ring test covers IRQ completion, occupied resources and retaining DMA
+pages after a timeout. The physical board exercised real IRQs and ring wraps.
+
+The x86-64 VM ran the file and worker tests. Freestanding i686 and emulated
+Cortex-A72 runs exercised the foreground model, spatial and image paths. The
+production x86-64, i686, Raspberry Pi 4 and Orange Pi 5 Plus targets compiled
+and linked without the benchmark flag. No ISO was repacked. Physical evidence
+is limited to the Dell and the named sender. Other GPUs need their own decoder.
+
+The driver follows Intel's Skylake [command reference](https://cdrdv2-public.intel.com/685844/intel-gfx-prm-osrc-skl-vol02a-commandreference-instructions.pdf),
+[command stream programming](https://cdrdv2-public.intel.com/685887/intel-gfx-prm-osrc-skl-vol06-command-stream-programming.pdf)
+and [media engine reference](https://cdrdv2-public.intel.com/685889/intel-gfx-prm-osrc-skl-vol08-media-vdbox.pdf).

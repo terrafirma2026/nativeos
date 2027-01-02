@@ -1,5 +1,7 @@
 # NativeOS inference
 
+[Ten stages and measurements](ROADMAP.md) · [Train a detector and stream video](examples/README.md)
+
 NativeOS applications linked into the system can use the [public C API](../sdk/inference.h). The engine uses NativeOS pages, worker mailboxes and foreground events. It has no scheduler, device registry or background job of its own. Dynamically loaded programs do not yet have an inference binding.
 
 ## Quantised arithmetic
@@ -162,6 +164,8 @@ input zero point during inference.
 Keep the scalar kernel as the arithmetic reference. [AVX2](avx2.h) is selected once per layer when every selected CPU has verified support and every adjacent weight pair is safe for the full unsigned input range. Unsafe layers use exact scalar arithmetic. The model weights stay unchanged.
 
 For a new CPU kernel, implement the [tile contract](tile.h), select it during [preparation](prepare.h) and compare against the C reference. Future hardware accelerators should use the existing driver and DMA engines. No GPU or NPU inference driver is included.
+
+For hardware video input, the [decoder interface](../drivers/video/decoder.h) describes a surface, submits an access unit and signals completion. The [HD 530 driver](../drivers/gpu/intel/video.h) decodes H.264. The CPU reads its Y-tiled NV12 surface directly through the same [image tiles](image.h) used for linear input. A one-channel model skips chroma. Only diagnostic export converts the whole surface to linear NV12.
 
 The [host tests](../tests/cpu/inference_test.c) compare dense results and [spatial outputs](../tests/cpu/spatial.h) with independent 64-bit calculations. The [QEMU test](../tests/vm/inference.h) runs dense and spatial chains on three guest workers. The [optional physical diagnostic](../core/ENGINE.md#optional-x64-int8-benchmark) times each prepared operator from submission through callback with automatic selection or scalar C. It checks every byte of the final output after timing.
 

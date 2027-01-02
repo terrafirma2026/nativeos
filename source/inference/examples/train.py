@@ -55,10 +55,26 @@ def train(data, size, path):
     return w, b, v, d
 
 
+def moving_frames(path, crop):
+    # Replay one held-out crop in 48 positions with neutral chroma.
+    patch = np.rint(np.rint(crop * 255) * (219 / 255) + 16).astype('u1')
+    frame = np.full((960, 640), 128, dtype='u1')
+    with path.open('xb') as out:
+        for i in range(48):
+            y, x = 40 + (i * 45) % 525, 45 + i * 10
+            frame[:640] = 126
+            frame[y:y+25, x:x+25] = patch
+            frame.tofile(out)
+
+
 if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('dataset', type=Path)
     cli.add_argument('output', type=Path)
     cli.add_argument('--size', type=int, default=640)
+    cli.add_argument('--frames', type=Path, help='write a 640 x 640 NV12 test sequence')
     args = cli.parse_args()
-    train(np.load(args.dataset), args.size, args.output)
+    data = np.load(args.dataset)
+    train(data, args.size, args.output)
+    if args.frames:
+        moving_frames(args.frames, data[0])

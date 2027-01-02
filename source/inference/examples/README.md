@@ -41,6 +41,7 @@ box is in model pixels. A peak is returned even below the threshold.
 mapping, inference, completion events and peak search. Divide by the
 reported tick frequency and frame count to obtain mean seconds per frame.
 Disk reads, Ethernet and decoding are excluded.
+
 ## Live input over a private wired link
 
 With the model loaded, run `model listen 709 640 640 192.168.1.164` using the
@@ -53,7 +54,68 @@ This is an opt-in, unauthenticated test stream. Both UDP ports are 5600.
 A lease loss stops the stream. Restart the listener for a new sequence.
 Datagrams start with ASCII NVF1 and three big-endian 32-bit integers for
 sequence, total bytes and zero-based chunk index. Chunks carry 1,400 bytes
-except the last. The receiver accepts only the configured frame size up to
+except the last. Raw input must have the configured frame size up to
 16 MiB. It tolerates reordered chunks within one frame and discards unfinished
 frames on a newer sequence. There is no retransmission. Two slots separate
 assembly from consumption. Only complete frames reach the foreground.
+
+## Hardware H.264 round trip
+
+The sender needs NumPy, PyAV with `h264_nvenc` and a compatible NVIDIA GPU.
+Create the model and 48-frame moving test sequence on the sender. Copy just
+`face.nim` to the receiver's workspace.
+
+```sh
+python train.py lfw_subset.npy face.nim --frames moving.nv
+```
+
+On the Dell run `model media open`, then check `model media`. State `VCS 2`
+with a completed fence means ready. Opening is explicit and requires an idle
+Skylake HD 530 (8086:1912) video ring, available interrupts and a free
+2 MiB graphics translation range. A failed open reports a reason.
+Use `model media close` before retrying. A busy ring retains its DMA memory.
+
+```text
+model load 14 /workspace/face.nim
+model listen avc 640 640 192.168.1.164
+```
+
+On the sender run the timed replay. Use a new CSV path for each run.
+
+```sh
+python benchmark.py 192.168.1.223 moving.nv run.csv --count 3600 --fps 60
+```
+
+Each access unit is Annex B baseline H.264, with SPS, PPS and one progressive
+CAVLC IDR slice, POC type 2, uncropped and macroblock aligned. Use limited
+range BT.709. The driver checks the surface and scratch sizes before accepting
+a format. Each encoded unit is limited to 508 KiB. Inter-frame video and
+arbitrary camera streams are outside this example.
+
+After the sender finishes, stop reception and wait for the last job to finish.
+Saving either file is optional. Use new paths.
+
+```text
+model stop
+model result
+model media save /workspace/last.nv
+model save /workspace/last.u8
+model close
+model media close
+```
+
+Each 52-byte reply starts with `NVR1`, then six big-endian 32-bit fields
+(sequence, x, y, width, height, score), a 64-bit ticks-per-second value and
+four 32-bit tick intervals (decode, image mapping, inference through peak,
+first chunk to peak). The sender waits for the matching sequence, with one
+frame in flight. A timeout leaves just sequence and byte count in the CSV.
+The [measurement notes](../ROADMAP.md) explain the clock boundaries.
+
+To reproduce the correctness check, copy the final NV12 frame and score grid
+back to the sender. Use the same encoder and the default 60 Hz settings. The
+checker re-encodes one sequence, decodes it in software, computes all scores
+with NumPy and checks the CSV over complete repetitions.
+
+```sh
+python reference.py face.nim moving.nv run.csv --nv last.nv --grid last.u8
+```
