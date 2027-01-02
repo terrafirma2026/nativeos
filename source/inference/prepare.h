@@ -269,13 +269,24 @@ NativeInference *native_infer_prepare_2d(const NativeLayer *layers,unsigned coun
 static NativeInference *infer_decode(InferSource source,NativeModelInfo *info,uint64_t workers,int scalar){
     const uint8_t *data=source.data;
     if(!info||!data||source.left<20||source.left>source.limit||
-       __builtin_memcmp(data,"NIM1",4)||data[7])return NULL;
+       __builtin_memcmp(data,"NIM1",4)||data[7]>1)return NULL;
     NativeModelInfo model={.input={infer_u32(data+8),infer_u32(data+12),infer_u32(data+16),data[6]},
                            .layers=infer_u16(data+4)};
     source.data+=20;source.left-=20;
     NativeInference *p=infer_prepare(source,&model,workers,scalar);
+    if(p&&data[7]){
+        if(model.output.channels!=5||model.output.zero!=128)goto invalid;
+        for(unsigned i=0;i<p->count;i++){
+            const InferWindow *g=p->layers[i].window;
+            if(g&&(g->left||g->top))goto invalid;
+        }
+        p->boxes=1;
+    }
     if(p)*info=model;
     return p;
+invalid:
+    native_release(p);
+    return NULL;
 }
 NativeInference *native_infer_decode(const void *data,size_t bytes,NativeModelInfo *info,
                                      uint64_t workers,int scalar){

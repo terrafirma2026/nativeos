@@ -12,6 +12,7 @@ struct NativeInference {
     NativeInferred complete;
     void *context;
     unsigned workers,input_bytes,output_bytes,count,index;
+    uint8_t boxes;
     InferLayer layers[];
 };
 static NativeInference *infer_active;

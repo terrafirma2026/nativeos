@@ -4,6 +4,9 @@
 
 NativeOS applications linked into the system can use the [public C API](../sdk/inference.h). The engine uses NativeOS pages, worker mailboxes and foreground events. It has no scheduler, device registry or background job of its own. Dynamically loaded programs do not yet have an inference binding.
 
+For variable-size boxes, see the [single-class luma trainer](examples/boxes/README.md).
+The C engine reads the tiled decoder's Y plane directly and returns one peak.
+
 ## Quantised arithmetic
 
 Dense and convolution layers map unsigned bytes to unsigned bytes. Store signed weights in output-major order. The optional signed 32-bit bias is in accumulator units.
@@ -60,10 +63,25 @@ All integers use little-endian byte order. Concatenate the header and layer reco
 
 | Record | Fields in byte order |
 | --- | --- |
-| Header, 20 bytes | ASCII `NIM1`, u16 layer count, u8 input zero point, u8 reserved zero, u32 width, u32 height, u32 channels |
+| Header, 20 bytes | ASCII `NIM1`, u16 layer count, u8 input zero point, u8 output format, u32 width, u32 height, u32 channels |
 | Layer, 24 bytes | u8 operation, u8 right shift (0–31), u8 output zero point, u8 bias flag (0 or 1), u32 outputs, then eight u16 values for kernel width, kernel height, stride X, stride Y, left, top, right and bottom padding |
 | Optional bias | One signed i32 per output channel, present only when the flag is 1 |
 | Weights | Signed i8 in the spatial layer order below. Pooling has no payload. |
+
+Output format 0 keeps the original tensor behaviour. A one-channel spatial output
+uses the receptive field of the peak cell as its box. Format 1 declares five
+interleaved bytes per cell with output zero point 128. In order, these are the
+score, X and Y centre offsets, width and height. An offset of 128 is zero,
+with four units per input pixel. Sizes are unsigned input pixels with a minimum
+of one. The centre starts at the centre of the cell's receptive field. Round
+the corrected top-left coordinate to the nearest integer (ties toward positive
+infinity), then clip to the image. A fully outlying axis collapses to its nearest
+edge pixel. Format 1 requires zero left and top padding. Use valid windows so
+the receptive field fits the input. Other format values are rejected.
+
+Both formats return the first maximum score in row-major order. A low score
+is still a peak. Applications decide the acceptance threshold. Existing NVR1
+replies carry the selected box in model input pixels.
 
 Operations are 1 for convolution, 2 for depthwise convolution, 3 for max pooling and 4 for average pooling. Only convolution sets the outputs field. Depthwise uses the incoming channel count. Pooling requires zero shift, output zero field, bias flag and outputs. Encode dense rows as a 1 × 1 convolution with unit strides and input shape (width 1, height rows, channels inputs). Each layer consumes the previous layer's output. Branching graphs and model conversion are outside this format.
 

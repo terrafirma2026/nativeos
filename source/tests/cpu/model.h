@@ -58,7 +58,39 @@ static void model_packing(void){
     assert(!memcmp(expected,p->out,C));
     assert(!native_infer_release(p)&&!allocations);
 }
+static void model_boxes(void){
+    uint8_t data[44+5*5*5]={
+        'N','I','M','1',1,0,128,1, 9,0,0,0, 7,0,0,0, 1,0,0,0,
+        1,0,128,0, 5,0,0,0, 5,0,5,0,2,0,2,0, 0,0,0,0,0,0,0,0
+    };
+    NativeModelInfo info;
+    NativeBox box;
+    uint8_t grid[30]={0};
+    NativeInference *p=native_infer_decode(data,sizeof data,&info,0,0);
+    assert(p&&p->output_bytes==sizeof grid);
+    grid[1]=255; // Geometry bytes cannot win the score comparison.
+    grid[20]=grid[25]=200;grid[21]=134;grid[22]=126;grid[23]=4;grid[24]=2;
+    assert(native_infer_peak(p,&info,grid,29,&box)==INFER_INVALID);
+    assert(!native_infer_peak(p,&info,grid,30,&box)&&box.score==200&&
+           box.x==4&&box.y==3&&box.width==4&&box.height==2);
+    grid[0]=230;grid[1]=grid[2]=128;grid[3]=grid[4]=255;
+    assert(!native_infer_peak(p,&info,grid,30,&box)&&!box.x&&!box.y&&box.width==9&&box.height==7);
+    grid[1]=255;grid[2]=grid[3]=grid[4]=0;
+    assert(!native_infer_peak(p,&info,grid,30,&box)&&box.x==8&&!box.y&&box.width==1&&box.height==1);
+    assert(!native_infer_release(p));
+    data[7]=0;
+    p=native_infer_decode(data,sizeof data,&info,0,0);
+    assert(p&&native_infer_peak(p,&info,grid,30,&box)==INFER_INVALID);
+    assert(!native_infer_release(p));
+    data[7]=2;
+    assert(!native_infer_decode(data,sizeof data,&info,0,0));
+    data[7]=1;data[22]=0;
+    assert(!native_infer_decode(data,sizeof data,&info,0,0));
+    data[22]=128;data[36]=1;
+    assert(!native_infer_decode(data,sizeof data,&info,0,0)&&!allocations);
+}
 static void model_tests(void){
+    model_boxes();
     enum { N=sizeof model_example };
     uint8_t storage[N+2],*data=storage+1;
     NativeModelInfo info={.layers=17};

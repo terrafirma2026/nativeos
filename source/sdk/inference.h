@@ -68,7 +68,7 @@ typedef struct {
 } NativeImage;
 NativeInference *native_image_prepare(NativeImage image,NativeShape output,
                                       uint64_t workers,int scalar);
-// Highest response of a spatial score grid, in model input coordinates.
+// Highest response of a score grid or a NIM1 box grid, in model input coordinates.
 // Ties select the first row-major cell. The score scale belongs to the model.
 typedef struct {uint32_t x,y,width,height;uint8_t score;} NativeBox;
 int native_infer_peak(const NativeInference *,const NativeModelInfo *,
