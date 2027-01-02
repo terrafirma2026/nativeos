@@ -7,6 +7,7 @@ enum { MODEL_READY=-1, MODEL_RUNNING=-2 };
 static NativeInference *model_plan;
 static NativeModelInfo model_info;
 static int model_state;
+#include "frame.h"
 static void model_done(void *ctx,int status){
     (void)ctx;
     model_state=status;
@@ -24,6 +25,7 @@ static const char *model_load(const char *path,int remote_io){
     enum { LIMIT=64u<<20 };
     NativeInference *p=infer_load(path,(InferSource){.limit=LIMIT,.buffered=1},&model_info,mask,0,remote_io);
     if(!p)return "Cannot load model. Check NIM1 data, file, memory and workers.";
+    frame_close();
     if(model_plan)native_infer_release(model_plan);
     model_plan=p;model_state=MODEL_READY;
     return NULL;
@@ -44,12 +46,14 @@ static const char *model_action(const char *args,Report *r,int remote_io){
             SAY("Output bytes ");DEC(p->output_bytes);SAY(" |");
             for(unsigned i=0;i<p->output_bytes&&i<16;i++){SAY(" ");DEC(p->out[i]);}
             if(p->output_bytes>16)SAY(" ...");
+            frame_report(r);
         }else if(model_state==INFER_CANCELLED)SAY("Cancelled");
         else if(model_state!=MODEL_READY)return "Inference failed";
         else SAY("Ready");
         return NULL;
     }
     if(same_text(args,"cancel")&&model_state==MODEL_RUNNING){
+        native_infer_cancel(vision.image);
         native_infer_cancel(p);SAY("Cancellation requested");return NULL;
     }
     if(model_state==MODEL_RUNNING)return "Model running";
@@ -59,14 +63,28 @@ static const char *model_action(const char *args,Report *r,int remote_io){
         return error;
     }
     if(same_text(args,"close")){
+        frame_close();
         if(p)native_infer_release(p);
         model_plan=NULL;SAY("Model closed");return NULL;
     }
     if(!p)return "Load a model first";
+    if(begins(args,"frame ")){
+        const char *error=frame_file(args+6,remote_io);
+        if(!error)SAY("Started. Use model result");
+        return error;
+    }
+    if(same_text(args,"bench")){
+        if(!vision.image)return "Load a frame first";
+        if(frame_start())return "Frame workers busy";
+        vision.elapsed=vision.conversion=vision.completed=0;
+        vision.repeats=101;model_state=MODEL_RUNNING;
+        SAY("Started. Use model result");return NULL;
+    }
     if(begins(args,"run ")){
         int rc=infer_run_file(p,args+4,remote_io,model_done);
         if(rc==INFER_INVALID)return "Expected an exact-size input file";
         if(rc)return "Cannot submit. Check worker availability.";
+        frame_close();
         model_state=MODEL_RUNNING;
         SAY("Started. Use model result");return NULL;
     }

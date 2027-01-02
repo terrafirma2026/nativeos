@@ -180,6 +180,18 @@ static NativeInference *infer_prepare(InferSource source,NativeModelInfo *info,
             if(g.op){
                 l->window=window++;
                 g.run=g.op==INFER_CONV?infer_convolve:infer_channels;
+                if(!g.left&&!g.top&&d.inputs<=INFER_STEP&&
+                   (uint64_t)(shape.width-1)*g.sx+g.kw<=g.width&&
+                   (uint64_t)(shape.height-1)*g.sy+g.kh<=g.height){
+                    g.whole=1;
+                    if(g.op==INFER_AVG_POOL&&g.channels==1){
+                        g.run=infer_luma_pool;
+                        l->height=INFER_STEP/d.inputs;
+                        if(l->height>32)l->height=32;
+                        l->blocks=(shape.width-1)/l->height+1;
+                        l->tiles=l->blocks*shape.height;
+                    }
+                }
                 g.fast=fast;
                 *l->window=g;
             }

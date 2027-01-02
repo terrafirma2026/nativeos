@@ -12,6 +12,26 @@ static inline int infer_advance(InferLane *lane,unsigned end,unsigned total){
     return ++lane->tile<lane->limit;
 }
 
+// For complete windows, walk rows directly. No tap divides, clipped runs
+// or temporary channel sums. Group up to one tile's worth of luma samples.
+static int infer_luma_pool(InferLane *lane,unsigned row,unsigned block){
+    const InferBatch *b=lane->batch;
+    const InferLayer *l=b->layer;
+    const InferWindow *g=l->window;
+    unsigned x=block/INFER_COLS*l->height,n=g->out_width-x;
+    if(n>l->height)n=l->height;
+    uint8_t *out=b->dst+row*g->out_width+x;
+    const uint8_t *src=b->src+row*g->sy*g->width+x*g->sx;
+    for(unsigned i=0;i<n;i++){
+        unsigned v=l->inputs/2;
+        for(unsigned j=0;j<g->kh;j++){
+            const uint8_t *s=src+i*g->sx+j*g->width;
+            for(unsigned k=0;k<g->kw;k++)v+=s[k];
+        }
+        out[i]=v/l->inputs;
+    }
+    return ++lane->tile<lane->limit;
+}
 // Stream one flattened kernel slice into the existing packed dense dot.
 // Consecutive output blocks for the same pixel share a complete patch.
 static int infer_convolve(InferLane *lane,unsigned pixel,unsigned col){
@@ -22,19 +42,26 @@ static int infer_convolve(InferLane *lane,unsigned pixel,unsigned col){
     if(n>INFER_STEP)n=INFER_STEP;
     if(k||l->inputs>INFER_STEP||!col||!lane->valid){
         unsigned x=pixel%g->out_width*g->sx,y=pixel/g->out_width*g->sy-g->top;
-        unsigned tap=k/g->channels,skip=k%g->channels;
-        for(unsigned i=0;i<n;){
-            // Combine adjacent pixels without crossing an image or filter edge.
-            unsigned dx=tap%g->kw,ix=x+dx,iy=y+tap/g->kw,pixels=g->kw-dx;
-            if(ix<g->left)pixels=g->left-ix;
-            else if(ix<g->left+g->width&&pixels>g->left+g->width-ix)
-                pixels=g->left+g->width-ix;
-            unsigned take=pixels*g->channels-skip;
-            if(take>n-i)take=n-i;
-            const uint8_t *a=infer_pixel(g,b->src,ix-g->left,iy);
-            if(a)__builtin_memcpy(lane->patch+i,a+skip,take);
-            else __builtin_memset(lane->patch+i,g->zero,take);
-            i+=take;tap+=pixels;skip=0;
+        if(g->whole){
+            const uint8_t *src=b->src+(y*g->width+x)*g->channels;
+            unsigned len=g->kw*g->channels;
+            for(unsigned i=0;i<g->kh;i++)
+                __builtin_memcpy(lane->patch+i*len,src+i*g->width*g->channels,len);
+        }else{
+            unsigned tap=k/g->channels,skip=k%g->channels;
+            for(unsigned i=0;i<n;){
+                // Combine adjacent pixels without crossing an image or filter edge.
+                unsigned dx=tap%g->kw,ix=x+dx,iy=y+tap/g->kw,pixels=g->kw-dx;
+                if(ix<g->left)pixels=g->left-ix;
+                else if(ix<g->left+g->width&&pixels>g->left+g->width-ix)
+                    pixels=g->left+g->width-ix;
+                unsigned take=pixels*g->channels-skip;
+                if(take>n-i)take=n-i;
+                const uint8_t *a=infer_pixel(g,b->src,ix-g->left,iy);
+                if(a)__builtin_memcpy(lane->patch+i,a+skip,take);
+                else __builtin_memset(lane->patch+i,g->zero,take);
+                i+=take;tap+=pixels;skip=0;
+            }
         }
         lane->valid=1;
     }

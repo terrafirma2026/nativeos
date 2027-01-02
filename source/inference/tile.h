@@ -10,7 +10,7 @@ typedef struct {
     int (*run)(InferLane *,unsigned pixel,unsigned channel);
     unsigned width,height,channels,out_width;
     unsigned op,kw,kh,sx,sy,left,top,zero;
-    int fast;
+    int fast,whole;
 } InferWindow;
 typedef struct InferLayer {
     void (*kernel)(const struct InferLayer *,const uint8_t *,const int8_t *,

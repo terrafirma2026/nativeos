@@ -101,6 +101,7 @@ static void vm_inference(void){
         if(infer_active)engine_wait(timeout,0);
     }
     if(model_state!=INFER_OK)stop("VM model completion");
+    if(vm_model("frame rgb 2 2 /workspace/NimTest.nim"))stop("VM short frame accepted");
     if(vm_model("save /workspace/NimTest.nim"))stop("VM model overwrite");
     if(ws_change(13,path,NULL))stop("VM model remove input");
     if(ws_open("/efi/EFI/NVTest.txt",1,&desktop_handle)||!vm_model("save /workspace/NimTest.nim")||
@@ -109,6 +110,20 @@ static void vm_inference(void){
         stop("VM model readback");
     if(output[0]!=116||output[1]!=93)stop("VM model output");
     if(ws_change(13,path,NULL))stop("VM model cleanup");
+    if(ws_open(path,42,&h)||ws_io(h,1,0,(uint8_t *)model_example,sizeof model_example,&written)||
+       written!=sizeof model_example||ws_close(h)||!vm_model("load 14 /workspace/NimTest.nim")||
+       ws_change(13,path,NULL))stop("VM frame model");
+    uint8_t rgb[]={11,11,11,12,12,12,13,13,13,14,14,14};
+    if(ws_open(path,42,&h)||ws_io(h,1,0,rgb,sizeof rgb,&written)||written!=sizeof rgb||
+       ws_close(h)||!vm_model("frame rgb 2 2 /workspace/NimTest.nim"))stop("VM frame file");
+    timeout=ticks()+hz;
+    while(infer_active){
+        if(!tick_before(ticks(),timeout))stop("VM frame timeout");
+        engine_dispatch();
+        if(infer_active)engine_wait(timeout,0);
+    }
+    if(model_state||!vision.completed||model_plan->out[0]!=116||model_plan->out[1]!=93||
+       !vm_model("close")||ws_change(13,path,NULL))stop("VM frame result");
 #ifdef NATIVE_INT8
     uint8_t report[64];
     for(unsigned code=98;code<=109;code++){

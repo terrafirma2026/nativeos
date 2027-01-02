@@ -53,5 +53,40 @@ static void image_tests(void){
     assert(!native_image_prepare(f,shape,0,0));
     f.format=INFER_RGB;f.pitch=789;f.x=2;
     assert(!native_image_prepare(f,shape,0,0));
+    NativeLayer layers[]={
+        {.op=INFER_AVG_POOL,.width=5,.height=5,.stride_x=5,.stride_y=5},
+        {.op=INFER_MAX_POOL,.width=5,.height=5,.stride_x=1,.stride_y=1}
+    };
+    NativeModelInfo info={.input={40,30,1,0},.layers=2};
+    NativeInference *p=native_infer_prepare_2d(layers,2,info.input,&info.output,0,0);
+    NativeBox box;
+    uint8_t scores[]={22,88,132,199,251,4,251,15};
+    assert(p&&p->output_bytes==8);
+    assert(native_infer_peak(p,&info,scores,7,&box)==INFER_INVALID);
+    assert(!native_infer_peak(p,&info,scores,8,&box)&&box.score==251&&box.x==0&&
+           box.y==5&&box.width==25&&box.height==25);
+    assert(!native_infer_release(p));
+    layers[1].op=INFER_CONV;
+    layers[1].outputs=17;
+    int8_t kernel[25*17];
+    for(unsigned i=0;i<sizeof kernel;i++)kernel[i]=i%19-9;
+    layers[1].weights=kernel;layers[1].shift=5;
+    uint8_t grid[8*17],input[40*30];
+    for(unsigned i=0;i<sizeof input;i++)input[i]=i%17;
+    for(unsigned mode=0;mode<2;mode++){
+        p=native_infer_prepare_2d(layers,2,info.input,&info.output,0,mode);
+        assert(p&&!native_infer_submit(p,input,sizeof input,grid,sizeof grid,done,&received));
+        drain(INFER_OK);
+        for(unsigned i=0;i<sizeof grid;i++){
+            int sum=16;
+            for(unsigned j=0;j<25;j++){
+                unsigned start=(i/17%4+j%5)*5+(i/68+j/5)*200,v=12;
+                for(unsigned a=0;a<25;a++)v+=input[start+a/5*40+a%5];
+                sum+=(int)(v/25)*kernel[i%17*25+j];
+            }
+            assert(grid[i]==(sum<0?0:sum>=8192?255:sum>>5));
+        }
+        assert(!native_infer_release(p));
+    }
     puts("PASS fused crop, resize, RGB/BGR, NV12 601/709, luma, odd edges and cancellation");
 }

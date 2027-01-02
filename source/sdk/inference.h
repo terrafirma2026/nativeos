@@ -68,6 +68,11 @@ typedef struct {
 } NativeImage;
 NativeInference *native_image_prepare(NativeImage image,NativeShape output,
                                       uint64_t workers,int scalar);
+// Highest response of a spatial score grid, in model input coordinates.
+// Ties select the first row-major cell. The score scale belongs to the model.
+typedef struct {uint32_t x,y,width,height;uint8_t score;} NativeBox;
+int native_infer_peak(const NativeInference *,const NativeModelInfo *,
+                      const uint8_t *scores,size_t bytes,NativeBox *);
 // One submission in flight. Byte lengths must cover the contiguous tensors.
 // On success, retain disjoint input and output until the callback. Submit
 // never calls back inline. Failed submissions produce no completion.

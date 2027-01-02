@@ -42,6 +42,7 @@ static void infer_scalar(const InferLayer *l,const uint8_t *a,const int8_t *w,
 
 #include "prepare.h"
 #include "image.h"
+#include "detection.h"
 
 static int infer_start(NativeInference *p,const uint8_t *src){
     InferBatch *b=&p->batch;
