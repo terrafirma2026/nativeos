@@ -117,6 +117,12 @@ static void spatial_tests(void){
     }
     NativeLayer l={.op=INFER_CONV,.width=3,.height=3,.stride_x=1,.stride_y=1,
                    .outputs=33,.output_zero=128,.shift=10};
+    NativeLayer mono={.op=INFER_CONV,.width=5,.height=5,.stride_x=2,.stride_y=1,
+                      .outputs=32,.output_zero=128,.shift=9};
+    spatial_case((NativeShape){19,9,1,125},mono,0);
+    spatial_case((NativeShape){19,9,1,125},mono,1);
+    mono=(NativeLayer){.op=INFER_AVG_POOL,.width=5,.height=5,.stride_x=5,.stride_y=5};
+    spatial_case((NativeShape){175,10,1,0},mono,0);
     spatial_case((NativeShape){5,4,117,121},l,1);
     spatial_case((NativeShape){5,4,117,121},l,0);
     l.width=l.height=1;l.outputs=16;
@@ -137,5 +143,5 @@ static void spatial_tests(void){
     assert(!native_infer_prepare_2d(&l,1,s,&output,0,0));
     l.stride_y=1;l.op=99;
     assert(!native_infer_prepare_2d(&l,1,s,&output,0,0)&&!output.width&&!allocations);
-    puts("PASS 119 spatial cases, asymmetric padding, partial tiles and invalid geometry");
+    puts("PASS 122 spatial cases, asymmetric padding, partial tiles and invalid geometry");
 }

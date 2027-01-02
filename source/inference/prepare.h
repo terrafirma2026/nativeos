@@ -209,6 +209,11 @@ static NativeInference *infer_prepare(InferSource source,NativeModelInfo *info,
             if(!infer_pack(l,&d,fast,bias,cursor.turn))goto fail;
 #ifdef INFER_X64
             if(!g.op)infer_select_rows(l,rows,lanes);
+            else if(g.op==INFER_CONV&&g.whole&&g.channels==1&&g.kw==5&&g.kh==5&&
+                    !(g.out_width%4)&&!(d.outputs%INFER_COLS)&&l->kernel==infer_avx2){
+                l->window->run=infer_luma_quad;
+                l->height=4;l->tiles/=4;
+            }
 #endif
         }
         if(cursor.left)goto fail;

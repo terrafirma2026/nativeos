@@ -66,6 +66,17 @@ AVX_BLOCK void infer_block(const uint8_t *a,const int8_t *w,int32_t *sum,
         }
     }
 }
+// Eight independent 16-byte dots. Horizontal sums stay within each
+// 128-bit half, so interleave the even and odd rows before quantising.
+AVX_BLOCK __m256i infer_scores(const uint8_t *a,__m256i w,__m256i bias){
+    __m256i s[4];
+    for(unsigned i=0;i<4;i++){
+        __m256i v=_mm256_loadu_si256((const __m256i *)(a+32*i));
+        s[i]=_mm256_madd_epi16(_mm256_maddubs_epi16(v,w),_mm256_set1_epi16(1));
+    }
+    __m256i x=_mm256_hadd_epi32(_mm256_hadd_epi32(s[0],s[1]),_mm256_hadd_epi32(s[2],s[3]));
+    return _mm256_add_epi32(bias,_mm256_permutevar8x32_epi32(x,_mm256_setr_epi32(0,4,1,5,2,6,3,7)));
+}
 #undef AVX_BLOCK
 // The full five-row tile has no tail, partial sum or output-width checks.
 __attribute__((target("avx2"),noinline,aligned(64)))
@@ -102,11 +113,21 @@ static inline void infer_channel_row(const InferLayer *l,const uint8_t *a,
 __attribute__((target("avx2")))
 static void infer_avx2(const InferLayer *d,const uint8_t *a,const int8_t *w,
                        int32_t *sum,unsigned n,uint8_t *out,unsigned count){
-    if(d->height==5&&out)infer_five(d,a,w,sum,n,out);
+    if(d->height==16&&out){
+        __m256i weights=_mm256_broadcastsi128_si256(_mm_load_si128((const __m128i *)(w+16)));
+        __m256i bias=_mm256_set1_epi32(sum[0]);
+        infer_store(out,infer_scores(a,weights,bias),infer_scores(a+128,weights,bias),d);
+    }else if(d->height==5&&out)infer_five(d,a,w,sum,n,out);
     else if(d->height==4&&out)infer_block(a,w,sum,n,d,out,count,4);
     else infer_block(a,w,sum,n,d,out,count,1);
 }
 static inline void infer_select_rows(InferLayer *l,unsigned rows,unsigned lanes){
+    if(l->kernel==infer_avx2&&l->outputs==1&&l->inputs==16&&!(rows%16)){
+        // Reuse padding in the first packed block for the contiguous vector.
+        for(unsigned i=0;i<4;i++)__builtin_memcpy(l->weights+16+4*i,l->weights+64*i,4);
+        l->height=16;l->tiles=rows/16;
+        return;
+    }
     if(l->kernel!=infer_avx2||l->outputs%INFER_COLS||
        l->stride!=l->inputs||l->stride>INFER_STEP/4)return;
     if(lanes>1&&rows%5==0&&l->tiles/5>=lanes)l->height=5;

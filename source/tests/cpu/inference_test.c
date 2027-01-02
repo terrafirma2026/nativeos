@@ -155,6 +155,7 @@ int main(void){
     for(unsigned i=0;i<sizeof widths/sizeof *widths;i++)
         for(unsigned n=1;n<=35;n++)compare(widths[i],n,(i+n)%16,0);
     for(unsigned shift=0;shift<32;shift++){
+        compare_rows(16,1,shift,0,128);
         compare(256,96,shift,0);
         compare_rows(256,96,shift,0,120);
     }
@@ -162,6 +163,7 @@ int main(void){
     compare_rows(256,80,9,0,60);
     compare_rows(252,80,0,0,25);
     compare_rows(4,16,31,0,20);
+    compare_rows(16,1,5,1,128);
     compare(37,31,31,1);
     compare(1027,19,10,1);
     boundaries();
@@ -175,6 +177,6 @@ int main(void){
     boot_simd.verified=0;
     ((Simd *)(pages[1]+JOB_SIMD/4))->verified=0;
     compare(65,48,9,0); // One worker without AVX2 forces a shared scalar path.
-    printf("PASS inference (%s), 597 cases, INT32 and U8, workers, cancellation and reuse\n",
+    printf("PASS inference (%s), 630 cases, INT32 and U8, workers, cancellation and reuse\n",
            __builtin_cpu_supports("avx2")?"scalar + AVX2":"scalar");
 }

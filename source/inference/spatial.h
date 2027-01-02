@@ -14,6 +14,11 @@ static inline int infer_advance(InferLane *lane,unsigned end,unsigned total){
 
 // For complete windows, walk rows directly. No tap divides, clipped runs
 // or temporary channel sums. Group up to one tile's worth of luma samples.
+static inline unsigned infer_mean(const uint8_t *src,unsigned pitch,unsigned w,unsigned h,unsigned area){
+    unsigned sum=area/2;
+    for(unsigned j=0;j<h;j++)for(unsigned k=0;k<w;k++)sum+=src[j*pitch+k];
+    return sum/area;
+}
 static int infer_luma_pool(InferLane *lane,unsigned row,unsigned block){
     const InferBatch *b=lane->batch;
     const InferLayer *l=b->layer;
@@ -22,16 +27,31 @@ static int infer_luma_pool(InferLane *lane,unsigned row,unsigned block){
     if(n>l->height)n=l->height;
     uint8_t *out=b->dst+row*g->out_width+x;
     const uint8_t *src=b->src+row*g->sy*g->width+x*g->sx;
-    for(unsigned i=0;i<n;i++){
-        unsigned v=l->inputs/2;
-        for(unsigned j=0;j<g->kh;j++){
-            const uint8_t *s=src+i*g->sx+j*g->width;
-            for(unsigned k=0;k<g->kw;k++)v+=s[k];
-        }
-        out[i]=v/l->inputs;
-    }
+    if(g->kw==5&&g->kh==5)
+        for(unsigned i=0;i<n;i++)out[i]=infer_mean(src+i*g->sx,g->width,5,5,25);
+    else
+        for(unsigned i=0;i<n;i++)out[i]=infer_mean(src+i*g->sx,g->width,g->kw,g->kh,l->inputs);
     return ++lane->tile<lane->limit;
 }
+#ifdef INFER_X64
+// Four complete 5x5 luma windows reuse one packed weight block. Pad the
+// activations locally so the existing four-row dot reads whole dwords.
+static int infer_luma_quad(InferLane *lane,unsigned group,unsigned col){
+    const InferBatch *b=lane->batch;
+    const InferLayer *l=b->layer;
+    const InferWindow *g=l->window;
+    unsigned pixel=group*4;
+    const uint8_t *src=b->src+pixel/g->out_width*g->sy*g->width+pixel%g->out_width*g->sx;
+    uint8_t a[4*28];
+    for(unsigned i=0;i<4;i++){
+        uint8_t *row=a+28*i;
+        __builtin_memset(row+24,0,4);
+        for(unsigned j=0;j<5;j++)__builtin_memcpy(row+5*j,src+i*g->sx+j*g->width,5);
+    }
+    l->kernel(l,a,l->weights+col*28,l->bias+col,28,b->dst+pixel*l->outputs+col,INFER_COLS);
+    return ++lane->tile<lane->limit;
+}
+#endif
 // Stream one flattened kernel slice into the existing packed dense dot.
 // Consecutive output blocks for the same pixel share a complete patch.
 static int infer_convolve(InferLane *lane,unsigned pixel,unsigned col){
