@@ -1,0 +1,41 @@
+// One asynchronous packet at a time per route. The caller owns both pipe
+// leases and both buffers through completion. Separate routes may overlap.
+#pragma once
+#include "device.h"
+#include <string.h>
+typedef struct UsbRelay UsbRelay;
+struct UsbRelay {
+    UsbPipe from,to;
+    UsbTransfer packet;
+    void (*done)(UsbRelay *,enum UsbDeviceEvent,unsigned);
+    uint8_t sending;
+};
+typedef void (*UsbRelayDone)(UsbRelay *,enum UsbDeviceEvent,unsigned);
+static inline void usb_relay_step(UsbTransfer *,enum UsbDeviceEvent,unsigned);
+// Forward an already completed report or the read half of a pipe route.
+static inline int usb_relay_send(UsbRelay *link,UsbPipe to,const uint8_t *data,unsigned n,UsbRelayDone done){
+    if(!link||link->packet.queued||!done||!data||!to.data||!to.queue||n>to.capacity||
+       (to.generation&&!usb_device_live(&to)))return 0;
+    if(data!=to.data)memmove(to.data,data,n);
+    link->to=to;link->done=done;link->sending=1;
+    link->packet=(UsbTransfer){.data=to.data,.bytes=n,.context=link,.done=usb_relay_step};
+    return usb_pipe_submit(&link->to,&link->packet);
+}
+static inline void usb_relay_step(UsbTransfer *r,enum UsbDeviceEvent status,unsigned n){
+    UsbRelay *link=r->context;
+    if(status==USB_DEV_COMPLETE&&!link->sending){
+        if(n<=r->bytes&&usb_relay_send(link,link->to,r->data,n,link->done))return;
+        status=USB_DEV_ERROR;n=0;
+    }
+    link->done(link,status,n);
+}
+static inline int usb_relay_start(UsbRelay *link,UsbPipe from,UsbPipe to,UsbRelayDone done){
+    if(!link||link->packet.queued||!done||!from.data||!to.data||
+       !from.capacity||!to.capacity||!from.queue||!to.queue)return 0;
+    *link=(UsbRelay){.from=from,.to=to,.done=done,
+        .packet={.data=from.data,.bytes=from.capacity,.context=link,.done=usb_relay_step}};
+    return usb_pipe_submit(&link->from,&link->packet);
+}
+static inline int usb_relay_cancel(UsbRelay *link){
+    return link&&link->packet.queued&&usb_pipe_cancel(link->sending?&link->to:&link->from);
+}

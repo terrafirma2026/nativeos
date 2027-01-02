@@ -18,6 +18,10 @@ cp -r "$s/services/"{*.h,reports} "$d/services/"
 cp -r "$s/services/console/." "$d/services/console/"
 # Only the isolated copy receives the VM harness.
 sed -i '1i#define NATIVE_VM_TEST 1' "$d/native.c" "$d/core/interrupts/irq.S" "$d/core/cpu/speed.S"
+if [[ ${NATIVE_VM_EXTERNAL:-0} == 1 ]];then
+  sed -i '/#include "tests\/vm\/boot.h"/a#include "tests/usb/sim/guest.h"' "$d/native.c"
+  sed -i '/^    vm_usb_start();/i\    sim_test();' "$d/native.c"
+fi
 cpus=${NATIVE_VM_CPUS:-4}
 threads=${NATIVE_VM_SMT:-1}
 [[ $cpus =~ ^([4-9]|[1-5][0-9]|6[0-4])$ && $threads =~ ^[12]$ ]] && ((cpus%threads==0)) ||
@@ -90,6 +94,12 @@ truncate -s +1M "$d/hd.img"
 sgdisk -e -n "4:$lab_first:+$lab_count" -t 4:0700 -u 4:b969eec9-b629-48af-98cb-cf13f2e11217 "$d/hd.img" >>"$d/sglog"
 mmd -i "$d/hd.img@@$((lab_first*512))" ::workspace
 mcopy -i "$d/hd.img@@$((lab_first*512))" "$s/packages/seed/native.cat" ::workspace/native.cat
+if [[ ${NATIVE_VM_EXTERNAL:-0} == 1 ]];then
+  cd "$d"
+  export OVMF_CODE OVMF_VARS QEMU_DATA
+  bash tests/usb/sim/run.sh
+  exit
+fi
 cp "$OVMF_VARS" "$d/vars.fd"
 # Nine peers have identical root hub paths. Put a second disk on the
 # same port number as the writable stick, owned by a different xHC.

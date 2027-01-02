@@ -161,7 +161,61 @@ static void intel_start(void){
     command(u,0x0c03);command(u,0x1009);command(u,0x0c01);command(u,0x2001);
     assert(u->radio.state==BT_READY&&!u->timer.due);drop(&b);
 }
+#include "sim/fixture.h"
+#include "drivers/usb/device/relay.h"
+// Two identical external controllers, one pending receive and one removed.
+static unsigned aborted;
+static void relay_drop(UsbRelay *route,enum UsbDeviceEvent result,unsigned n){
+    assert(!route->packet.queued&&result==USB_DEV_CANCELLED&&!n);aborted++;
+}
+static void answer(UsbBinding *b,unsigned op,const uint8_t *data,unsigned n){
+    XSlot *s=b->owner;
+    uint8_t *q=s->active[2]->data,*p=s->active[3]->data;
+    assert(q[0]==op);
+    p[0]=op|XU_ACK;p[1]=q[1];p[2]=q[2];p[3]=n;
+    if(n)memcpy(p+4,data,n);
+    done(b,2,s->active[2]->bytes);
+    done(b,3,4+n);
+}
+static void external(void){
+    XSlot slot[3]={0};
+    UsbBinding b[3]={0};
+    _Alignas(64) uint8_t pools[2][192];
+    UsbDescriptor tree={sim_config,sizeof sim_config};
+    UsbDeviceProfile profile={.device=sim_device,.full=&tree,.count=1,.bytes=192};
+    uint8_t caps[]={'X','U','D','C',1,12,6,0,2,0};
+    UsbDevicePort *ports[2];
+    for(unsigned i=0;i<3;i++){
+        b[i].owner=&slot[i];b[i].mask=12;
+        b[i].endpoint[2]=b[i].endpoint[3]=(UsbClassEndpoint){64,USB_PIPE_BULK,0};
+        attach(b+i,USB_EXTERNAL_PORT);
+        if(i==2)caps[4]++; // Reject incompatible firmware before registration.
+        answer(b+i,XU_HELLO,caps,sizeof caps);
+        if(i==2){assert(!b[i].driver);drop(b+i);break;}
+        UsbDevicePort *p=ports[i]=i?usb_device_next(ports[0]):usb_device_port();
+        assert(p&&p->generation&&!p->connected);
+        profile.arena=pools[i];
+        profile.bytes=191;assert(!p->configure(p,&profile));profile.bytes=192;
+        assert(p->configure(p,&profile)&&p->connect(p,1));
+        assert(!usb_device_pipe(p,1).owner);
+        answer(b+i,XU_CONNECT,(uint8_t[]){1},1);
+        assert(p->configured&&usb_device_pipe(p,129).data==pools[i]);
+    }
+    assert(!usb_device_next(ports[1]));
+    UsbRelay a={0},other={0};
+    UsbPipe old=usb_device_pipe(ports[0],1),live=usb_device_pipe(ports[1],1);
+    assert(usb_relay_start(&a,old,usb_device_pipe(ports[0],129),relay_drop));
+    assert(usb_relay_start(&other,live,usb_device_pipe(ports[1],129),relay_drop));
+    drop(b);
+    assert(aborted==1&&!usb_device_live(&old)&&usb_device_live(&live));
+    done(b+1,2,5);
+    assert(usb_relay_cancel(&other));
+    answer(b+1,XU_CANCEL,NULL,0);
+    assert(aborted==2&&!usb_relay_cancel(&other));
+    drop(b+1);assert(!usb_device_port());
+    puts("PASS identical external controllers, negotiation, endpoint isolation, cancel and stale leases");
+}
 int main(void){
-    bridges();fifo();discovery();intel_start();
+    bridges();fifo();discovery();intel_start();external();
     puts("PASS CH347T detach, FT601 duplex, BLE name merge and Intel RAM boot through DDC");
 }

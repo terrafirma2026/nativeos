@@ -5,18 +5,18 @@
 
 static uint8_t memory[64];
 static unsigned calls;
-static int configure(const UsbDeviceProfile *p){return p!=0;}
-static int connect(int on){return on;}
-static const UsbDeviceEndpoint *endpoint(unsigned a){
+static int configure(UsbDevicePort *self __attribute__((unused)),const UsbDeviceProfile *p){return p!=0;}
+static int connect(UsbDevicePort *self __attribute__((unused)),int on){return on;}
+static const UsbDeviceEndpoint *endpoint(UsbDevicePort *self __attribute__((unused)),unsigned a){
     static const UsbDeviceEndpoint ep={.data=memory,.payload=64,.type=USB_PIPE_BULK};
     calls++;
     return a==129?&ep:0;
 }
-static int submit(unsigned a,unsigned n){return a==129&&n<=64;}
-static int enqueue(unsigned a,UsbTransfer *r){return submit(a,r->bytes);}
-static int cancel(unsigned a){return a==129;}
-static int halt(unsigned a,int on){return cancel(a)&&on;}
-static unsigned frame(void){return 0;}
+static int submit(UsbDevicePort *self __attribute__((unused)),unsigned a,unsigned n){return a==129&&n<=64;}
+static int enqueue(UsbDevicePort *self __attribute__((unused)),unsigned a,UsbTransfer *r){return submit(self,a,r->bytes);}
+static int cancel(UsbDevicePort *self __attribute__((unused)),unsigned a){return a==129;}
+static int halt(UsbDevicePort *self __attribute__((unused)),unsigned a,int on){return cancel(self,a)&&on;}
+static unsigned frame(UsbDevicePort *self __attribute__((unused))){return 0;}
 static void done(UsbTransfer *r,enum UsbDeviceEvent event,unsigned n){
     (void)r;(void)event;(void)n;
 }

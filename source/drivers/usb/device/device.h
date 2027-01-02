@@ -42,15 +42,15 @@ struct UsbDevicePort {
     uint8_t connected,address,configured,high,suspended,wakeup,super;
     uint8_t sel[6]; // SET_SEL system and peripheral latency values
     uint16_t isoch_delay; // host SET_ISOCH_DELAY, ns
-    int (*configure)(const UsbDeviceProfile *);
-    int (*connect)(int on);
-    const UsbDeviceEndpoint *(*endpoint)(unsigned address);
-    int (*submit)(unsigned address,unsigned bytes);
-    int (*enqueue)(unsigned address,UsbDeviceTransfer *);
-    int (*cancel)(unsigned address);
-    int (*halt)(unsigned address,int on);
-    int (*wake)(void);
-    unsigned (*frame)(void); // 11-bit frame, even at high speed
+    int (*configure)(UsbDevicePort *,const UsbDeviceProfile *);
+    int (*connect)(UsbDevicePort *,int on);
+    const UsbDeviceEndpoint *(*endpoint)(UsbDevicePort *,unsigned address);
+    int (*submit)(UsbDevicePort *,unsigned address,unsigned bytes);
+    int (*enqueue)(UsbDevicePort *,unsigned address,UsbDeviceTransfer *);
+    int (*cancel)(UsbDevicePort *,unsigned address);
+    int (*halt)(UsbDevicePort *,unsigned address,int on);
+    int (*wake)(UsbDevicePort *);
+    unsigned (*frame)(UsbDevicePort *); // 11-bit frame, even at high speed
     // Owned by the foreground registry. Zero before first registration.
     uint32_t generation;
     UsbDevicePort *next;
@@ -66,18 +66,20 @@ static inline UsbDevicePort *usb_device_next(const UsbDevicePort *port){
 }
 
 static inline int usb_device_live(const UsbPipe *p){
-    UsbDevicePort *d=p->owner;
-    if(d->generation!=p->generation)return 0;
-    const UsbDeviceEndpoint *ep=d->endpoint(p->address);
+    // Hot-plug controllers can release their storage after unregister.
+    UsbDevicePort *d=usb_device_port();
+    while(d&&d!=p->owner)d=d->next;
+    if(!d||d->generation!=p->generation)return 0;
+    const UsbDeviceEndpoint *ep=d->endpoint(d,p->address);
     return ep&&ep->payload==p->payload&&ep->type==p->kind;
 }
 static inline int usb_device_queue_pipe(const UsbPipe *p,UsbTransfer *r){
     UsbDevicePort *d=p->owner;
-    return usb_device_live(p)&&d->enqueue(p->address,r);
+    return usb_device_live(p)&&d->enqueue(d,p->address,r);
 }
 static inline int usb_device_stop_pipe(const UsbPipe *p){
     UsbDevicePort *d=p->owner;
-    return usb_device_live(p)&&d->cancel(p->address);
+    return usb_device_live(p)&&d->cancel(d,p->address);
 }
 // SuperSpeed periodic OUT may declare a non-integral final packet.
 // DMA receives whole packets, while payload is the wire limit.
@@ -87,7 +89,7 @@ static inline unsigned usb_device_capacity(const UsbDeviceEndpoint *ep,unsigned 
     return ((n+m-1)/m)*m;
 }
 static inline UsbPipe usb_device_pipe(UsbDevicePort *d,unsigned address){
-    const UsbDeviceEndpoint *ep=d&&d->generation&&usb_valid_ep(address)?d->endpoint(address):0;
+    const UsbDeviceEndpoint *ep=d&&d->generation&&usb_valid_ep(address)?d->endpoint(d,address):0;
     if(!ep)return (UsbPipe){0};
     return (UsbPipe){d,ep->data,usb_device_capacity(ep,address),ep->payload,address,ep->type,
                      usb_device_queue_pipe,usb_device_stop_pipe,d->generation};

@@ -79,7 +79,7 @@ static int dwc_plan(const UsbDeviceProfile *p,uint16_t *stride){
     usb_write(0x5c,(base<<16)|caps->fifo_words);
     return 1;
 }
-static int dwc_configure(const UsbDeviceProfile *profile){
+static int dwc_configure(UsbDevicePort *self __attribute__((unused)),const UsbDeviceProfile *profile){
     uint16_t stride[32]={0};
     if(usb.phase!=DWC_READY||udc.port.connected||udc.returns.first||!dwc_plan(profile,stride))return 0;
     usb_bind_profile(&udc,profile,stride);
@@ -87,12 +87,12 @@ static int dwc_configure(const UsbDeviceProfile *profile){
     for(unsigned i=1;i<16;i++)if(stride[i])dwc.fifo[i]=++fifo;
     return 1;
 }
-static const UsbDeviceEndpoint *dwc_endpoint(unsigned a){
+static const UsbDeviceEndpoint *dwc_endpoint(UsbDevicePort *self __attribute__((unused)),unsigned a){
     if(!udc.port.connected||!usb_valid_ep(a))return 0;
     UsbDeviceEndpoint *ep=&udc.ep[usb_slot(a)];
     return ep->size?ep:0;
 }
-static unsigned dwc_frame(void){
+static unsigned dwc_frame(UsbDevicePort *self __attribute__((unused))){
     return (usb_read(DWC_SPEED)>>(udc.port.high?11:8))&2047;
 }
 static void dwc_arm(unsigned i){
@@ -121,12 +121,12 @@ static int dwc_offer(unsigned a,UsbDeviceTransfer *r,unsigned bytes){
     if(!ep->busy){ep->busy=1;dwc_arm(i);}
     return 1;
 }
-static int dwc_submit(unsigned a,unsigned bytes){return dwc_offer(a,0,bytes);}
-static int dwc_enqueue(unsigned a,UsbDeviceTransfer *r){
+static int dwc_submit(UsbDevicePort *self __attribute__((unused)),unsigned a,unsigned bytes){return dwc_offer(a,0,bytes);}
+static int dwc_enqueue(UsbDevicePort *self __attribute__((unused)),unsigned a,UsbDeviceTransfer *r){
     return r&&!((uintptr_t)r->data&63)&&dwc_dma_range(r->data,r->bytes)&&dwc_offer(a,r,r->bytes);
 }
-static int dwc_halt(unsigned a,int on){
-    const UsbDeviceEndpoint *ep=dwc_endpoint(a);
+static int dwc_halt(UsbDevicePort *self __attribute__((unused)),unsigned a,int on){
+    const UsbDeviceEndpoint *ep=dwc_endpoint(&udc.port,a);
     if(!udc.port.connected||!ep||ep->busy||ep->type==USB_PIPE_ISO)return 0;
     unsigned i=usb_slot(a);
     udc.ep[i].halted=!!on;
@@ -161,7 +161,7 @@ static int dwc_stop(unsigned i){
     dwc.stopping|=bit;
     return 1;
 }
-static int dwc_cancel(unsigned a){
+static int dwc_cancel(UsbDevicePort *self __attribute__((unused)),unsigned a){
     return udc.port.connected&&usb_valid_ep(a)&&dwc_stop(usb_slot(a));
 }
 static void dwc_stopped(unsigned i){

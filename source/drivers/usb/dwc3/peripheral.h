@@ -50,8 +50,8 @@ static unsigned d3_read(unsigned r){return read32(d3_port.base+r);}
 static void d3_write(unsigned r,unsigned v){write32(d3_port.base+r,v);}
 static unsigned d3_phys(unsigned i){return usb_dci(usb_address(i));}
 static unsigned d3_slot(unsigned n){return usb_slot(usb_address_from_dci(n));}
-static unsigned d3_frame(void){return d3_read(D3_STATUS)>>((d3f.port.high||d3f.port.super)?6:3)&2047;}
-static const UsbDeviceEndpoint *d3_endpoint(unsigned a){
+static unsigned d3_frame(UsbDevicePort *self __attribute__((unused))){return d3_read(D3_STATUS)>>((d3f.port.high||d3f.port.super)?6:3)&2047;}
+static const UsbDeviceEndpoint *d3_endpoint(UsbDevicePort *self __attribute__((unused)),unsigned a){
     unsigned i=usb_slot(a);
     if(d3.phase!=D3_LIVE||!usb_valid_ep(a)||!(d3.active&(1u<<i)))return 0;
     return &d3f.ep[i];
@@ -64,7 +64,7 @@ static int d3_buffer(const void *p,unsigned bytes){
     return p&&!((uintptr_t)p&63)&&arm_dma_window(p,bytes)&&
         !d3_overlap(p,bytes,d3.page)&&(!d3.stream||!d3_overlap(p,bytes,d3.stream));
 }
-static int d3_configure(const UsbDeviceProfile *p){
+static int d3_configure(UsbDevicePort *self __attribute__((unused)),const UsbDeviceProfile *p){
     uint16_t need[32]={0};
     if(d3.phase!=D3_IDLE||session.armed||d3f.returns.first)return 0;
     unsigned types=usb_requirements(&d3f.port.caps,p,need);
@@ -89,7 +89,7 @@ static int d3_configure(const UsbDeviceProfile *p){
 }
 static int d3_offer(unsigned a,UsbTransfer *r,unsigned bytes){
     unsigned i=usb_slot(a),bit=1u<<i;
-    const UsbDeviceEndpoint *ep=d3_endpoint(a);
+    const UsbDeviceEndpoint *ep=d3_endpoint(&d3f.port,a);
     if(!ep||d3f.port.suspended||((d3.stop|d3.changing|d3.stall)&bit))return 0;
     if(i>=16&&ep->type==USB_PIPE_ISO&&bytes!=usb_device_capacity(ep,a))return 0;
     if(!usb_device_accept(&d3f,i,r,bytes))return 0;
@@ -100,19 +100,19 @@ static int d3_offer(unsigned a,UsbTransfer *r,unsigned bytes){
     }
     return 1;
 }
-static int d3_submit(unsigned a,unsigned bytes){return d3_offer(a,0,bytes);}
-static int d3_enqueue(unsigned a,UsbTransfer *r){
+static int d3_submit(UsbDevicePort *self __attribute__((unused)),unsigned a,unsigned bytes){return d3_offer(a,0,bytes);}
+static int d3_enqueue(UsbDevicePort *self __attribute__((unused)),unsigned a,UsbTransfer *r){
     return r&&d3_buffer(r->data,r->bytes?r->bytes:1)&&d3_offer(a,r,r->bytes);
 }
-static int d3_cancel(unsigned a){
-    const UsbDeviceEndpoint *ep=d3_endpoint(a);
+static int d3_cancel(UsbDevicePort *self __attribute__((unused)),unsigned a){
+    const UsbDeviceEndpoint *ep=d3_endpoint(&d3f.port,a);
     unsigned bit=1u<<usb_slot(a);
     if(!ep||!ep->busy||(d3.stop&bit))return 0;
     d3.stop|=bit;d3.kick=1;
     return 1;
 }
-static int d3_halt(unsigned a,int on){
-    const UsbDeviceEndpoint *ep=d3_endpoint(a);
+static int d3_halt(UsbDevicePort *self __attribute__((unused)),unsigned a,int on){
+    const UsbDeviceEndpoint *ep=d3_endpoint(&d3f.port,a);
     unsigned bit=1u<<usb_slot(a);
     if(!ep||ep->busy||ep->type==USB_PIPE_ISO||((d3.changing|d3.stall)&bit))return 0;
     d3.stall|=bit;
@@ -152,7 +152,7 @@ static int d3_begin(void){
     d3.due=arm_ticks()+hz/50;
     return 1;
 }
-static int d3_connect(int on){
+static int d3_connect(UsbDevicePort *self __attribute__((unused)),int on){
     if(!on){
         if(!session.armed&&d3.phase!=D3_LIVE)return 0;
         session.armed=session.rise=0;
@@ -193,7 +193,7 @@ static void d3_detach(void){
     d3=(struct D3Controller){.phase=d3.phase==D3_FAULT?D3_FAULT:D3_IDLE,.page=d3.page,.stream=d3.stream};
     usb_notify(&d3f,USB_DEV_DETACH,0,0);
 }
-static int d3_wake(void){
+static int d3_wake(UsbDevicePort *self __attribute__((unused))){
     if(d3.phase!=D3_LIVE||d3f.port.super||!usb_can_resume(&d3f.port,arm_ticks()-d3.sleep,hz)||!d3_session())return 0;
     unsigned status=d3_read(D3_STATUS),ctl=d3_read(D3_CTL),events=d3_read(D3_EVENTS);
     // Only a suspended USB2 link may request recovery. The controller

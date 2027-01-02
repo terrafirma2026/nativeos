@@ -57,7 +57,7 @@ static void dwc_apply(void){
     unsigned affected=dwc.pending;
     dwc.pending=0;
     if(action==USB_APPLY_HALT){
-        if(!dwc_halt(x,udc.setup.request==3)){dwc_stall();return;}
+        if(!dwc_halt(&udc.port,x,udc.setup.request==3)){dwc_stall();return;}
     }else{
         dwc_close(affected);
         dwc_open(usb_select(&udc));
@@ -114,7 +114,7 @@ static void dwc_bus_reset(void){
     usb_write(DWC_IN,DWC_ACTIVE);
     dwc_ep0(DWC_OUT,8);
 }
-static int dwc_connect(int on){
+static int dwc_connect(UsbDevicePort *self __attribute__((unused)),int on){
     if(usb.phase!=DWC_READY||!udc.profile.device||!!on==udc.port.connected)return 0;
     if(!on){
         if(udc.returns.first)return 0;
@@ -132,7 +132,7 @@ static int dwc_connect(int on){
     }
     return 1;
 }
-static int dwc_wake(void){
+static int dwc_wake(UsbDevicePort *self __attribute__((unused))){
     uint64_t now=arm_ticks();
     if(dwc.pulse||!usb_can_resume(&udc.port,now-dwc.sleep,hz))return 0;
     dwc_update(DWC_CTL,0,1);

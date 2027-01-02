@@ -6,6 +6,29 @@ Built-in C code uses the same [device API](device/device.h) on all targets. Call
 
 The [registry](device/registry.c) preserves discovery order. A ready controller can be disconnected, connected without a selected configuration, or actively configured by the external host. Cable removal resets the session and leaves the controller available. A failed controller leaves the registry. Both [Pi 4 DWC2](device/dwc2.h) and [Orange Pi 5 Plus DWC3](dwc3/peripheral.h) use this registry. USB-A uses the independent [host stack](README.md).
 
+## External controllers and relay
+
+The [external driver](external/controller.h) binds a vendor interface with the
+`XUDC` signature. Version 1 negotiates the remote endpoint masks and transfer
+types before publishing a port. The host path identifies the attachment. Two
+controllers with the same product ID get independent ports and queues.
+The upstream transport uses a bulk pair. The remote port currently accepts one
+fixed full-speed configuration with bulk and interrupt packets up to 64 bytes,
+one outstanding transfer per direction and endpoint. It does not support ISO,
+alternate settings or forwarding arbitrary EP0 callbacks. The frame value is
+the last completion sample.
+
+The [relay](device/relay.h) takes borrowed pipes from the selected controller.
+Use a zeroed `UsbRelay` for each route. Call `usb_relay_start` for one read
+and forward, or `usb_relay_send` for a packet already in memory. Keep both
+buffers exclusively leased through the completion callback. Repost from the
+callback to continue, or cancel an active route with `usb_relay_cancel`.
+After detach or reconfiguration reacquire the pipes. The same API works with
+DWC2, DWC3 and external ports.
+
+The [four-guest simulation](../../tests/usb/sim) exercises a fixed test
+profile. The simulated S3 images are test fixtures only.
+
 ## Control-only enumeration
 
 On Pi 4 and Orange Pi 5 Plus, firmware can set `/chosen/native,usb-identity` to two 32-bit device-tree cells containing an assigned USB vendor ID and product ID. With a ready peripheral controller this starts a vendor-specific interface with only endpoint zero. The external host can read its descriptors. The profile exposes no input or storage functions.
@@ -14,7 +37,7 @@ Leave the property absent to keep the port available for an application. Missing
 
 ## Add a controller driver
 
-1. Keep one zero-initialized `UsbDevicePort` per controller. Fill its capabilities and callbacks. Supply `wake` if remote wakeup is advertised.
+1. Keep one zero-initialized `UsbDevicePort` per controller. Fill its capabilities and callbacks. Each callback receives that port as its first argument. Supply `wake` if remote wakeup is advertised.
 2. Call `usb_device_register(port)` once the device role is ready. Registration also works for control-only functions. A successful registration returns one.
 3. Stop accepting submissions and call `usb_device_unregister(port)` before teardown or changing roles. Keep the port record alive while callers hold references. The driver still owns the DMA buffers until hardware confirms a stop.
 4. Reacquire pipes after detach, reconfiguration or controller removal. A pipe from an earlier registration cannot submit or cancel work on a replacement.
@@ -26,7 +49,7 @@ The [registry test](../../tests/usb/device_registry_test.c) covers multiple cont
 1. Check the port's `caps`. Bits 1 through 15 of `in` and `out` indicate available endpoint numbers. Check `types & (1u << USB_PIPE_BULK)` for bulk support and the corresponding bit for interrupt or isochronous data. Check `tx_fifos`, `fifo_words` and `max_control` too.
 2. Build a `UsbDeviceProfile` with an assigned vendor and product ID in its 18-byte device descriptor. Supply `count` complete configuration trees in `full` and, for a high-speed port, `high`. For SuperSpeed, add matching `super` trees with a six-byte companion descriptor immediately after each endpoint. Match configuration values and interface counts by array index. Controllers without `caps.super_speed` ignore these extra trees. Keep the trees and callback context alive and immutable while connected.
 3. Supply a dedicated DMA arena aligned to 64 bytes. Reserve the largest service payload for each endpoint address across all configurations and speeds, rounded up to 64 bytes per address. Round OUT payloads up to a whole packet first. IN and OUT have separate buffers. Use low RAM below 1 GiB on Pi 4. On Orange Pi 5 Plus, allocate from the ARM DMA pool. The port copies the profile structure and retains the pointers.
-4. Call `port->configure(&profile)` while disconnected, then `port->connect(1)`. A one means accepted. On DWC3, connection completes asynchronously. The host selects the configuration. Only declared endpoints in the selected alternate settings open. Configuration zero closes them all.
+4. Call `port->configure(port,&profile)` while disconnected, then `port->connect(port,1)`. A one means accepted. On DWC3, connection completes asynchronously. The host selects the configuration. Only declared endpoints in the selected alternate settings open. Configuration zero closes them all.
 
 Selecting a configuration activates each interface's default alternate. A later `SET_INTERFACE` changes only that interface. DWC2 blocks new submissions on affected endpoints and holds the control status stage until their DMA and IN FIFO flushes finish. Other interfaces can continue to transfer. A new SETUP cancels the pending control change. Stops already requested still complete.
 
@@ -39,10 +62,10 @@ For an example with two configurations, three interfaces and both directions of 
 #include <string.h>
 
 static int send_packet(UsbDevicePort *port, const void *src, unsigned size) {
-    const UsbDeviceEndpoint *ep = port->endpoint(0x81);
+    const UsbDeviceEndpoint *ep = port->endpoint(port,0x81);
     if (!ep || ep->busy || ep->halted || size > ep->size) return 0;
     if (size) memcpy(ep->data, src, size);
-    return port->submit(0x81, size);
+    return port->submit(port,0x81, size);
 }
 ```
 
@@ -50,7 +73,7 @@ Call `submit(out_address, usb_device_capacity(ep, out_address))` to arm a receiv
 
 ## Queue DMA transfers
 
-Use `port->enqueue(address, &request)` for a stream. Each endpoint direction has its own FIFO of caller-owned requests. Queue depth depends on the memory the caller supplies. The driver schedules the next request on completion. It uses the supplied data buffer directly. The engine allocates no payload storage.
+Use `port->enqueue(port,address, &request)` for a stream. Each endpoint direction has its own FIFO of caller-owned requests. Queue depth depends on the memory the caller supplies. The driver schedules the next request on completion. It uses the supplied data buffer directly. The engine allocates no payload storage.
 
 - Zero-initialize each `UsbTransfer`. Set `data`, `bytes`, `done` and optionally `context`. Use separate DMA-accessible buffers aligned and padded to 64-byte cache lines. Keep the request and its entire buffer unchanged until `done`. A zero return leaves the request with its current owner.
 - A bulk request can span multiple packets up to the smaller of `caps.max_bytes` and `caps.max_packets * ep->size`. Queue a separate zero-byte IN request with a valid buffer when the protocol needs a terminating zero-length packet.

@@ -30,7 +30,7 @@ static inline void usb_identity_start(UsbFunction *f,unsigned vid,unsigned pid){
     memcpy(f->identity,id,sizeof id);
     UsbDeviceProfile profile={.device=f->identity,.full=&tree,.high=&tree,.super=&tree,.count=1,
                               .reconnect=f->port.caps.reconnect};
-    if(f->port.configure(&profile))f->port.connect(1);
+    if(f->port.configure(&f->port,&profile))f->port.connect(&f->port,1);
 }
 static inline unsigned usb_slot(unsigned a){return (a&15)+(a&128?0:16);}
 static inline unsigned usb_address(unsigned i){return (i&15)|(i<16?128:0);}
@@ -142,11 +142,11 @@ static void usb_bind_profile(UsbFunction *f,const UsbDeviceProfile *p,const uint
         offset+=(need[i]+63)&~63u;
     }
 }
-static unsigned usb_affected(const UsbFunction *f,unsigned mask){
+static inline unsigned usb_affected(const UsbFunction *f,unsigned mask){
     return f->action==USB_APPLY_CONFIG?mask:
            f->action==USB_APPLY_ALT?f->endpoints[f->setup.index]:1u<<usb_slot(f->setup.index);
 }
-static int usb_decode_setup(UsbFunction *f,const uint8_t *p){
+static inline int usb_decode_setup(UsbFunction *f,const uint8_t *p){
     f->setup=(UsbSetup){p[0],p[1],usb_word(p+2),usb_word(p+4),usb_word(p+6)};
     if((p[0]&128)||!f->setup.length)return 0;
     if(!p[0]&&p[1]==0x30&&f->port.super&&f->port.address&&
@@ -196,7 +196,7 @@ static unsigned usb_select(UsbFunction *f){
     }
     return opened;
 }
-static int usb_request(UsbFunction *f,uint8_t *data){
+static inline int usb_request(UsbFunction *f,uint8_t *data){
     UsbSetup *s=&f->setup;
     unsigned v=s->value,x=s->index,n=s->length,r=s->type|(s->request<<8);
     UsbDevicePort *d=&f->port;

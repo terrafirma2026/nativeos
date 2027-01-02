@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdint.h>
+#include "arm_fixture.h"
 #include "drivers/usb/device/dwc2_bus.h"
 static struct {unsigned usb_irq,usb_vid,usb_pid,usb,gic,cpu,peripheral;} hw={
     .usb_irq=105,.usb=0x1000,.gic=1,.cpu=1,.peripheral=1};
@@ -135,6 +136,7 @@ int main(void){
     composite();
     puts("PASS DWC2 device role, timeout, idle disconnect, EP0 enumeration, stalls and bus reset");
     boot_input();
+    return 0;
 }
 
 static void host_channel(unsigned flags,unsigned left){
@@ -214,17 +216,17 @@ static void interrupted_control(void){
 }
 static void concurrent_stops(UsbDevicePort *d){
     // A replacement SETUP abandons the change but the old DMA still retires.
-    assert(d->submit(129,8));setup(0x900,7,0,0);assert(dwc.pending);
+    assert(d->submit(d,129,8));setup(0x900,7,0,0);assert(dwc.pending);
     request(0x880,0,1,1);assert(packet[64]==1&&!dwc.pending);
     complete(1,64,0);complete(1,2,0);
     regs[DWC_RST/4]=0;clock_us=usb.due;irq(0);
-    assert(d->configured==1&&!d->endpoint(129)->busy);
+    assert(d->configured==1&&!d->endpoint(d,129)->busy);
     unsigned before=events[USB_DEV_CANCELLED];
-    assert(d->submit(129,8)&&d->submit(131,8)&&d->submit(1,512)&&d->submit(3,16));
+    assert(d->submit(d,129,8)&&d->submit(d,131,8)&&d->submit(d,1,512)&&d->submit(d,3,16));
     setup(0x900,7,0,0);
     assert(dwc.pending&&d->configured==1&&(usb_read(DWC_MASK)&DWC_NAK));
     irq(DWC_NAK);complete(17,2,0);
-    assert((usb_read(DWC_CTL)&(1u<<9))&&!d->submit(1,512));
+    assert((usb_read(DWC_CTL)&(1u<<9))&&!d->submit(d,1,512));
     complete(19,2,0);assert(!(usb_read(DWC_CTL)&(1u<<9)));
     // Finish FIFO 3 before FIFO 1 even when the lower bit arrives mid-flush.
     complete(3,64,0);complete(3,2,0);
@@ -234,7 +236,7 @@ static void concurrent_stops(UsbDevicePort *d){
     assert(usb_read(DWC_RST)==(32|(1<<6))&&dwc.pending&&d->configured==1);
     regs[DWC_RST/4]=0;clock_us=usb.due;irq(0);
     assert(!usb.due&&!dwc.pending&&events[USB_DEV_CANCELLED]==before+4);
-    assert(d->configured==7&&!d->endpoint(1)&&!d->wakeup&&usb_read(DWC_ENABLE)==DWC_EP0);
+    assert(d->configured==7&&!d->endpoint(d,1)&&!d->wakeup&&usb_read(DWC_ENABLE)==DWC_EP0);
     puts("PASS interrupted EP0, superseded configuration, shared OUT NAK and serialized IN flushes");
 }
 static unsigned completed,cancelled,actual,failures;
@@ -250,53 +252,58 @@ static void ordered(UsbDeviceTransfer *r,enum UsbDeviceEvent e,unsigned n){
     assert(r->data==arena+16384+64*returned);
     returned++;
 }
+#include "relay_check.h"
 static void queued_bulk(UsbDevicePort *d){
+    test_relay_begin(d);
+    complete(17,1,503);test_relay_forwarded();
+    complete(1,1,0);assert(test_returns==1);
+    puts("PASS DWC2 shared OUT to IN relay");
     UsbDeviceTransfer a={.data=arena+8192,.bytes=4096,.done=done};
     UsbDeviceTransfer b={.data=arena+12288,.bytes=600,.done=done};
     UsbDeviceTransfer c={.data=arena+16384,.bytes=0,.done=done};
-    assert(!d->enqueue(1,&b)&&!d->enqueue(1,&c));
-    b.data++;assert(!d->enqueue(129,&b));b.data--;
+    assert(!d->enqueue(d,1,&b)&&!d->enqueue(d,1,&c));
+    b.data++;assert(!d->enqueue(d,129,&b));b.data--;
     rx_prepare=rx_complete=0;
     UsbPipe pipe=usb_device_pipe(d,129);
     assert(pipe.address==129&&pipe.kind==USB_PIPE_BULK&&!usb_pipe_submit(&pipe,&a));
     pipe=usb_pipe_region(pipe,a.data,4096);
     assert(!usb_pipe_submit(&pipe,&b));
-    assert(usb_pipe_submit(&pipe,&a)&&!usb_pipe_submit(&pipe,&a)&&!d->enqueue(1,&a));
-    assert(d->enqueue(129,&b)&&d->enqueue(129,&c)&&!d->submit(129,0));
+    assert(usb_pipe_submit(&pipe,&a)&&!usb_pipe_submit(&pipe,&a)&&!d->enqueue(d,1,&a));
+    assert(d->enqueue(d,129,&b)&&d->enqueue(d,129,&c)&&!d->submit(d,129,0));
     unsigned reg=dwc_reg(1);
     assert(usb_read(reg+16)==((8u<<19)|4096)&&usb_read(reg+20)==0xc0022000);
     complete(1,1,0);assert(completed==1&&actual==4096&&!a.queued&&b.queued);
     assert(usb_read(reg+16)==((2u<<19)|600)&&usb_read(reg+20)==0xc0023000);
     complete(1,1,0);assert(actual==600&&usb_read(reg+16)==1u<<19);
-    complete(1,1,0);assert(completed==3&&!actual&&!d->endpoint(129)->busy);
+    complete(1,1,0);assert(completed==3&&!actual&&!d->endpoint(d,129)->busy);
     assert(!rx_prepare&&!rx_complete);
-    assert(d->enqueue(1,&a)&&rx_prepare==4096&&!rx_complete);
+    assert(d->enqueue(d,1,&a)&&rx_prepare==4096&&!rx_complete);
     complete(17,1,3040);assert(actual==1056&&rx_complete==actual);
     b.bytes=1024;
     pipe=usb_device_pipe(d,1);
-    assert(d->enqueue(1,&a)&&d->enqueue(1,&b)&&usb_pipe_cancel(&pipe));
-    assert(!d->enqueue(1,&b));irq(DWC_NAK);complete(17,2,0);
-    assert(cancelled==2&&!a.queued&&!b.queued&&!d->endpoint(1)->busy);
+    assert(d->enqueue(d,1,&a)&&d->enqueue(d,1,&b)&&usb_pipe_cancel(&pipe));
+    assert(!d->enqueue(d,1,&b));irq(DWC_NAK);complete(17,2,0);
+    assert(cancelled==2&&!a.queued&&!b.queued&&!d->endpoint(d,1)->busy);
     // Cross the former limit and an 8-bit counter boundary. No payload pool is reserved.
     enum { COUNT=513 };
     UsbDeviceTransfer list[COUNT]={0};
     for(unsigned k=0;k<COUNT;k++){
         list[k].data=arena+16384+k*64;list[k].bytes=1;list[k].done=ordered;
-        assert(d->enqueue(129,&list[k]));
+        assert(d->enqueue(d,129,&list[k]));
     }
     irq(DWC_BUS_RESET|DWC_IN_IRQ);
-    assert(returned==USB_CALLBACK_BUDGET&&!d->configured&&!d->connect(0));
+    assert(returned==USB_CALLBACK_BUDGET&&!d->configured&&!d->connect(d,0));
     assert(list[returned].queued&&udc.returns.first->first==&list[returned]);
     complete(1,1,0);assert(completed==4);
     irq(DWC_ENUM);request(0x500,5,0,0);request(0x900,1,0,0);
     // The same endpoint preserves order across reset. Another endpoint
     // gets its callback on this turn even with hundreds of old requests.
-    assert(d->enqueue(1,&a));complete(17,1,0);
+    assert(d->enqueue(d,1,&a));complete(17,1,0);
     assert(!a.queued&&actual==4096&&returned<COUNT);
-    assert(!d->enqueue(129,&list[COUNT-1])&&d->enqueue(129,&b));
-    complete(1,1,0);assert(b.queued&&!d->endpoint(129)->busy);
-    assert(d->enqueue(1,&a));irq(DWC_BUS_RESET);
-    assert(returned<COUNT&&!a.queued&&cancelled==3&&!d->connect(0));
+    assert(!d->enqueue(d,129,&list[COUNT-1])&&d->enqueue(d,129,&b));
+    complete(1,1,0);assert(b.queued&&!d->endpoint(d,129)->busy);
+    assert(d->enqueue(d,1,&a));irq(DWC_BUS_RESET);
+    assert(returned<COUNT&&!a.queued&&cancelled==3&&!d->connect(d,0));
     for(unsigned turns=0;udc.returns.first;turns++){
         assert(turns<COUNT);
         unsigned before=returned;
@@ -305,17 +312,17 @@ static void queued_bulk(UsbDevicePort *d){
     }
     assert(returned==COUNT&&!udc.returns.last&&completed==6&&actual==1024&&cancelled==3);
     unsigned generation=d->generation;
-    assert(!a.queued&&!b.queued&&d->connect(0));
+    assert(!a.queued&&!b.queued&&d->connect(d,0));
     assert(d->generation&&d->generation!=generation&&d->generation!=pipe.generation);
     deny_irq=1;
-    assert(!d->connect(1)&&!udc.port.connected&&(usb_read(DWC_CTL)&DWC_DISCONNECT));
+    assert(!d->connect(d,1)&&!udc.port.connected&&(usb_read(DWC_CTL)&DWC_DISCONNECT));
     deny_irq=0;
-    assert(d->connect(1));
+    assert(d->connect(d,1));
     irq(DWC_ENUM);request(0x500,5,0,0);request(0x900,1,0,0);
-    assert(d->enqueue(1,&a)&&d->enqueue(1,&b));
+    assert(d->enqueue(d,1,&a)&&d->enqueue(d,1,&b));
     complete(17,4,0);assert(failures==1&&cancelled==4);
-    assert(!d->endpoint(1)->busy&&!a.queued&&!b.queued);
-    a.bytes=d->caps.max_bytes+1;assert(!d->enqueue(129,&a));
+    assert(!d->endpoint(d,1)->busy&&!a.queued&&!b.queued);
+    a.bytes=d->caps.max_bytes+1;assert(!d->enqueue(d,129,&a));
     puts("PASS queued bulk DMA, short OUT, explicit ZLP, 513 requests, bounded returns and repeated reset");
 }
 static void composite(void){
@@ -337,32 +344,32 @@ static void composite(void){
     memcpy(hs,fs,sizeof fs);
     hs[22]=hs[29]=0;hs[23]=hs[30]=2;
     UsbDevicePort *d=usb_device_port();
-    assert(d&&d->connect(0));
+    assert(d&&d->connect(d,0));
     regs[0x48/4]=0x50|(4<<10)|(1u<<19);
     regs[0x4c/4]=(2048u<<16)|5|(5u<<4);
     regs[0x50/4]=(1u<<25)|(3u<<26);
     regs[0x44/4]=1u<<8;
     start();d=usb_device_port();
     assert(d->caps.in==30&&d->caps.out==14&&d->caps.tx_fifos==3);
-    assert(!d->configure(&p)); // connected to the opt-in enumeration profile
-    assert(d->connect(0));
-    fs[9]=0;assert(!d->configure(&p));fs[9]=9;
-    fs[27]=129;assert(!d->configure(&p));fs[27]=1;
-    fs[27]=4;assert(!d->configure(&p));fs[27]=1;
-    fs[75]=129;assert(!d->configure(&p));fs[75]=131; // interface 0 already owns IN 1
-    fs[5]=hs[5]=7;assert(!d->configure(&p));fs[5]=hs[5]=1;
-    hs[23]=10;assert(!d->configure(&p));hs[23]=2;
-    p.bytes=2*(512+128+64)-1;assert(!d->configure(&p));p.bytes++;
-    p.arena++;assert(!d->configure(&p));p.arena--;
-    hs[77]=65;assert(!d->configure(&p));hs[77]=16;
+    assert(!d->configure(d,&p)); // connected to the opt-in enumeration profile
+    assert(d->connect(d,0));
+    fs[9]=0;assert(!d->configure(d,&p));fs[9]=9;
+    fs[27]=129;assert(!d->configure(d,&p));fs[27]=1;
+    fs[27]=4;assert(!d->configure(d,&p));fs[27]=1;
+    fs[75]=129;assert(!d->configure(d,&p));fs[75]=131; // interface 0 already owns IN 1
+    fs[5]=hs[5]=7;assert(!d->configure(d,&p));fs[5]=hs[5]=1;
+    hs[23]=10;assert(!d->configure(d,&p));hs[23]=2;
+    p.bytes=2*(512+128+64)-1;assert(!d->configure(d,&p));p.bytes++;
+    p.arena++;assert(!d->configure(d,&p));p.arena--;
+    hs[77]=65;assert(!d->configure(d,&p));hs[77]=16;
     unsigned words=d->caps.fifo_words;
-    d->caps.fifo_words=100;assert(!d->configure(&p));d->caps.fifo_words=words;
-    d->caps.tx_fifos=2;assert(!d->configure(&p));d->caps.tx_fifos=3;
+    d->caps.fifo_words=100;assert(!d->configure(d,&p));d->caps.fifo_words=words;
+    d->caps.tx_fifos=2;assert(!d->configure(d,&p));d->caps.tx_fifos=3;
     assert(!usb_read(0x24)&&!usb_read(0x104)); // rejected plans leave FIFO registers alone
-    assert(d->configure(&p)&&d->connect(1));
+    assert(d->configure(d,&p)&&d->connect(d,1));
     p.bytes=sizeof arena;
     irq(DWC_ENUM);assert(d->high);
-    regs[DWC_SPEED/4]=(0x345u<<11)|(7u<<8);assert(d->frame()==0x345);
+    regs[DWC_SPEED/4]=(0x345u<<11)|(7u<<8);assert(d->frame(d)==0x345);
     setup(0x300,2,0x601,0);assert(usb_read(DWC_IN)&DWC_STALL);
     setup(0x300,2,0x400,0);assert(!(usb_read(DWC_CTL)&112));
     complete(0,1,0);assert((usb_read(DWC_CTL)&112)==64);
@@ -388,74 +395,74 @@ static void composite(void){
     complete(16,1,60);assert(writes==2);
     setup(0xc82,0,129,2);assert(usb_read(DWC_IN)&DWC_STALL);
     queued_bulk(d);
-    const UsbDeviceEndpoint *in=d->endpoint(129),*out=d->endpoint(1);
-    assert(in&&out&&in->size==512&&out->size==512&&!d->endpoint(2)&&!d->endpoint(0x91));
-    assert(!d->submit(1,1)&&!d->submit(129,513));
-    assert(d->submit(129,23)&&!d->submit(129,1)&&!d->connect(0));
+    const UsbDeviceEndpoint *in=d->endpoint(d,129),*out=d->endpoint(d,1);
+    assert(in&&out&&in->size==512&&out->size==512&&!d->endpoint(d,2)&&!d->endpoint(d,0x91));
+    assert(!d->submit(d,1,1)&&!d->submit(d,129,513));
+    assert(d->submit(d,129,23)&&!d->submit(d,129,1)&&!d->connect(d,0));
     assert(usb_read(DWC_IN+32+20)==0xc0020000u);
     complete(1,1,0);assert(!in->busy&&key==129&&value==23);
-    assert(d->submit(1,512));complete(17,1,505);assert(!out->busy&&key==1&&value==7);
-    assert(d->submit(131,16)&&d->submit(3,16));complete(3,1,0);complete(19,1,0);
+    assert(d->submit(d,1,512));complete(17,1,505);assert(!out->busy&&key==1&&value==7);
+    assert(d->submit(d,131,16)&&d->submit(d,3,16));complete(3,1,0);complete(19,1,0);
     assert(events[USB_DEV_COMPLETE]==4);
-    setup(0x302,0,129,0);assert(in->halted&&!d->submit(129,0));
+    setup(0x302,0,129,0);assert(in->halted&&!d->submit(d,129,0));
     setup(0x82,0,129,2);assert(packet[64]==1);
     setup(0x102,0,129,0);assert(!in->halted);
-    setup(0xb01,1,1,0);assert(d->endpoint(2)&&!d->halt(2,1));
+    setup(0xb01,1,1,0);assert(d->endpoint(d,2)&&!d->halt(d,2,1));
     setup(0xc82,0,130,2);assert(usb_word(packet+64)==0x234);
     setup(0xa81,0,1,1);assert(packet[64]==1);
-    assert(d->submit(130,100)&&d->submit(2,128));
+    assert(d->submit(d,130,100)&&d->submit(d,2,128));
     complete(2,1,0);complete(18,1,0);assert(events[USB_DEV_COMPLETE]==6);
-    assert(d->submit(2,128));irq(DWC_MISS_OUT);irq(DWC_NAK);
+    assert(d->submit(d,2,128));irq(DWC_MISS_OUT);irq(DWC_NAK);
     complete(18,2,0);assert(events[USB_DEV_ERROR]==1&&key==2);
-    assert(d->submit(1,512)&&d->submit(130,32));
+    assert(d->submit(d,1,512)&&d->submit(d,130,32));
     setup(0xb01,0,1,0);assert(dwc.pending&&in->size&&out->busy);
-    assert(d->submit(131,4));complete(3,1,0);
+    assert(d->submit(d,131,4));complete(3,1,0);
     complete(2,64,0);assert(usb_read(dwc_reg(2))&DWC_DISABLE);
     complete(2,2,0);assert(usb.due&&dwc.pending);
     regs[DWC_RST/4]=DWC_RUN;clock_us=usb.due;irq(0);
-    assert(!dwc.pending&&!d->endpoint(130)&&out->busy&&events[USB_DEV_CANCELLED]==1);
-    assert(d->cancel(1));irq(DWC_NAK);complete(17,2,0);assert(!out->busy&&!usb.due);
-    request(0x300,1,0,0);irq(DWC_SUSPEND);assert(!d->wake()&&!d->submit(129,0));
-    clock_us+=5000;assert(d->wake()&&usb.due==clock_us+2000);
+    assert(!dwc.pending&&!d->endpoint(d,130)&&out->busy&&events[USB_DEV_CANCELLED]==1);
+    assert(d->cancel(d,1));irq(DWC_NAK);complete(17,2,0);assert(!out->busy&&!usb.due);
+    request(0x300,1,0,0);irq(DWC_SUSPEND);assert(!d->wake(d)&&!d->submit(d,129,0));
+    clock_us+=5000;assert(d->wake(d)&&usb.due==clock_us+2000);
     irq(DWC_WAKE);assert(usb_read(DWC_CTL)&1);
     clock_us=usb.due;irq(0);assert(!usb.due&&!(usb_read(DWC_CTL)&1)&&!d->suspended);
     concurrent_stops(d);
-    assert(d->connect(0));
+    assert(d->connect(d,0));
     // Three 1024-byte transactions in both directions on alternate setting 1.
     hs[54]=hs[61]=0;hs[55]=hs[62]=20;
-    hs[56]=2;assert(!d->configure(&p));hs[56]=1;
-    hs[55]=26;assert(!d->configure(&p));hs[55]=20;
-    hs[55]=18;assert(!d->configure(&p));hs[55]=20;
-    assert(d->configure(&p)&&d->connect(1));irq(DWC_ENUM);
+    hs[56]=2;assert(!d->configure(d,&p));hs[56]=1;
+    hs[55]=26;assert(!d->configure(d,&p));hs[55]=20;
+    hs[55]=18;assert(!d->configure(d,&p));hs[55]=20;
+    assert(d->configure(d,&p)&&d->connect(d,1));irq(DWC_ENUM);
     request(0x500,1,0,0);request(0x900,1,0,0);setup(0xb01,1,1,0);
-    assert(d->endpoint(130)->size==1024&&d->endpoint(130)->payload==3072);
-    assert(!d->submit(130,3073)&&d->submit(130,3072)&&d->submit(2,3072));
+    assert(d->endpoint(d,130)->size==1024&&d->endpoint(d,130)->payload==3072);
+    assert(!d->submit(d,130,3073)&&d->submit(d,130,3072)&&d->submit(d,2,3072));
     assert(usb_read(dwc_reg(2)+16)==((3u<<29)|(3u<<19)|3072));
     assert(usb_read(dwc_reg(18)+16)==((3u<<19)|3072));
     complete(2,1,0);complete(18,1,17);assert(value==3055);
-    assert(d->submit(130,1100)&&usb_read(dwc_reg(2)+16)==((2u<<29)|(2u<<19)|1100));
+    assert(d->submit(d,130,1100)&&usb_read(dwc_reg(2)+16)==((2u<<29)|(2u<<19)|1100));
     complete(2,1,0);
-    assert(d->connect(0));
+    assert(d->connect(d,0));
     hs[53]=hs[60]=3;hs[55]=hs[62]=12; // alternate 1 now has double interrupt transactions
-    assert(d->configure(&p)&&d->connect(1));irq(DWC_ENUM);
+    assert(d->configure(d,&p)&&d->connect(d,1));irq(DWC_ENUM);
     request(0x500,1,0,0);request(0x900,1,0,0);setup(0xb01,1,1,0);
-    assert(d->endpoint(130)->payload==2048&&d->submit(130,2048)&&d->submit(2,2048));
+    assert(d->endpoint(d,130)->payload==2048&&d->submit(d,130,2048)&&d->submit(d,2,2048));
     assert(usb_read(dwc_reg(2)+16)==((2u<<29)|(2u<<19)|2048));
     assert(usb_read(dwc_reg(18)+16)==((2u<<19)|2048));
     complete(2,1,0);complete(18,1,1);assert(value==2047);
     puts("PASS high-bandwidth periodic DMA, SYNCH_FRAME, optional descriptor write and deferred TEST_MODE");
     regs[DWC_SPEED/4]=6;irq(DWC_BUS_RESET);irq(DWC_ENUM);
-    request(0x500,1,0,0);request(0x900,1,0,0);assert(d->endpoint(1)->size==64);
-    assert(d->submit(129,1));irq(DWC_BUS_RESET|DWC_IN_IRQ);
-    assert(!d->configured&&!d->endpoint(129)&&!usb.due);
+    request(0x500,1,0,0);request(0x900,1,0,0);assert(d->endpoint(d,1)->size==64);
+    assert(d->submit(d,129,1));irq(DWC_BUS_RESET|DWC_IN_IRQ);
+    assert(!d->configured&&!d->endpoint(d,129)&&!usb.due);
     request(0x500,1,0,0);request(0x900,1,0,0);
     regs[4/4]=4;
     irq(DWC_OTG);assert(usb_device_port()==d&&d->connected&&!d->configured&&events[USB_DEV_DETACH]==4&&!usb_read(4));
     request(0x500,1,0,0);request(0x900,1,0,0);
     UsbPipe old=usb_device_pipe(d,129);
-    assert(old.owner&&d->submit(129,1)&&d->cancel(129));clock_us=usb.due;irq(0);
+    assert(old.owner&&d->submit(d,129,1)&&d->cancel(d,129));clock_us=usb.due;irq(0);
     assert(!usb_pipe_cancel(&old)&&!usb_device_pipe(d,129).owner);
-    assert(!d->submit(1,64)&&!d->connect(1));
+    assert(!d->submit(d,1,64)&&!d->connect(d,1));
     assert(!usb_device_port()&&usb.phase==OFF&&usb_read(DWC_CTL)&DWC_DISCONNECT);
     puts("PASS USB composite, both speeds, alternate settings, multi-packet control, DMA, cancellation and wake");
 }
