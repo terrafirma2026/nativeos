@@ -69,7 +69,7 @@ int main(void){
     assert(active_decoder->describe(&hd)&&hd.uv_offset==1920*1088&&hd.pitch==1920);
     VcsSurface layout;
     assert(mfx_surface(1920,1080,&layout)&&layout.mb_rows==68);
-    assert(mfx_offset(&layout,1919,1088+544-1)==MFX_END-MFX_OUTPUT-1);
+    assert(video_y_offset(layout.pitch,1919,1088+544-1)==MFX_END-MFX_OUTPUT-1);
     vcs_write(0x12034,24);
     uint8_t stream[]={0,0,1,0x67,0x42,0xc0,0x1f,0x95,0x90,0x0a,0x01,0x46,0xc0,
         0,0,1,0x68,0xcb,0x8f,0x20,0,0,1,0x65,0xb8,4,0x0c,0xf1,0x18,0xa0};
@@ -77,7 +77,7 @@ int main(void){
     NativeImage f={.width=640,.height=640};
     assert(active_decoder&&!active_decoder->describe(&f));
     assert(vcs.surface.width==640&&vcs.surface.pitch==640&&vcs.surface.uv==640);
-    assert(mfx_offset(&vcs.surface,639,959)==614399);
+    assert(video_y_offset(vcs.surface.pitch,639,959)==614399);
     uint32_t *cmds=(uint32_t *)(vcs.mem+VCS_RING+24);
     assert(cmds[0]==0x70000003&&cmds[MFX_WORDS-6]==0x71280004);
     assert(cmds[MFX_WORDS-2]==0x4008c&&vcs.mem[MFX_INPUT]==0x65);

@@ -19,33 +19,44 @@ AVX_BLOCK void infer_store(uint8_t *p,__m256i x,__m256i y,const InferLayer *d){
                                                     _mm256_extracti128_si256(q,1)));
 }
 AVX_BLOCK void infer_block(const uint8_t *a,const int8_t *w,int32_t *sum,
-                           unsigned n,const InferLayer *d,uint8_t *restrict out,unsigned count,unsigned rows){
+                           unsigned n,const InferLayer *d,uint8_t *restrict out,unsigned count,
+                           unsigned rows,const InferWindow *window){
     const __m256i one=_mm256_set1_epi16(1);
     __m256i x0=_mm256_load_si256((const __m256i *)sum),y0=_mm256_load_si256((const __m256i *)(sum+8));
     __m256i x1=x0,x2=x0,x3=x0,x4=x0,y1=y0,y2=y0,y3=y0,y4=y0;
-    const uint8_t *end=a+(n&~3u);
-    // Five rows already expose ten independent accumulators. Keep the
-    // inner loop compact and the output metadata live across stores.
-    #pragma GCC unroll 1
-    for(;a!=end;a+=4,w+=64){
-        __m256i l=_mm256_load_si256((const __m256i *)w);
-        __m256i h=_mm256_load_si256((const __m256i *)(w+32));
-        U8_ROW(0,a);
-        if(rows>=4){
-            U8_ROW(1,a+n);U8_ROW(2,a+2*n);U8_ROW(3,a+3*n);
-            if(rows==5)U8_ROW(4,a+4*n);
+    // Each packed weight group feeds one, four or five outputs. Dense
+    // input is one span. A 3x3 filter walks three spans at the input pitch.
+    // All callers specialise the shape at compile time.
+    // A strided group can end with fewer than four windows. All other
+    // multi-row calls always have full rows and columns.
+    unsigned valid=window?count:rows;
+    unsigned pitch=window?window->width*window->channels:0;
+    unsigned step=window?window->sx*window->channels:n;
+    unsigned dx1=valid>1?step:0,dx2=valid>2?2*step:0,dx3=valid>3?3*step:0;
+    for(unsigned j=0;j<(window?3u:1u);j++){
+        const uint8_t *p=a+j*pitch;
+        #pragma GCC unroll 1
+        for(unsigned i=0;i<(n&~3u);i+=4,w+=64){
+            __m256i l=_mm256_load_si256((const __m256i *)w);
+            __m256i h=_mm256_load_si256((const __m256i *)(w+32));
+            U8_ROW(0,p+i);
+            if(rows>=4){
+                U8_ROW(1,p+i+dx1);U8_ROW(2,p+i+dx2);U8_ROW(3,p+i+dx3);
+                if(rows==5)U8_ROW(4,p+i+4*n);
+            }
         }
     }
     if(rows>=4){
         infer_store(out,x0,y0,d);
-        infer_store(out+d->outputs,x1,y1,d);
-        infer_store(out+2*d->outputs,x2,y2,d);
-        infer_store(out+3*d->outputs,x3,y3,d);
+        if(valid>1)infer_store(out+d->outputs,x1,y1,d);
+        if(valid>2)infer_store(out+2*d->outputs,x2,y2,d);
+        if(valid>3)infer_store(out+3*d->outputs,x3,y3,d);
         if(rows==5)infer_store(out+4*d->outputs,x4,y4,d);
     }else{
         if(n&3){
             // The packed weights have a complete last group. Only load
             // the remaining activation bytes, zeroing absent products.
+            a+=n&~3u;
             uint32_t tail=0;
             if(n&2)__builtin_memcpy(&tail,a,2);
             if(n&1)tail|=(uint32_t)a[(n&2)]<<((n&2)*8);
@@ -66,36 +77,31 @@ AVX_BLOCK void infer_block(const uint8_t *a,const int8_t *w,int32_t *sum,
         }
     }
 }
-// Four adjacent windows share weights and bias. Read the three input
-// rows in place. In a short last group duplicate the first valid address
-// for unused lanes and suppress their stores.
+__attribute__((target("avx2"),noinline,aligned(64)))
+static void infer_four(const InferLayer *d,const uint8_t *a,const int8_t *w,
+                       int32_t *sum,unsigned n,uint8_t *restrict out){
+    infer_block(a,w,sum,n,d,out,INFER_COLS,4,NULL);
+}
+// Four adjacent windows share the same bias, weights and output layout.
 __attribute__((target("avx2")))
 static int infer_conv_quad(InferLane *lane,unsigned group,unsigned col){
     const InferBatch *b=lane->batch;
     const InferLayer *d=b->layer;
     const InferWindow *g=d->window;
     unsigned groups=(g->out_width+3)/4,y=group/groups,x=group%groups*4;
-    unsigned left=g->out_width-x,step=g->sx*g->channels,pitch=g->width*g->channels;
-    unsigned dx1=left>1?step:0,dx2=left>2?2*step:0,dx3=left>3?3*step:0;
-    const uint8_t *src=b->src+y*g->sy*pitch+x*step;
-    const int8_t *w=d->weights+col*d->stride;
-    const __m256i one=_mm256_set1_epi16(1);
-    __m256i x0=_mm256_load_si256((const __m256i *)(d->bias+col));
-    __m256i y0=_mm256_load_si256((const __m256i *)(d->bias+col+8));
-    __m256i x1=x0,x2=x0,x3=x0,y1=y0,y2=y0,y3=y0;
-    for(unsigned j=0;j<3;j++){
-        const uint8_t *a=src+j*pitch;
-        for(unsigned i=0;i<3*g->channels;i+=4,w+=64){
-            __m256i l=_mm256_load_si256((const __m256i *)w);
-            __m256i h=_mm256_load_si256((const __m256i *)(w+32));
-            U8_ROW(0,a+i);U8_ROW(1,a+i+dx1);U8_ROW(2,a+i+dx2);U8_ROW(3,a+i+dx3);
-        }
-    }
+    const uint8_t *src=b->src+(y*g->sy*g->width+x*g->sx)*g->channels;
     uint8_t *out=b->dst+(y*g->out_width+x)*d->outputs+col;
-    infer_store(out,x0,y0,d);
-    if(left>1)infer_store(out+d->outputs,x1,y1,d);
-    if(left>2)infer_store(out+2*d->outputs,x2,y2,d);
-    if(left>3)infer_store(out+3*d->outputs,x3,y3,d);
+    const int8_t *w=d->weights+col*d->stride;
+    if(g->channels==1){
+        // 5x5 luma patches need three zero bytes after the last pixel.
+        uint8_t a[4*28];
+        for(unsigned i=0;i<4;i++){
+            uint8_t *row=a+28*i;
+            __builtin_memset(row+24,0,4);
+            for(unsigned j=0;j<5;j++)__builtin_memcpy(row+5*j,src+i*g->sx+j*g->width,5);
+        }
+        infer_four(d,a,w,d->bias+col,28,out);
+    }else infer_block(src,w,d->bias+col,3*g->channels,d,out,g->out_width-x,4,g);
     return ++lane->tile<lane->limit;
 }
 // Eight independent 16-byte dots. Horizontal sums stay within each
@@ -114,7 +120,7 @@ AVX_BLOCK __m256i infer_scores(const uint8_t *a,__m256i w,__m256i bias){
 __attribute__((target("avx2"),noinline,aligned(64)))
 static void infer_five(const InferLayer *d,const uint8_t *a,const int8_t *w,
                        int32_t *sum,unsigned n,uint8_t *restrict out){
-    infer_block(a,w,sum,n,d,out,INFER_COLS,5);
+    infer_block(a,w,sum,n,d,out,INFER_COLS,5,NULL);
 }
 // Each centred byte times a signed byte fits a signed word, even at
 // the extrema. Widen before adding so depthwise needs no pair restriction.
@@ -150,8 +156,8 @@ static void infer_avx2(const InferLayer *d,const uint8_t *a,const int8_t *w,
         __m256i bias=_mm256_set1_epi32(sum[0]);
         infer_store(out,infer_scores(a,weights,bias),infer_scores(a+128,weights,bias),d);
     }else if(d->height==5&&out)infer_five(d,a,w,sum,n,out);
-    else if(d->height==4&&out)infer_block(a,w,sum,n,d,out,count,4);
-    else infer_block(a,w,sum,n,d,out,count,1);
+    else if(d->height==4&&out)infer_four(d,a,w,sum,n,out);
+    else infer_block(a,w,sum,n,d,out,count,1,NULL);
 }
 static inline void infer_select_rows(InferLayer *l,unsigned rows,unsigned lanes){
     if(l->kernel==infer_avx2&&l->outputs==1&&l->inputs==16&&!(rows%16)){

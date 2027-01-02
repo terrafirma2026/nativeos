@@ -43,7 +43,10 @@ static inline int infer_tile(InferLane *lane){
     InferBatch *b=lane->batch;
     if(__atomic_load_n(&b->cancel,__ATOMIC_RELAXED))return 0;
     const InferLayer *l=b->layer;
-    if(l->window)return l->window->run(lane,lane->tile/l->blocks,lane->tile%l->blocks*INFER_COLS);
+    if(l->window){
+        if(l->blocks==1)return l->window->run(lane,lane->tile,0);
+        return l->window->run(lane,lane->tile/l->blocks,lane->tile%l->blocks*INFER_COLS);
+    }
     // A single row group needs no division. Otherwise walk down a
     // short band before changing the packed weight block.
     unsigned row=0,col=lane->tile*INFER_COLS;

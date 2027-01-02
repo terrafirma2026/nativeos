@@ -121,6 +121,9 @@ static void spatial_tests(void){
                       .outputs=32,.output_zero=128,.shift=9};
     spatial_case((NativeShape){19,9,1,125},mono,0);
     spatial_case((NativeShape){19,9,1,125},mono,1);
+    mono.outputs=16;
+    spatial_case((NativeShape){11,5,1,125},mono,0); // one full four-window group
+    spatial_case((NativeShape){13,5,1,125},mono,0); // last window needs the general path
     mono=(NativeLayer){.op=INFER_AVG_POOL,.width=5,.height=5,.stride_x=5,.stride_y=5};
     spatial_case((NativeShape){175,10,1,0},mono,0);
     spatial_case((NativeShape){5,4,117,121},l,1);
@@ -132,6 +135,7 @@ static void spatial_tests(void){
         NativeShape input={3+(4+i%4)*quad.stride_x,9,i<4?16:32,128};
         spatial_case(input,quad,0);
         spatial_case(input,quad,1);
+        spatial_case((NativeShape){3+i%4,3,4*(i+1),128},quad,0);
     }
     l.width=l.height=1;l.outputs=16;
     spatial_case((NativeShape){4,5,32,127},l,0);

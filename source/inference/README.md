@@ -5,7 +5,9 @@
 NativeOS applications linked into the system can use the [public C API](../sdk/inference.h). The engine uses NativeOS pages, worker mailboxes and foreground events. It has no scheduler, device registry or background job of its own. Dynamically loaded programs do not yet have an inference binding.
 
 For variable-size boxes, see the [single-class luma trainer](examples/boxes/README.md).
-The C engine reads the tiled decoder's Y plane directly and returns one peak.
+The mapper and decoder share the [Y-tile layout](../drivers/video/layout.h).
+The mapper prepares byte offsets once and reads luma directly. Only colour
+output from NV12 needs a chroma row table (four bytes per output row).
 
 For NV12 input followed by a complete 4 × 4 luma average with stride 4
 and at least one more layer, the frame path samples directly into the
@@ -14,10 +16,11 @@ table before averaging. At 640 × 640 this skips a 400 KiB write and read
 and one worker dispatch. The scratch banks remain available for ordinary
 tensor submissions. Other image layouts keep the separate mapping pass.
 
-On AVX2, complete 3 × 3 convolutions with safe weight pairs, 4–32 input
-channels in multiples of four and full 16-channel output blocks share one
-weight load across up to four adjacent windows. Each row is read in place.
-Short groups discard inactive lanes without reading beyond the image.
+Dense layers and four-window convolutions share the [AVX2 dot product](avx2.h).
+For complete windows with safe weight pairs and full 16-channel output blocks,
+5 × 5 luma filters pack four windows when the output width divides evenly by
+four. The 3 × 3 path reads rows in place for 4–32 input channels in multiples
+of four. Short groups discard inactive lanes without reading beyond the image.
 See the [Dell replay measurements](ROADMAP.md#hd-530-replay-with-the-seven-layer-box-model).
 
 ## Quantised arithmetic

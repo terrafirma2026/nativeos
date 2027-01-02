@@ -87,8 +87,8 @@ static int infer_begin(NativeInference *p,unsigned first,const uint8_t *src,
 // Called by the completion of a bound image. The engine has retired all
 // image workers before handing their destination to the next layer.
 static inline int infer_mapped(NativeInference *p,const NativeInference *image,NativeInferred done){
-    unsigned first=image->layers->window->run==image_pool4;
-    return infer_begin(p,first,image->out,p->out,done,NULL);
+    const InferImage *g=(const InferImage *)image->layers->window;
+    return infer_begin(p,g->pooled,image->out,p->out,done,NULL);
 }
 int native_infer_submit(NativeInference *p,const uint8_t *src,size_t n,
                         uint8_t *dst,size_t m,NativeInferred done,void *ctx){

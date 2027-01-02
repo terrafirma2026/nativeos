@@ -39,7 +39,7 @@ static const char *media_save_file(const char *path,Report *r,int remote_io){
     for(unsigned j=0;j<s.height*3/2;j++){
         unsigned y=j<s.height?j:j-s.height+s.uv;
         for(unsigned i=0;i<s.width;i+=16)
-            __builtin_memcpy(dst+j*s.width+i,src+mfx_offset(&s,i,y),16);
+            __builtin_memcpy(dst+j*s.width+i,src+video_y_offset(s.pitch,i,y),16);
     }
     int rc=ws_create_blob(remote_io,path,dst,bytes);
     native_release(dst);

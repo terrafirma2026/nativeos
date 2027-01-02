@@ -1,5 +1,6 @@
 #pragma once
 #include "../../video/avc.h"
+#include "../../video/layout.h"
 // Skylake PRM vol 8 (AVC decoder) and vol 2a (MFX/MFD commands).
 // All frame addresses are offsets in the private GGTT span.
 // Reserve the first 32 KiB for ring, status and completion storage.
@@ -66,8 +67,4 @@ static unsigned mfx_frame(uint32_t *cmd,unsigned base,const AvcPicture *a,VcsSur
     p[1]=a->length;
     p[4]=((a->header_bits>>3)<<16)|0x88|(a->header_bits&7);
     return next-cmd;
-}
-// Legacy Y tile: eight 16-byte columns, each 32 scanlines high.
-static unsigned mfx_offset(const VcsSurface *s,unsigned x,unsigned y){
-    return (y&~31u)*s->pitch+(x>>4)*512+(y&31)*16+(x&15);
 }
