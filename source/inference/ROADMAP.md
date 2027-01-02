@@ -10,7 +10,7 @@
 | 6. Image input | RGB/BGR and NV12 byte comparisons, padded rows, odd crops, worker cancellation, QEMU, i686 and ARM64 foreground tests. |
 | 7. [Trained example](examples/README.md) | Dell NV12 frame, all 15,376 scores matched NumPy. Single-scale example only. |
 | 8. HD 530 H.264 decode | Pending hardware proof. |
-| 9. Ethernet frames | Pending transport test. |
+| 9. Ethernet frames | Raw NV12 passed on the Dell. Compressed input is pending. |
 | 10. End-to-end latency | Pending encoded video input and measured decode. |
 
 ## Dell frame test
@@ -26,3 +26,11 @@ then 0.923 ms after grouping unpadded luma pooling and copying whole filter
 rows. Mapping took 0.112 ms. Times include dispatch through peak search,
 excluding file I/O, transport and decoding. These are batch means, not tails.
 The [scalar dense timing issue](README.md#open-performance-issue-on-the-dell) remains open.
+## Ethernet check
+
+A Windows PC replayed the same held-out NV12 fixture at 60 Hz via UDP.
+NativeOS assembled and processed 3,600 of 3,600 frames in a one-minute run.
+The counters recorded no incomplete frames, sequence gaps or worker rejections.
+Mean time from dispatch to peak was 0.930 ms. The final 15,376 bytes matched
+the reference. This measures raw input and a repeated scene. It excludes source
+capture, encode, packet transit and hardware decode.

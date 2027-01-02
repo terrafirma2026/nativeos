@@ -41,3 +41,19 @@ box is in model pixels. A peak is returned even below the threshold.
 mapping, inference, completion events and peak search. Divide by the
 reported tick frequency and frame count to obtain mean seconds per frame.
 Disk reads, Ethernet and decoding are excluded.
+## Live input over a private wired link
+
+With the model loaded, run `model listen 709 640 640 192.168.1.164` using the
+sender's IPv4 address. On that computer run
+`python send.py 192.168.1.223 frame.nv12 --count 3600` using the receiver's
+address. The sender loops the input at EOF. Use `model result` for counters and
+`model stop` to unbind, then save the final grid or close the session.
+
+This is an opt-in, unauthenticated test stream. Both UDP ports are 5600.
+A lease loss stops the stream. Restart the listener for a new sequence.
+Datagrams start with ASCII NVF1 and three big-endian 32-bit integers for
+sequence, total bytes and zero-based chunk index. Chunks carry 1,400 bytes
+except the last. The receiver accepts only the configured frame size up to
+16 MiB. It tolerates reordered chunks within one frame and discards unfinished
+frames on a newer sequence. There is no retransmission. Two slots separate
+assembly from consumption. Only complete frames reach the foreground.

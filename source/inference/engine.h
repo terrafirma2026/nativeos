@@ -15,6 +15,7 @@ struct NativeInference {
     InferLayer layers[];
 };
 static NativeInference *infer_active;
+static void (*infer_pending)(void); // Foreground handoff from a frame producer.
 
 static inline uint8_t infer_quantise(const InferLayer *l,int32_t v){
     int32_t q=(v>>l->shift)+(l->shift?((v>>(l->shift-1))&1):0);
@@ -100,12 +101,18 @@ int native_infer_release(NativeInference *p){
 
 static inline int infer_ready(void){
     NativeInference *p=infer_active;
-    return p&&(!p->workers||!__atomic_load_n(&p->batch.remaining,__ATOMIC_ACQUIRE));
+    return p?(!p->workers||!__atomic_load_n(&p->batch.remaining,__ATOMIC_ACQUIRE)):infer_pending!=NULL;
 }
 // Called once per eligible foreground turn. A callback may free the model
 // or immediately submit another input, so never touch p after delivery.
 static void infer_turn(void){
     NativeInference *p=infer_active;
+    if(!p){
+        void (*start)(void)=infer_pending;
+        infer_pending=NULL;
+        if(start)start();
+        return;
+    }
     if(!p->workers&&infer_tile(p->lane))return;
     int status=p->batch.cancel?INFER_CANCELLED:INFER_OK;
     if(status==INFER_OK&&++p->index<p->count){

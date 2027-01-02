@@ -8,6 +8,10 @@ static NativeInference *model_plan;
 static NativeModelInfo model_info;
 static int model_state;
 #include "frame.h"
+#include "stream.h"
+#if defined(INFER_X64) && defined(NATIVE_INT8)
+#include "../../drivers/gpu/intel/video.h"
+#endif
 static void model_done(void *ctx,int status){
     (void)ctx;
     model_state=status;
@@ -36,11 +40,18 @@ static void model_shape(Report *r,NativeShape s){
 }
 static const char *model_action(const char *args,Report *r,int remote_io){
     NativeInference *p=model_plan;
+#if defined(INFER_X64) && defined(NATIVE_INT8)
+    if(same_text(args,"media")){skl_media_info(r);return NULL;}
+#endif
     if(!*args||same_text(args,"result")){
         if(!p)return "No model loaded. Use model load [mask] /path";
         SAY("Layers ");DEC(model_info.layers);SAY(" | workers ");DEC(p->workers);ENDL();
         SAY("Input ");model_shape(r,model_info.input);
         SAY(" | output ");model_shape(r,model_info.output);ENDL();
+#ifdef NATIVE_NETWORK_HOST
+        stream_report(r);
+        if(feed.rx.data)ENDL();
+#endif
         if(model_state==MODEL_RUNNING)SAY("Running");
         else if(model_state==INFER_OK){
             SAY("Output bytes ");DEC(p->output_bytes);SAY(" |");
@@ -52,6 +63,12 @@ static const char *model_action(const char *args,Report *r,int remote_io){
         else SAY("Ready");
         return NULL;
     }
+#ifdef NATIVE_NETWORK_HOST
+    if(same_text(args,"stop")){
+        stream_stop();SAY("Stopped accepting frames");return NULL;
+    }
+    if(feed.running)return "Use model stop before changing the session";
+#endif
     if(same_text(args,"cancel")&&model_state==MODEL_RUNNING){
         native_infer_cancel(vision.image);
         native_infer_cancel(p);SAY("Cancellation requested");return NULL;
@@ -68,13 +85,21 @@ static const char *model_action(const char *args,Report *r,int remote_io){
         model_plan=NULL;SAY("Model closed");return NULL;
     }
     if(!p)return "Load a model first";
+#ifdef NATIVE_NETWORK_HOST
+    if(begins(args,"listen ")){
+        const char *error=stream_open(args+7);
+        if(!error)SAY("Receiving UDP 5600");
+        return error;
+    }
+#endif
     if(begins(args,"frame ")){
         const char *error=frame_file(args+6,remote_io);
         if(!error)SAY("Started. Use model result");
         return error;
     }
     if(same_text(args,"bench")){
-        if(!vision.image)return "Load a frame first";
+        if(!vision.image||!vision.completed)return "Load a frame first";
+        stream_release();
         if(frame_start())return "Frame workers busy";
         vision.elapsed=vision.conversion=vision.completed=0;
         vision.repeats=101;model_state=MODEL_RUNNING;

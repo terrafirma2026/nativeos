@@ -1,4 +1,5 @@
 #pragma once
+#define NATIVE_NETWORK_HOST 1
 #include <stdint.h>
 #include "../dev/tiny/include/native.h"
 #include "../dev/tiny/include/network.h"
@@ -11,6 +12,8 @@ typedef struct {
     void (*resolved)(unsigned hop);
     unsigned pending,subscribed,paused,mask;
     unsigned (*connections)(void);
+    // Independent of window lifetime. A null callback closes the binding.
+    int (*subscribe)(uint32_t peer,unsigned port,void (*rx)(const uint8_t *,unsigned));
     unsigned udp,listeners;
     unsigned long long rx,tx;
 } NetworkHost;

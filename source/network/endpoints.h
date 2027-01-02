@@ -228,7 +228,40 @@ static int net_send(int id,const void *src,unsigned size,unsigned ip,unsigned po
     pbuf_free(p);
     return err?-1:(int)size;
 }
+// One service datagram stream. lwIP filters the peer and verifies UDP.
+// Never retain a packet beyond this callback or invoke an app here.
+static struct udp_pcb *service_udp;
+static void (*service_rx)(const uint8_t *,unsigned);
+static void service_packet(void *arg,struct udp_pcb *pcb,struct pbuf *p,
+                           const ip_addr_t *src,u16_t port){
+    (void)arg;(void)pcb;(void)src;(void)port;
+    if(p->len==p->tot_len)service_rx(p->payload,p->len);
+    else{
+        uint8_t tmp[1472];
+        if(p->tot_len<=sizeof tmp&&pbuf_copy_partial(p,tmp,p->tot_len,0)==p->tot_len)
+            service_rx(tmp,p->tot_len);
+    }
+    pbuf_free(p);
+}
+static int subscribe_udp(uint32_t peer,unsigned port,void (*rx)(const uint8_t *,unsigned)){
+    if(!rx){
+        if(service_udp){udp_remove(service_udp);net_host.udp--;}
+        service_udp=NULL;service_rx=NULL;
+        return 1;
+    }
+    if(service_udp||!peer||port<1024||port>65535||net_host.udp>=4)return 0;
+    ip_addr_t ip={.addr=lwip_htonl(peer)};
+    struct udp_pcb *u=udp_new();
+    if(!u)return 0;
+    if(udp_bind(u,IP_ADDR_ANY,port)!=ERR_OK||udp_connect(u,&ip,port)!=ERR_OK){
+        udp_remove(u);return 0;
+    }
+    service_udp=u;service_rx=rx;net_host.udp++;
+    udp_recv(u,service_packet,NULL);
+    return 1;
+}
 static int bound_port(unsigned proto,unsigned port){
+    if(proto==17&&service_udp&&service_udp->local_port==port)return 1;
     for(unsigned m=used;m;m&=m-1){
         Endpoint *e=endpoints+__builtin_ctz(m);
         if(proto==17){
@@ -257,12 +290,16 @@ static unsigned connections(void){
     return count;
 }
 static void endpoints_start(void){
-    net_host.connections=connections;
+    net_host.connections=connections;net_host.subscribe=subscribe_udp;
     net_host.api=&socket_api;net_host.release=release_endpoints;
     net_host.bound=bound_port;net_host.resolved=neighbor_ready;
     net_host.pending=net_host.subscribed;
 }
 static void endpoints_stop(void){
+    void (*rx)(const uint8_t *,unsigned)=service_rx;
+    subscribe_udp(0,0,NULL);
+    net_host.subscribe=NULL;
+    if(rx)rx(NULL,0);
     release_endpoints();
     net_host.connections=NULL;
     net_host.api=NULL;net_host.release=NULL;

@@ -4,13 +4,15 @@
 static struct {
     NativeInference *image;
     uint8_t *data;
-    uint64_t started,mapped,elapsed,conversion;
+    uint64_t started,mapped,elapsed,conversion,last;
     NativeBox peak;
     unsigned repeats,completed;
     int detected;
 } vision;
 
+static void stream_release(void);
 static void frame_close(void){
+    stream_release();
     if(vision.image)native_infer_release(vision.image);
     if(vision.data)native_release(vision.data);
     __builtin_memset(&vision,0,sizeof vision);
@@ -22,7 +24,9 @@ static void frame_done(void *ctx,int status){
         vision.detected=!native_infer_peak(model_plan,&model_info,model_plan->out,
                                            model_plan->output_bytes,&vision.peak);
         vision.conversion+=vision.mapped-vision.started;
-        vision.elapsed+=ticks()-vision.started;
+        uint64_t now=ticks();
+        vision.elapsed+=now-vision.started;
+        vision.last=now;
         if(++vision.completed<vision.repeats){
             status=frame_start();
             if(!status)return;
@@ -89,7 +93,7 @@ static const char *frame_file(const char *args,int remote_io){
     return NULL;
 }
 static void frame_report(Report *r){
-    if(!vision.completed)return;
+    if(!vision.completed||model_state==MODEL_RUNNING)return;
     ENDL();
     if(vision.detected){
         NativeBox b=vision.peak;
