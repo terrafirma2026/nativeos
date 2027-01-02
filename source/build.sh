@@ -33,7 +33,7 @@ if [[ ${NATIVE_TINYCC:-1} == 1 ]]; then
     profile+=(-DNATIVE_TINYCC=1)
 fi
 bash network/https/build.sh "$D" "${crypto[@]}"
-bash network/build.sh "$D" "${profile[@]}"
+bash network/build.sh "$D" "${profile[@]}" "${bench[@]}"
 freestanding=(-mno-red-zone -fpic -ffreestanding)
 source drivers/build.sh
 build_drivers x86_64 "$D/drivers64" "${profile[@]}" "${freestanding[@]}" -O2

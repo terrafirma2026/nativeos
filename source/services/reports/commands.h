@@ -54,6 +54,8 @@ unsigned lab_board_command(const char *s,size_t n,int local){
         {91,0,"int8 log 1"},{92,0,"int8 log 2"},{93,0,"int8 log 3"},
         {94,0,"int8 compare"},{95,0,"int8 compare 1"},
         {96,0,"int8 s8 soak"},{97,0,"int8 u8 soak"},
+        {98,0,"infer"},{99,0,"infer scalar"},{100,0,"infer result"},
+        {101,0,"infer trace"},
 #endif
 #ifdef NATIVE_TRACE
         {79,0,"trace start"},

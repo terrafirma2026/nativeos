@@ -11,16 +11,26 @@ struct NativeInference {
     uint8_t *scratch[2],*out;
     NativeInferred complete;
     void *context;
-    uint64_t workers;
-    unsigned rows,count,index;
+    unsigned workers,rows,count,index;
     InferLayer layers[];
 };
 static NativeInference *infer_active;
 
-static void infer_scalar(const uint8_t *a,const int8_t *w,int32_t *sum,unsigned n){
+static void infer_scalar(const InferLayer *l,const uint8_t *a,const int8_t *w,
+                         int32_t *sum,unsigned n,uint8_t *out,unsigned count){
+    for(;n>=4;n-=4,w+=64,a+=4){
+        for(unsigned j=0;j<INFER_COLS;j++){
+            const int8_t *b=w+j*4;
+            sum[j]+=a[0]*b[0]+a[1]*b[1]+a[2]*b[2]+a[3]*b[3];
+        }
+    }
     for(unsigned i=0;i<n;i++){
-        for(unsigned j=0;j<INFER_COLS;j++)sum[j]+=a[i]*w[j*4+(i&3)];
-        if((i&3)==3)w+=4*INFER_COLS;
+        for(unsigned j=0;j<INFER_COLS;j++)sum[j]+=a[i]*w[j*4+i];
+    }
+    if(out)for(unsigned j=0;j<count;j++){
+        int32_t v=sum[j];
+        int32_t q=(v>>l->shift)+(l->shift?((v>>(l->shift-1))&1):0);
+        out[j]=q < -l->output_zero?0:q > 255-l->output_zero?255:q+l->output_zero;
     }
 }
 #ifdef INFER_X64
@@ -29,12 +39,18 @@ static void infer_scalar(const uint8_t *a,const int8_t *w,int32_t *sum,unsigned 
 #include "workers.h"
 #endif
 
+// One calculation for admission and placement. Zero signals overflow.
+static uint64_t infer_layout(const NativeDense *d,unsigned *stride,unsigned *columns){
+    *stride=(d->inputs+3)&~3u;
+    *columns=(d->outputs+15)&~15u;
+    if(!*stride||!*columns)return 0;
+    return (uint64_t)*columns*(*stride+sizeof(int32_t));
+}
 static int infer_pack(InferLayer *l,const NativeDense *d,int fast){
-    unsigned stride=(d->inputs+3)&~3u;
     for(unsigned j=0;j<d->outputs;j++){
         int64_t bias=d->bias?d->bias[j]:0,negative=0,positive=0;
         const int8_t *w=d->weights+(size_t)j*d->inputs;
-        int8_t *dst=l->weights+(size_t)(j&~15u)*stride+4*(j&15);
+        int8_t *dst=l->weights+(j&~15u)*l->stride+4*(j&15);
         for(unsigned k=0;k<d->inputs;k++){
             int x=w[k];
             dst[(k/4)*64+k%4]=x;
@@ -69,8 +85,8 @@ NativeInference *native_infer_prepare(const NativeDense *layers,unsigned count,
 #else
     if(workers)return NULL;
 #endif
-    uint64_t head=sizeof(NativeInference)+(uint64_t)count*sizeof(InferLayer);
-    uint64_t total=((head+63)&~63ull)+lanes*sizeof(InferLane);
+    uint64_t head=(sizeof(NativeInference)+(uint64_t)count*sizeof(InferLayer)+63)&~63ull;
+    uint64_t total=head+lanes*sizeof(InferLane);
     uint64_t bank[2]={0,0};
     if(total>UINT32_MAX)return NULL;
     for(unsigned i=0;i<count;i++){
@@ -79,29 +95,31 @@ NativeInference *native_infer_prepare(const NativeDense *layers,unsigned count,
            (i&&(layers[i-1].outputs!=d->inputs||layers[i-1].output_zero!=d->input_zero)))
             return NULL;
         uint64_t in=(uint64_t)rows*d->inputs,out=(uint64_t)rows*d->outputs;
-        if(in>UINT32_MAX||out>UINT32_MAX||d->inputs>UINT32_MAX-3||
-           d->outputs>UINT32_MAX-15)return NULL;
-        uint64_t stride=(d->inputs+3)&~3u,columns=(d->outputs+15)&~15u;
-        if(stride*columns>UINT32_MAX)return NULL;
-        total+=columns*(stride+sizeof(int32_t));
-        if(total>UINT32_MAX)return NULL;
+        unsigned stride,columns;
+        uint64_t bytes=infer_layout(d,&stride,&columns);
+        if(!bytes||bytes>UINT32_MAX-total||in>UINT32_MAX||out>UINT32_MAX)return NULL;
+        total+=bytes;
         if(i+1<count&&out>bank[i&1])bank[i&1]=out;
     }
     total+=bank[0]+bank[1];
     if(total>UINT32_MAX-4095)return NULL;
     NativeInference *p=native_pages((unsigned)(total+4095)/4096);
     if(!p)return NULL;
-    *p=(NativeInference){.rows=rows,.workers=workers,.count=count};
-    p->lane=(InferLane *)((uint8_t *)p+((head+63)&~63ull));
+    *p=(NativeInference){.rows=rows,.workers=workers?lanes:0,.count=count};
+    p->lane=(InferLane *)((uint8_t *)p+head);
+#ifdef INFER_X64
+    for(unsigned i=0;workers;workers&=workers-1)
+        p->lane[i++].worker=__builtin_ctzll(workers);
+#endif
     uint8_t *next=(uint8_t *)(p->lane+lanes);
     for(unsigned i=0;i<count;i++){
         const NativeDense *d=layers+i;
-        unsigned columns=(d->outputs+15)&~15u,stride=(d->inputs+3)&~3u;
+        unsigned stride,columns;
+        unsigned bytes=infer_layout(d,&stride,&columns);
         InferLayer *l=p->layers+i;
         *l=(InferLayer){.bias=(int32_t *)next,.inputs=d->inputs,.outputs=d->outputs,
-            .blocks=columns/INFER_COLS,.shift=d->shift,.output_zero=d->output_zero};
+            .height=1,.stride=stride,.blocks=columns/INFER_COLS,.shift=d->shift,.output_zero=d->output_zero};
         l->weights=(int8_t *)(l->bias+columns);
-        unsigned bytes=columns*(stride+sizeof(int32_t));
         // Full blocks are overwritten. Only the last partial output
         // block needs zeros. Both kernels read exactly the input width.
         if(columns!=d->outputs){
@@ -110,6 +128,10 @@ NativeInference *native_infer_prepare(const NativeDense *layers,unsigned count,
             __builtin_memset(l->weights+first*stride,0,INFER_COLS*stride);
         }
         if(!infer_pack(l,d,fast&&!scalar)){native_release(p);return NULL;}
+        l->tiles=l->blocks*rows;
+#ifdef INFER_X64
+        infer_select_rows(l,rows,lanes);
+#endif
         next+=bytes;
     }
     p->scratch[0]=next;
@@ -121,17 +143,25 @@ static int infer_start(NativeInference *p,const uint8_t *src){
     InferBatch *b=&p->batch;
     unsigned i=p->index;
     b->layer=p->layers+i;
-    b->tiles=b->layer->blocks*p->rows;
     b->src=src;
     b->dst=i+1==p->count?p->out:p->scratch[i&1];
-    b->lanes=1;
+    b->lanes=p->workers?p->workers:1;
+    if(b->lanes>b->layer->tiles)b->lanes=b->layer->tiles;
 #ifdef INFER_X64
     if(p->workers&&!infer_reserve(p))return 0;
 #endif
     b->remaining=b->lanes;
+    // Adjacent tiles share output cache lines. Give each worker a single
+    // contiguous range, with any extra tiles spread across the first lanes.
+    unsigned tiles=b->layer->tiles,span=tiles/b->lanes,extra=tiles%b->lanes,first=0;
     for(unsigned j=0;j<b->lanes;j++){
         InferLane *lane=p->lane+j;
-        lane->batch=b;lane->tile=j;lane->k=0;
+        lane->batch=b;lane->tile=first;lane->k=0;
+        first+=span+(j<extra);
+        lane->limit=first;
+#ifdef NATIVE_INT8
+        lane->started=0;
+#endif
     }
 #ifdef INFER_X64
     if(p->workers)infer_publish(p);

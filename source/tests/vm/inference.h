@@ -29,4 +29,18 @@ static void vm_inference(void){
             if(output[i]!=(165*(i+1)+2)/4)stop("VM inference output");
     }
     if(native_infer_release(p))stop("VM inference release");
+#ifdef NATIVE_INT8
+    uint8_t report[64];
+    if(lab_board(98,report,sizeof report)<=0)stop("VM inference report");
+    uint64_t until=ticks()+15*hz;
+    while(infer_test.model){
+        if(!tick_before(ticks(),until))stop("VM inference report timeout");
+        engine_dispatch();
+        if(infer_test.model)engine_wait(until,0);
+    }
+    if(infer_test.status||infer_test.run!=INFER_WARM+INFER_RUNS)stop("VM inference report output");
+    if(!infer_test.peak.sample||lab_board(101,report,sizeof report)<=0)stop("VM inference trace");
+    for(unsigned i=0;i<3;i++)
+        if(infer_test.peak.end[i]<=infer_test.peak.start[i])stop("VM inference worker interval");
+#endif
 }

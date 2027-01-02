@@ -18,6 +18,7 @@ int ws_remote_active(void);
 void ws_remote_end(void);
 
 #include "ssh.h"
+#include "clear.h"
 #include "channel.h"
 
 static err_t accept_peer(void *ctx,struct tcp_pcb *pcb,err_t err){
@@ -35,7 +36,14 @@ static err_t accept_peer(void *ctx,struct tcp_pcb *pcb,err_t err){
     tcp_abort(pcb);
     return ERR_ABRT;
 }
+#ifdef NATIVE_INT8
+#include "../../core/timers/ordered.h"
+uint64_t peer_release_start,peer_clear_start,peer_clear_end;
+#endif
 static void release_peer(Peer *p){
+#ifdef NATIVE_INT8
+    peer_release_start=ordered_time();
+#endif
 #ifndef NATIVE_ARM64
     unsigned power=p->power;
 #endif
@@ -49,7 +57,13 @@ static void release_peer(Peer *p){
             if(q->local_port==2222&&q->state==SYN_RCVD)break;
     }
     lab_keep_path(q?lwip_ntohl(q->remote_ip.addr):0,q?q->remote_port:0);
-    sodium_memzero(p,sizeof *p);
+#ifdef NATIVE_INT8
+    peer_clear_start=ordered_time();
+#endif
+    ssh_clear(p,sizeof *p);
+#ifdef NATIVE_INT8
+    peer_clear_end=ordered_time();
+#endif
 #ifndef NATIVE_ARM64
     if(power==1)lab_reboot();
     if(power==2)lab_poweroff();
@@ -122,7 +136,7 @@ static void ssh_stop(void){
         if(p->command)console_cancel(&p->cmd);
         detach(&p->stream,1);
     }
-    sodium_memzero(server,sizeof *server);
+    ssh_clear(server,sizeof *server);
     server=NULL;
 }
 

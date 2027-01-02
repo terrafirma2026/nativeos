@@ -51,8 +51,7 @@ static uint8_t reference(const uint8_t *x,const NativeDense *d,unsigned j){
     v+=d->output_zero;
     return v<0?0:v>255?255:(uint8_t)v;
 }
-static void compare(unsigned k,unsigned n,unsigned shift,int unsafe){
-    const unsigned rows=3;
+static void compare_rows(unsigned k,unsigned n,unsigned shift,int unsafe,unsigned rows){
     uint8_t *a=malloc(k*rows),*out=malloc(n*rows);
     int8_t *w=malloc(k*n);
     int32_t *bias=malloc(n*sizeof *bias);
@@ -66,10 +65,12 @@ static void compare(unsigned k,unsigned n,unsigned shift,int unsafe){
         assert(p&&allocations==1);
         int fast=mode&&!unsafe&&boot_simd.verified;
         assert(p->layers->kernel==(fast?infer_avx2:infer_scalar));
+        if(fast&&mode==2&&rows==120&&n==96&&k==256)
+            assert(p->layers->height==5&&p->layers->band_shift==3);
         for(unsigned j=0;j<n;j+=16){
             _Alignas(64) int32_t sums[16];
             memcpy(sums,p->layers->bias+j,sizeof sums);
-            p->layers->kernel(a,p->layers->weights+j*((k+3)&~3u),sums,k);
+            p->layers->kernel(p->layers,a,p->layers->weights+j*((k+3)&~3u),sums,k,NULL,0);
             for(unsigned i=0;i<16&&j+i<n;i++)assert(sums[i]==dot(a,&d,j+i));
         }
         memset(out,0xa5,n*rows);
@@ -82,6 +83,33 @@ static void compare(unsigned k,unsigned n,unsigned shift,int unsafe){
         assert(native_infer_release(p)==INFER_OK&&!allocations);
     }
     free(a);free(w);free(bias);free(out);
+}
+static void compare(unsigned k,unsigned n,unsigned shift,int unsafe){
+    compare_rows(k,n,shift,unsafe,n%16==0?12:3);
+}
+static void boundaries(void){
+    uint8_t input[64]={0},out[64*16];
+    int8_t weights[16]={0};
+    NativeDense d={1,16,weights,NULL,0,0,0};
+    NativeInference *p=native_infer_prepare(&d,1,64,14,0);
+    assert(p&&!native_infer_submit(p,input,sizeof input,out,sizeof out,done,&received));
+    assert(p->lane[0].limit==22&&p->lane[1].tile==22&&
+           p->lane[1].limit==43&&p->lane[2].tile==43&&p->lane[2].limit==64);
+    uint8_t *page=(uint8_t *)pages[0];
+    TimerQueue *q=&((WorkerPrivate *)(page+JOB_PRIVATE))->queue;
+    NativeTimer t={0};
+    assert(queue_set(q,0,1000000000,&t));
+    assert(worker_step(page)&&p->lane[0].tile==1);
+    assert(queue_cancel(q,&t));
+    pages[0][AP_SPEED/4]++;
+    assert(worker_step(page)&&p->lane[0].tile==2);
+    pages[0][AP_SPEED/4]--;
+    assert(worker_step(page)&&p->lane[0].tile>3);
+    unsigned tile=p->lane[0].tile;
+    native_infer_cancel(p);
+    drain(INFER_CANCELLED);
+    assert(p->lane[0].tile==tile);
+    assert(!native_infer_release(p));
 }
 static void chain(void){
     int8_t w[]={1,0,0,1},v[]={1,-1};
@@ -120,12 +148,21 @@ int main(void){
     unsigned widths[]={1,2,3,4,5,15,16,17,31,33,256,1023,1024,1025,2051};
     for(unsigned i=0;i<sizeof widths/sizeof *widths;i++)
         for(unsigned n=1;n<=35;n++)compare(widths[i],n,(i+n)%16,0);
+    for(unsigned shift=0;shift<32;shift++){
+        compare(256,96,shift,0);
+        compare_rows(256,96,shift,0,120);
+    }
+    compare_rows(128,64,9,0,48);
+    compare_rows(256,80,9,0,60);
+    compare_rows(252,80,0,0,25);
+    compare_rows(4,16,31,0,20);
     compare(37,31,31,1);
     compare(1027,19,10,1);
+    boundaries();
     chain();
     boot_simd.verified=0;
     ((Simd *)(pages[1]+JOB_SIMD/4))->verified=0;
     compare(65,48,9,0); // One worker without AVX2 forces a shared scalar path.
-    printf("PASS inference (%s), 528 cases, INT32 and U8, workers, cancellation and reuse\n",
+    printf("PASS inference (%s), 596 cases, INT32 and U8, workers, cancellation and reuse\n",
            __builtin_cpu_supports("avx2")?"scalar + AVX2":"scalar");
 }

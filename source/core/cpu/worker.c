@@ -97,11 +97,22 @@ static int worker_timers(uint8_t *page,WorkerPrivate *local,uint64_t now){
     // The AP may park only after the last local deadline leaves the queue.
     return q->head!=NULL;
 }
+// Readers accept snapshots only between even, matching sequence numbers.
+static inline unsigned worker_begin(Worker *w){
+    unsigned odd=w->seq+1;
+    __atomic_store_n(&w->seq,odd,__ATOMIC_RELAXED);
+    __asm__ volatile("":::"memory");
+    return odd;
+}
+static inline void worker_end(Worker *w,unsigned odd){
+    __atomic_store_n(&w->seq,odd+1,__ATOMIC_RELEASE);
+}
 unsigned worker_step(uint8_t *page){
     Worker *w=(Worker *)(page+JOB_REPLY);
     WorkerPrivate *local=(WorkerPrivate *)(page+JOB_PRIVATE);
     // Service only a changed mailbox or local IRQ, never scan DMA rings.
-    if(owner_turn(page,&local->queue,ordered_time)&&!local->queue.head&&local->alarm)
+    int serviced=owner_turn(page,&local->queue,ordered_time);
+    if(serviced&&!local->queue.head&&local->alarm)
         worker_arm(page,local,ordered_time());
     uint32_t cmd=__atomic_load_n((uint32_t *)(page+JOB_REQUEST),__ATOMIC_ACQUIRE);
     if(cmd==w->ack&&!w->active)
@@ -111,13 +122,28 @@ unsigned worker_step(uint8_t *page){
     if(__builtin_expect((cmd&255)==JOB_INFER,0)){
         InferLane *lane=*(InferLane **)(page+AP_INFER);
         uint64_t start=ordered_time();
-        int more=infer_tile(lane);
-        unsigned seq=w->seq;
-        __atomic_store_n(&w->seq,seq+1,__ATOMIC_RELAXED);
-        __asm__ volatile("":::"memory");
-        w->busy+=ordered_time()-start;
+#ifdef NATIVE_INT8
+        if(!lane->started)lane->started=start;
+#endif
+        // Keep adjacent tiles local while the mailbox and timers are quiet.
+        // Yield at every tile boundary if another owner needs the core.
+        volatile uint32_t *ap=(volatile uint32_t *)page;
+        int more;
+        unsigned budget=serviced||local->queue.head?1:8;
+        do {
+            more=infer_tile(lane);
+        }while(more&&--budget&&
+               ap[AP_QUEUE_REQ/4]==ap[AP_QUEUE_ACK/4]&&
+               ap[AP_QUEUE_IRQ/4]==ap[AP_QUEUE_SEEN/4]&&
+               ap[AP_SPEED/4]==ap[AP_ACK/4]);
+        uint64_t end=ordered_time();
+#ifdef NATIVE_INT8
+        if(!more)lane->finished=end;
+#endif
+        unsigned odd=worker_begin(w);
+        w->busy+=end-start;
         if(!more)w->ack=cmd;
-        __atomic_store_n(&w->seq,seq+2,__ATOMIC_RELEASE);
+        worker_end(w,odd);
         if(!more)__atomic_sub_fetch(&lane->batch->remaining,1,__ATOMIC_ACQ_REL);
         int pending=local->queue.head&&worker_timers(page,local,ordered_time());
         return more||pending;
@@ -174,12 +200,9 @@ unsigned worker_step(uint8_t *page){
         }
     }else if(local->queue.head)pending=worker_timers(page,local,ordered_time());
     unsigned running=w->active;
-    unsigned seq=dest->seq;
-    __atomic_store_n(&dest->seq,seq+1,__ATOMIC_RELAXED);
-    __asm__ volatile("":::"memory");
     // Keep the odd sequence visible until every result is published.
-    w->seq=seq+1;
+    w->seq=worker_begin(dest);
     *dest=*w;
-    __atomic_store_n(&dest->seq,seq+2,__ATOMIC_RELEASE);
+    worker_end(dest,w->seq);
     return running||pending;
 }

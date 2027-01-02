@@ -52,7 +52,8 @@ int start_model(void) {
 - Prepare once from the foreground. Preparation is synchronous and scales with weight count. It validates shapes and INT32 bounds, folds input offsets into the bias and packs weights. The caller may then discard the source arrays.
 - The worker mask uses logical CPU numbers. Zero runs bounded foreground tiles on all architectures. On x86-64, bits 1 through 63 select online workers. For example, `0x0e` selects cores 1–3. Core 0 retains foreground work. The engine never silently reassigns a requested core.
 - Submit one request at a time across the engine. Keep input, output and callback context alive until completion. Input and output must be disjoint. A rejected submission produces no callback. A worker becoming busy between layers reports `INFER_BUSY` through the callback. Only consume output on `INFER_OK`.
-- A tile covers at most 16 outputs and 1,024 input values. Workers publish completion through their existing reply interrupt. The foreground dispatches the next layer or the application callback. Keep callbacks short.
+- A standard tile spans one row, 16 output columns and up to 1,024 inputs. With up to 256 aligned inputs and full output blocks, AVX2 can share weights across four rows or, on multiple workers, five. The five-row tile covers at most 20,480 multiply-accumulates. Each worker owns a contiguous range of tiles. Where the rows divide evenly, it reuses a packed weight block across up to eight tiles before advancing to the next columns.
+- Foreground execution advances one tile per turn. A worker can group up to eight tiles when idle, checking for cancellation, device work and speed requests between tiles. An outstanding local timer or a serviced device queue limits the turn to one tile. Workers signal completion through their existing reply interrupt. The foreground dispatches the next layer or application callback.
 - Reuse a prepared model by submitting again from the callback. Cancellation takes effect at tile boundaries. Wait for the completion event before releasing the model or buffers. An idle model keeps its pages and schedules no work.
 
 ## Adding an implementation
@@ -61,4 +62,4 @@ Keep the scalar kernel as the arithmetic reference. [AVX2](avx2.h) is selected o
 
 For a new CPU kernel, implement the [tile contract](tile.h), select it during [preparation](engine.h) and compare against the C reference. Future hardware accelerators should use the existing driver and DMA engines. No GPU or NPU inference driver is included.
 
-The [host tests](../tests/cpu/inference_test.c) cover numerical parity and lifecycle. The [QEMU test](../tests/vm/inference.h) runs two layers on three actual guest workers, cancels and resubmits. Physical hardware validation is separate.
+The [host tests](../tests/cpu/inference_test.c) cover numerical parity and lifecycle. The [QEMU test](../tests/vm/inference.h) runs two layers on three guest workers, cancels and resubmits. For physical tests, the [optional diagnostic](../core/ENGINE.md#optional-x64-int8-benchmark) measures submission through callback on the same model with automatic selection or scalar C.

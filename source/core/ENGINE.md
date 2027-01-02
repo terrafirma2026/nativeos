@@ -586,8 +586,11 @@ Choose idle AVX2 workers. Ordinary builds omit the benchmark and its storage.
 | `int8 post` | Dispatch three empty jobs. Repeat to read the previous launch in TSC ticks from one common post. |
 | `int8 compare`, `int8 compare 1` | Compare signed and unsigned paths on workers 1–3 or on worker 1. Read with `int8` after eight seconds. |
 | `int8 s8 soak`, `int8 u8 soak` | Run the matched signed or unsigned prepacked GEMM for 60 seconds. Read each log before starting the next test. |
+| `infer`, `infer scalar` | Run a prepared 120 × 256 × 96 dense layer on cores 1–3 with automatic selection or scalar C. |
+| `infer result` | After 8 warmups, read 101 submit-to-callback intervals in TSC ticks and the TSC frequency. Status zero with 109 completions means the final output passed the numerical check. |
+| `infer trace` | Read the slowest submission and the last one overlapping SSH cleanup. Each row gives the 1-based sample, callback, start and finish for workers 1–3, peer release start, wipe start and wipe end. Times are TSC ticks from submission. A zero sample means no match. |
 
-Use `core N stop` to cancel a worker. Discard incomplete runs. Scratch
+Use `core N stop` to cancel an `int8` worker. Inference owns its workers through completion. Discard incomplete runs. Scratch
 pages are reclaimed after the workers finish, even if the console disconnects.
 Each sweep needs 32 MiB of contiguous RAM per worker. The sustained test
 needs only the matrices. Every worker checks both tile shapes and the

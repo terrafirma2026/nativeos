@@ -75,22 +75,7 @@ static __attribute__((noinline)) void u8_pack(I8Pair *m){
         _mm256_store_si256((__m256i *)&m->bias[j+8],_mm256_slli_epi32(_mm256_sub_epi32(z,h),7));
     }
 }
-// Two weights, one broadcast, one temporary, one constant and ten sums
-// fit in the sixteen architectural YMM registers.
-#define U8_ROW(i) do { \
-    __m256i v,t; \
-    __asm__ volatile( \
-        "vpbroadcastd %[group],%[v]\n\t" \
-        "vpmaddubsw %[l],%[v],%[t]\n\t" \
-        "vpmaddubsw %[h],%[v],%[v]\n\t" \
-        "vpmaddwd %[one],%[t],%[t]\n\t" \
-        "vpmaddwd %[one],%[v],%[v]\n\t" \
-        "vpaddd %[t],%[x],%[x]\n\t" \
-        "vpaddd %[v],%[y],%[y]" \
-        : [v]"=&x"(v),[t]"=&x"(t),[x]"+x"(x##i),[y]"+x"(y##i) \
-        : [l]"x"(l),[h]"x"(h),[one]"x"(one), \
-          [group]"m"(*(const uint8_t (*)[4])&m->a[row+i][k])); \
-} while(0)
+#include "int8_block.h"
 #define U8_STORE(i) do { \
     _mm256_store_si256((__m256i *)&m->s.c[row+i][j],x##i); \
     _mm256_store_si256((__m256i *)&m->s.c[row+i][j+8],y##i); \
@@ -106,14 +91,14 @@ static inline __attribute__((always_inline)) void u8_rows(I8Pair *m,unsigned row
         for(unsigned k=0;k<I8_K;k+=4,b+=64){
             __m256i l=_mm256_load_si256((const __m256i *)b);
             __m256i h=_mm256_load_si256((const __m256i *)(b+32));
-            U8_ROW(0);U8_ROW(1);U8_ROW(2);U8_ROW(3);
-            if(rows==5)U8_ROW(4);
+            U8_ROW(0,&m->a[row][k]);U8_ROW(1,&m->a[row+1][k]);
+            U8_ROW(2,&m->a[row+2][k]);U8_ROW(3,&m->a[row+3][k]);
+            if(rows==5)U8_ROW(4,&m->a[row+4][k]);
         }
         U8_STORE(0);U8_STORE(1);U8_STORE(2);U8_STORE(3);
         if(rows==5)U8_STORE(4);
     }
 }
-#undef U8_ROW
 #undef U8_STORE
 static __attribute__((noinline)) void u8_tile(I8Pair *m,unsigned row,unsigned rows){
     if(rows==4)u8_rows(m,row,4);

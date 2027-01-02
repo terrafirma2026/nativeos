@@ -5,24 +5,27 @@
 // Each worker owns one cache-aligned lane. The foreground changes the
 // layer only after all lanes have published their final stores.
 enum { INFER_COLS=16, INFER_STEP=1024 };
-typedef void (*InferKernel)(const uint8_t *,const int8_t *,int32_t *,unsigned);
-typedef struct {
-    InferKernel kernel;
+typedef struct InferLayer {
+    void (*kernel)(const struct InferLayer *,const uint8_t *,const int8_t *,
+                   int32_t *,unsigned,uint8_t *,unsigned);
     int32_t *bias;
     int8_t *weights;
-    unsigned inputs,outputs,blocks,shift;
+    unsigned inputs,outputs,blocks,shift,stride,tiles,height,band_shift;
     int output_zero;
 } InferLayer;
 typedef struct {
     const InferLayer *layer;
     const uint8_t *src;
     uint8_t *dst;
-    unsigned tiles,lanes,cancel,remaining;
+    unsigned lanes,cancel,remaining;
 } InferBatch;
 typedef struct {
     _Alignas(64) int32_t sum[INFER_COLS];
     InferBatch *batch;
-    unsigned tile,k;
+    unsigned tile,limit,k,worker;
+#ifdef NATIVE_INT8
+    uint64_t started,finished;
+#endif
 } InferLane;
 
 // One bounded slice. Weights are packed in groups of four per output.
@@ -31,26 +34,24 @@ static inline int infer_tile(InferLane *lane){
     InferBatch *b=lane->batch;
     if(__atomic_load_n(&b->cancel,__ATOMIC_RELAXED))return 0;
     const InferLayer *l=b->layer;
-    unsigned row=lane->tile/l->blocks,col=lane->tile%l->blocks*INFER_COLS;
+    // Walk down a short band before changing weights. A zero shift
+    // reduces this to the ordinary row-major order for single-row tiles.
+    unsigned shift=l->band_shift,block=lane->tile>>shift;
+    unsigned row=((block/l->blocks<<shift)+(lane->tile&((1u<<shift)-1)))*l->height;
+    unsigned col=block%l->blocks*INFER_COLS;
     unsigned k=lane->k,n=l->inputs-k;
-    if(!k)__builtin_memcpy(lane->sum,l->bias+col,sizeof lane->sum);
+    int32_t *sum=lane->sum;
+    // Multi-row kernels consume the bias directly and always finish in one tile.
+    if(l->height>1)sum=l->bias+col;
+    else if(!k)__builtin_memcpy(sum,l->bias+col,sizeof lane->sum);
     if(n>INFER_STEP)n=INFER_STEP;
-    const uint8_t *a=b->src+(size_t)row*l->inputs+k;
-    const int8_t *w=l->weights+(size_t)col*((l->inputs+3)&~3u)+k*INFER_COLS;
-    l->kernel(a,w,lane->sum,n);
-    lane->k=k+n;
-    if(lane->k<l->inputs)return 1;
-    uint8_t *out=b->dst+(size_t)row*l->outputs+col;
+    const uint8_t *a=b->src+row*l->inputs+k;
+    const int8_t *w=l->weights+col*l->stride+k*INFER_COLS;
     unsigned count=l->outputs-col;
     if(count>INFER_COLS)count=INFER_COLS;
-    for(unsigned j=0;j<count;j++){
-        // Arithmetic shift with nearest rounding, ties toward +infinity.
-        int32_t v=lane->sum[j];
-        int32_t q=(v>>l->shift)+(l->shift?((v>>(l->shift-1))&1):0);
-        out[j]=q < -l->output_zero?0:q > 255-l->output_zero?255:q+l->output_zero;
-    }
+    uint8_t *out=k+n==l->inputs?b->dst+row*l->outputs+col:NULL;
+    l->kernel(l,a,w,sum,n,out,count);
+    if(!out){lane->k+=n;return 1;}
     lane->k=0;
-    if(b->tiles-lane->tile<=b->lanes)return 0;
-    lane->tile+=b->lanes;
-    return 1;
+    return ++lane->tile<lane->limit;
 }
