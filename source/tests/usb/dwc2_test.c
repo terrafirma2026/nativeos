@@ -185,8 +185,10 @@ static void event(void *ctx,enum UsbDeviceEvent e,unsigned k,unsigned v){
     assert(ctx==arena);
     events[e]++;key=k;value=v;
 }
+#include "relay_check.h"
 static int control(void *ctx,const UsbSetup *r,uint8_t *data,unsigned cap){
     assert(ctx==arena);
+    if(r->request==0x61)return forward_control(r,data,cap);
     if(r->type==130&&r->request==12&&cap==2){
         data[0]=0x34;data[1]=2;return 2;
     }
@@ -252,7 +254,6 @@ static void ordered(UsbDeviceTransfer *r,enum UsbDeviceEvent e,unsigned n){
     assert(r->data==arena+16384+64*returned);
     returned++;
 }
-#include "relay_check.h"
 static void queued_bulk(UsbDevicePort *d){
     test_relay_begin(d);
     complete(17,1,503);test_relay_forwarded();
@@ -398,6 +399,16 @@ static void composite(void){
     complete(0,1,0);assert(!dwc.zlp&&!dwc.tx);
     request(0x500,5,0,0);request(0x900,1,0,0);
     assert(d->configured==1&&events[USB_DEV_CONFIG]==1);
+    test_ep0_open();
+    setup(0x61c0,0,0,12);test_ep0_return();
+    assert((usb_read(DWC_IN+16)&127)==5&&!memcmp(packet+64,"reply",5));
+    complete(0,1,0);
+    setup(0x6140,0,0,12);memcpy(packet,"source write",12);complete(16,1,52);
+    test_ep0_return();assert(!(usb_read(DWC_IN+16)&127));complete(0,1,0);
+    setup(0x61c0,0,0,12);request(0x880,0,1,1);test_ep0_return();
+    assert((usb_read(DWC_IN+16)&127)==1&&packet[64]==1);complete(0,1,0);
+    usb_class_unregister(&relay_source);
+    puts("PASS DWC2 deferred EP0 IN/OUT and superseded response");
     setup(0x700,0x301,0x409,4);memcpy(packet,(uint8_t[]){4,3,65,0},4);
     complete(16,1,60);assert(writes==2);
     setup(0xc82,0,129,2);assert(usb_read(DWC_IN)&DWC_STALL);
@@ -443,6 +454,12 @@ static void composite(void){
     assert(d->configure(d,&p)&&d->connect(d,1));irq(DWC_ENUM);
     request(0x500,1,0,0);request(0x900,1,0,0);setup(0xb01,1,1,0);
     assert(d->endpoint(d,130)->size==1024&&d->endpoint(d,130)->payload==3072);
+    route_begin_kind(d,0,USB_PIPE_ISO,NULL);
+    complete(18,1,3072-9);route_host_return();
+    assert(usb_routes_idle(&routes)&&routes.result==USB_DEV_COMPLETE);
+    route_begin_kind(d,1,USB_PIPE_ISO,arena+16384);route_pair_ready();
+    complete(2,1,0);complete(2,1,0);route_pair_finished();
+    puts("PASS DWC2 ISO two in-flight IN buffers, short OUT and incompatible intervals");
     assert(!d->submit(d,130,3073)&&d->submit(d,130,3072)&&d->submit(d,2,3072));
     assert(usb_read(dwc_reg(2)+16)==((3u<<29)|(3u<<19)|3072));
     assert(usb_read(dwc_reg(18)+16)==((3u<<19)|3072));

@@ -6,6 +6,7 @@ typedef struct {
     const uint8_t *data;
     uint16_t size;
 } UsbDescriptor;
+enum { USB_CONTROL_DEFER=-4096 };
 typedef struct {
     const uint8_t *device;             // 18 bytes, EP0 max packet 64
     const UsbDescriptor *full,*high;   // one tree per configuration at each speed
@@ -14,7 +15,8 @@ typedef struct {
     unsigned bytes;
     void *context;
     // OUT data is complete on entry. For IN, fill data and return the byte count.
-    // Return zero for an accepted write, negative to stall.
+    // Return zero for an accepted write, USB_CONTROL_DEFER to finish later,
+    // or another negative result to stall.
     int (*control)(void *,const UsbSetup *,uint8_t *data,unsigned capacity);
     void (*event)(void *,enum UsbDeviceEvent,unsigned key,unsigned value);
     const UsbDescriptor *super; // optional SuperSpeed trees, matching full/high by index
@@ -53,6 +55,8 @@ struct UsbDevicePort {
     int (*halt)(UsbDevicePort *,unsigned address,int on);
     int (*wake)(UsbDevicePort *);
     unsigned (*frame)(UsbDevicePort *); // 11-bit frame, even at high speed
+    void (*reply)(UsbDevicePort *,const uint8_t *,int);
+    uint32_t setup_id; // replaced on each SETUP, including superseding requests
     // Owned by the foreground registry. Zero before first registration.
     uint32_t generation;
     UsbDevicePort *next;

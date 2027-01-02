@@ -8,7 +8,7 @@
 typedef struct {
     UsbClass usb;
     UsbFunction f;
-    uint8_t seq,command,waiting;
+    uint8_t seq,command,waiting,setup;
     uint8_t request[32],length[32],cancel[32];
     uint16_t frame;
 } ExternalUsb;
@@ -38,7 +38,8 @@ static int xu_command(ExternalUsb *x,unsigned op,const uint8_t *data,unsigned n)
 static int xu_configure(UsbDevicePort *p,const UsbDeviceProfile *profile){
     ExternalUsb *x=xu_owner(p);
     uint16_t need[32]={0};
-    if(x->waiting||p->connected||!usb_requirements(&p->caps,profile,need)||profile->control)return 0;
+    if(x->waiting||p->connected||!profile||profile->count!=1||!usb_requirements(&p->caps,profile,need)||
+       (profile->control&&!p->reply))return 0;
     usb_bind_profile(&x->f,profile,need);
     return 1;
 }
@@ -81,7 +82,7 @@ static int xu_halt(UsbDevicePort *p,unsigned a,int on){
     const UsbDeviceEndpoint *e=xu_endpoint(p,a);
     ExternalUsb *x=xu_owner(p);
     uint8_t args[]={a,!!on};
-    return e&&!e->busy&&xu_command(x,XU_HALT,args,2);
+    return e&&e->type!=USB_PIPE_ISO&&!e->busy&&xu_command(x,XU_HALT,args,2);
 }
 static unsigned xu_frame(UsbDevicePort *p){return xu_owner(p)->frame;}
 static void xu_finish(ExternalUsb *x,unsigned i,enum UsbDeviceEvent status,unsigned n){
@@ -91,6 +92,7 @@ static void xu_finish(ExternalUsb *x,unsigned i,enum UsbDeviceEvent status,unsig
 }
 static void xu_down(ExternalUsb *x){
     UsbDevicePort *p=&x->f.port;
+    x->setup=0;
     p->connected=p->configured=0;
     for(unsigned i=0;i<32;i++){
         if(x->request[i])xu_finish(x,i,USB_DEV_CANCELLED,0);
@@ -98,12 +100,69 @@ static void xu_down(ExternalUsb *x){
     }
     usb_notify(&x->f,USB_DEV_DETACH,0,0);
 }
-static int xu_response(ExternalUsb *x,const uint8_t *msg,unsigned size){
+// A peer SETUP carries eight wire bytes followed by the OUT stage, if any.
+// Echo its cookie in the reply's endpoint field, independent of data tags.
+static void xu_reply(UsbDevicePort *p,const uint8_t *data,int n){
+    ExternalUsb *x=xu_owner(p);
+    unsigned id=x->setup;
+    if(!id)return;
+    x->setup=0;
+    if(!xu_send(x,n<0?XU_STALL:XU_REPLY,id,data,n<0?0:n))
+        usb_class_unregister(&x->usb);
+}
+static int xu_setup(ExternalUsb *x,unsigned id,uint8_t *v,unsigned n){
+    UsbFunction *f=&x->f;
+    if(!f->port.reply||n<8||(!f->port.connected&&!(x->waiting&&x->command==XU_CONNECT)))return 0;
+    x->setup=id;
+    int out=usb_decode_setup(f,v);
+    UsbSetup *q=&f->setup;
+    // The posted 128-byte receive slot has room after the frame and SETUP.
+    // The callback either consumes OUT here or fills this space for IN.
+    uint8_t *data=v+8;
+    int result=-1;
+    unsigned cap=q->length>XU_PACKET?XU_PACKET:q->length;
+    if((unsigned)out<=XU_PACKET&&n==8u+out&&f->profile.control&&
+       ((q->type&96)==32||(q->type&96)==64||((q->type&128)&&q->request==6&&!(q->type&96)))){
+        result=f->profile.control(f->profile.context,q,data,cap);
+        if(result==USB_CONTROL_DEFER)return 1;
+        if((unsigned)result>cap||(!(q->type&128)&&result))result=-1;
+    }
+    xu_reply(&f->port,data,result);
+    return 1;
+}
+// The peer holds SET_INTERFACE status until both sides agree. It must
+// quiesce the old alternate first. No isochronous transfer is retried.
+static int xu_alternate(ExternalUsb *x,unsigned id,const uint8_t *v,unsigned n){
+    UsbFunction *f=&x->f;
+    if(n!=2||f->port.caps.fixed_config||!f->port.configured)return 0;
+    x->setup=0;
+    f->port.setup_id++;
+    unsigned iface=v[0],alt=v[1];
+    const uint8_t *next=usb_alt(f->config,iface,alt);
+    if(!next||x->waiting)return !!xu_send(x,XU_STALL,id,NULL,0);
+    unsigned mask=f->endpoints[iface];
+    for(unsigned m=mask;m;m&=m-1){
+        unsigned i=__builtin_ctz(m);
+        if(x->request[i]||x->cancel[i])return !!xu_send(x,XU_STALL,id,NULL,0);
+    }
+    if(!xu_send(x,XU_REPLY,id,NULL,0))return 0;
+    for(unsigned m=mask;m;m&=m-1){
+        unsigned i=__builtin_ctz(m);
+        f->ep[i]=(UsbDeviceEndpoint){.data=f->ep[i].data};
+    }
+    f->action=USB_APPLY_ALT;f->target=next;
+    usb_select(f);
+    usb_notify(f,USB_DEV_INTERFACE,iface,alt);
+    return 1;
+}
+static int xu_response(ExternalUsb *x,uint8_t *msg,unsigned size){
     if(!xu_valid(msg,size))return 0;
     UsbFunction *f=&x->f;
     UsbDevicePort *p=&f->port;
     unsigned op=msg[XU_OP],a=msg[XU_EP],id=msg[XU_ID],n=msg[XU_LEN];
-    const uint8_t *v=msg+XU_BODY;
+    uint8_t *v=msg+XU_BODY;
+    if(op==XU_SETUP)return !a&&xu_setup(x,id,v,n);
+    if(op==XU_ALT)return !a&&xu_alternate(x,id,v,n);
     if(op==(XU_TRANSFER|XU_ACK)||op==(XU_CANCEL|XU_ACK)){
         if(!xu_endpoint(p,a))return 0;
         unsigned i=usb_slot(a);
@@ -132,15 +191,19 @@ static int xu_response(ExternalUsb *x,const uint8_t *msg,unsigned size){
     if(id!=x->waiting||a||op!=(x->command|XU_ACK))return 0;
     x->waiting=0;
     switch(x->command){
-    case XU_HELLO:
-        if(n!=10||memcmp(v,"XUDC",4)||v[4]!=XU_VERSION||!(v[5]&12)||(v[5]&~12)||
+    case XU_HELLO:{
+        unsigned flags=n==11?v[10]:0;
+        unsigned types=12|((flags&XU_CAP_ALT)?1u<<USB_PIPE_ISO:0);
+        if((n!=10&&n!=11)||memcmp(v,"XUDC",4)||v[4]!=XU_VERSION||!(v[5]&types)||(v[5]&~types)||
            !(usb_word(v+6)|usb_word(v+8))||((v[6]|v[8])&1))return 0;
         *p=(UsbDevicePort){.caps={.in=usb_word(v+6),.out=usb_word(v+8),.types=v[5],
             .max_bytes=XU_PACKET,.max_packets=1,.transactions=1,.max_control=64,
-            .fixed_config=1,.max_config=XU_FRAME-XU_BODY-18},
+            .fixed_config=!(flags&XU_CAP_ALT),.max_config=XU_FRAME-XU_BODY-18},
+            .reply=flags&XU_CAP_CONTROL?xu_reply:NULL,
             .configure=xu_configure,.connect=xu_connect,.endpoint=xu_endpoint,.submit=xu_submit,
             .enqueue=xu_enqueue,.cancel=xu_cancel,.halt=xu_halt,.frame=xu_frame};
         return usb_device_register(p);
+    }
     case XU_CONNECT:
         if(n!=1||v[0]!=f->profile.full->data[5])return 0;
         f->action=USB_APPLY_CONFIG;f->setup.value=v[0];f->target=f->profile.full->data;

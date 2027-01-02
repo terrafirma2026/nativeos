@@ -10,6 +10,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 env = os.environ
+direct = env.get("UNPLUG") == "direct"
 pack = struct.pack
 unpack = struct.unpack
 
@@ -86,6 +87,10 @@ class Port:
         self.config = 0
         self.motion = []
         self.bulk = []
+        self.pending_control = None
+        self.controls = 0
+        self.discovery = []
+        self.descriptors = set()
 
     def token(self, line):
         self.phy.write((line + "\n").encode())
@@ -116,10 +121,24 @@ class Port:
     def attach(self):
         if self.token("state")["dctl"] & 2:
             return
-        self.token("reset")
-        self.token("enum")
-        dev = self.control(128, 6, 256, 0, 18)
-        cfg = self.control(128, 6, 512, 0, 64)
+        if not self.discovery and not self.pending_control:
+            self.token("reset")
+            self.token("enum")
+        if direct and self.name == "receiver":
+            # usbredir needs endpoint metadata before it announces a device.
+            # Keep servicing the other bus while EP0 waits on the source.
+            if self.pending_control:
+                self.service()
+                return
+            if len(self.discovery)<2:
+                value, length = [(256,18),(512,64)][len(self.discovery)]
+                self.pending_control = None, pack("<BBBBHHH",128,6,128,0,value,0,length)
+                self.transfer("setup 0 "+pack("<BBHHH",128,6,value,0,length).hex())
+                return
+            dev,cfg = self.discovery
+        else:
+            dev = self.control(128, 6, 256, 0, 18)
+            cfg = self.control(128, 6, 512, 0, 64)
         assert len(dev) == 18 and len(cfg) == cfg[2] and dev[8:10] == b"\xfe\xca"
         classes = [bytearray(32) for _ in range(4)]
         types = bytearray([255]*32)
@@ -170,8 +189,26 @@ class Port:
             self.send(8, tag, bytes([0, self.config]))
         elif kind == 100:
             ep, req, typ, _, value, index, n = unpack("<BBBBHHH", body[:10])
-            data = self.control(typ, req, value, index, n)
-            self.send(100, tag, body[:8]+pack("<H", len(data))+data)
+            live = (direct and (typ,req)==(128,6) and value in (256,512) and
+                    (self.name=="receiver" or (self.name=="source" and self.peer.pending_control)))
+            if live or (typ, req) in ((0x41,0x51),(0xc1,0x52)) or (typ,req,value)==(0x81,6,0x2400):
+                assert self.pending_control is None
+                self.pending_control = (tag, body)
+                if isinstance(self, Loopback):
+                    if typ==0x81:
+                        self.descriptor=bytes([14,36])+os.urandom(12)
+                    if typ==0x41:
+                        self.saved=body[10:]
+                    data = self.control(typ,req,value,index,n) if live else {
+                        0x81:self.descriptor,0x41:b"",0xc1:self.saved[::-1]}[typ]
+                    self.finish_control(data)
+                else:
+                    self.transfer("setup 0 "+pack("<BBHHH",typ,req,value,index,n).hex())
+                    if not typ&128 and n:
+                        self.transfer("out 0 "+body[10:].hex())
+            else:
+                data = self.control(typ, req, value, index, n)
+                self.send(100, tag, body[:8]+pack("<H", len(data))+data)
         elif kind == 101:
             ep, _, n, stream, high = unpack("<BBHIH", body[:10])
             assert high == 0
@@ -191,7 +228,32 @@ class Port:
         else:
             raise ValueError((self.name, kind, tag, body.hex()))
 
+    def finish_control(self, data):
+        tag, body = self.pending_control
+        self.pending_control = None
+        if isinstance(self, Loopback):
+            assert self.expected is None
+            self.expected = body, data
+        else:
+            assert self.peer.expected == (body, data), (self.peer.expected, body, data)
+            self.peer.expected = None
+        self.controls += 1
+        if tag is None:
+            self.discovery.append(data)
+            return
+        if body[2]==128 and body[1]==6:
+            self.descriptors.add(body[5])
+        n = len(data) if body[2]&128 else len(body)-10
+        self.send(100, tag, body[:8]+pack("<H",n)+data)
+
     def service(self):
+        if self.pending_control:
+            answer = self.token("in 0")
+            if answer["result"]!="NAK":
+                assert answer["result"]=="DATA", answer
+                if self.pending_control[1][2]&128:
+                    self.transfer("out 0")
+                self.finish_control(bytes.fromhex(answer["data"]))
         # A NAK on one port must leave the opposite port free to post
         # the matching read. Keep OUTs ordered across packet boundaries.
         if self.outgoing:
@@ -235,6 +297,10 @@ class Loopback(Port):
         self.name = "source"
         self.init_bus(host)
         self.replies = []
+        self.expected = None
+        self.descriptor = b""
+        self.saved = b""
+        self.ep = 1 if direct else 3
 
     def control(self, typ, req, value, index, length):
         if req == 9:
@@ -242,7 +308,7 @@ class Loopback(Port):
         assert req == 6, (typ, req, value)
         desc = {256: bytes([18,1,0,2,0,0,0,64,0xfe,0xca,3,0xee,0,1,0,0,0,1]),
                 512: bytes([9,2,39,0,1,1,0,128,50, 9,4,0,0,3,255,0,0,0,
-                            7,5,3,2,64,0,0, 7,5,131,2,64,0,0, 7,5,132,3,3,0,1])}
+                            7,5,self.ep,2,64,0,0, 7,5,128+self.ep,2,64,0,0, 7,5,129+self.ep,3,3,0,1])}
         return desc[value][:length]
 
     def token(self, line):
@@ -251,14 +317,14 @@ class Loopback(Port):
         if line in ("reset", "enum"):
             self.replies.clear()
             return
-        if line.startswith("out 3 "):
+        if line.startswith(f"out {self.ep} "):
             self.replies.append(line[6:])
             return {"result":"ACK"}
-        if line == "in 3" and self.replies:
+        if line == f"in {self.ep}" and self.replies:
             return {"result":"DATA", "data":self.replies.pop(0)}
-        if line == "in 4" and len(self.bulk)==6 and not self.motion:
+        if line == f"in {self.ep+1}" and len(self.bulk)==6 and not self.motion:
             return {"result":"DATA", "data":"0003fe"}
-        assert line in ("in 3", "in 4"), line
+        assert line in (f"in {self.ep}", f"in {self.ep+1}"), line
         return {"result":"NAK"}
 
 
@@ -266,9 +332,13 @@ def test():
     left, right = pair()
     a, b = Port(1, left), Port(0, right)
     ports = (a, b, a.source)
+    b.peer = a.source
+    a.source.peer = b
     unplug = env.get("UNPLUG", "controller")
     finish = {"controller": "controller unplug + stale pipe rejection",
-              "source": "source unplug + peripheral disconnected"}[unplug]
+              "source": "source unplug + peripheral disconnected + ISO interval"}["controller" if direct else unplug]
+    iso = 0
+    interval = os.urandom(37)
     end = time.monotonic()+55
     disconnected = False
     while time.monotonic()<end:
@@ -278,7 +348,7 @@ def test():
                 raise RuntimeError(port.name+" guest exited")
             if port.host in ready:
                 port.process()
-            if port.attached:
+            if port.attached and not (disconnected and port is b):
                 port.service()
         logs = [p.debug.read_text() for p in (a,b)]
         if any("FAIL" in s for s in logs):
@@ -290,16 +360,54 @@ def test():
         if "PASS RECEIVER" in logs[1] and "report completed" in logs[0] and not disconnected:
             (a.source if unplug == "source" else a).send(2, 0)
             disconnected = True
+        # The receiver VM has halted. Drive the S3 token model directly for
+        # one synthetic service interval, keeping the controller VM running.
+        if disconnected and unplug=="source":
+            if iso==0 and "ISO profile armed" in logs[0] and not b.token("state")["dctl"]&2:
+                b.token("reset")
+                b.token("enum")
+                cfg = b.control(128,6,512,0,64)
+                assert len(cfg)==41 and cfg[13]==0 and cfg[21:23]==bytes([1,2])
+                b.control(0,9,1,0,0)
+                iso=1
+            elif iso==1 and "ISO alternate ready" in logs[0]:
+                b.transfer("setup 0 "+pack("<BBHHH",1,11,1,0,0).hex())
+                iso=2
+            elif iso==2 and "ISO route active" in logs[0]:
+                status=b.token("in 0")
+                if status["result"]!="NAK":
+                    assert status["result"]=="DATA" and not status["data"],status
+                    iso=3
+            elif iso==3:
+                result=b.token("out 1 "+interval.hex())
+                if result["result"]!="NAK":
+                    assert result["result"]=="ACK",result
+                    iso=4
+            elif iso==4:
+                result=b.token("in 1")
+                if result["result"]!="NAK":
+                    assert result["result"]=="DATA" and result["data"]==interval.hex(),result
+                    print("PASS S3 alternate 1 and 37-byte ISO OUT to IN token loop")
+                    iso=5
         # The VM writes the debug console one byte at a time.
         if disconnected and "PASS CONTROLLER " + finish in logs[0]:
+            assert unplug!="source" or iso==5
             assert b.motion == a.source.motion == ["0003fe"]
+            assert b.controls==a.source.controls and a.source.expected is None
+            if direct:
+                assert b.controls>=8 and b.descriptors=={1,2}, (b.controls,b.descriptors)
+                print("PASS live device and configuration descriptors matched at both hosts")
+            else:
+                assert b.controls==4
+            print("PASS two live descriptor reads, vendor OUT and short IN matched at both hosts")
             expected = [(ep, bytes(i*31 % 256 for i in range(n)).hex())
                         for n in (9, 58, 64) for ep in (1, 129)]
             assert b.bulk == expected, b.bulk
-            assert a.source.bulk == [(ep+2, data) for ep, data in expected], a.source.bulk
-            print("PASS independent xHCI source 03/83/84 mapped to 01/81/82")
-            print("Receiver bulk OUT and IN equal at 9, 58 and 64 bytes. Mouse IN", b.motion)
-            print("PASS dual x86 + dual S3, bidirectional bulk, synthetic mouse and", unplug, "withdrawal")
+            assert a.source.bulk == [(ep+a.source.ep-1, data) for ep, data in expected], a.source.bulk
+            print("PASS independent xHCI source", "01/81/82" if direct else "03/83/84", "mapped to 01/81/82")
+            print("Receiver bulk OUT and IN equal at 9, 58 and 64 bytes. Interrupt IN", b.motion)
+            print("PASS dual x86 + dual S3,", "vendor" if direct else "composite", "profile,",
+                  "source" if unplug=="source" else "controller", "withdrawal")
             return
     raise TimeoutError("virtual USB link")
 

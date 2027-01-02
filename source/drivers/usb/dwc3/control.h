@@ -1,9 +1,9 @@
 // One EP0 exchange. Arm status only on the matching host token, after
 // endpoint teardown and reconfiguration have both finished.
-static void d3_request(void){
+static void d3_answer(int n){
     uint8_t *data=d3.page->control;
     const UsbSetup *s=&d3f.setup;
-    int n=usb_request(&d3f,data);
+    if(n==USB_CONTROL_DEFER){d3.stage=D3_DEFER;return;}
     if(n<0){d3.stage=D3_REJECT;return;}
     if(d3f.action){
         d3.changing=usb_affected(&d3f,d3.active);
@@ -18,6 +18,13 @@ static void d3_request(void){
         d3.zlp=bytes&&bytes<s->length&&!(bytes&(d3.mps-1));
         d3.stage=D3_DATA;d3.dir=1;d3.length=bytes;
     }else d3.stage=D3_WAIT;
+}
+static void d3_request(void){d3_answer(usb_request(&d3f,d3.page->control));}
+static void d3_deferred(UsbDevicePort *p,const uint8_t *data,int n){
+    if(d3.phase!=D3_LIVE||d3.stage!=D3_DEFER)return;
+    if(n>p->caps.max_control)n=-1;
+    if(n>0)memcpy(d3.page->control,data,n);
+    d3_answer(n);d3.kick=1;
 }
 static void d3_control_done(unsigned n,unsigned residue){
     if(d3.stage==D3_SETUP){

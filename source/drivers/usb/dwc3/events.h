@@ -61,7 +61,7 @@ static void d3_event(unsigned e){
         return;
     }
     if(kind==3&&n<2){
-        if(status==2&&(d3.stage==D3_WAIT||d3.setup_pending))d3.status=n+1;
+        if(status==2&&(d3.stage==D3_WAIT||d3.stage==D3_DEFER||d3.setup_pending))d3.status=n+1;
         if(status==1&&d3.stage==D3_DATA&&d3.dir!=n)d3.stage=D3_REJECT;
         return;
     }

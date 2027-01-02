@@ -161,6 +161,7 @@ static inline unsigned usb_affected(const UsbFunction *f,unsigned mask){
            f->action==USB_APPLY_ALT?f->endpoints[f->setup.index]:1u<<usb_slot(f->setup.index);
 }
 static inline int usb_decode_setup(UsbFunction *f,const uint8_t *p){
+    f->port.setup_id++;
     f->setup=(UsbSetup){p[0],p[1],usb_word(p+2),usb_word(p+4),usb_word(p+6)};
     if((p[0]&128)||!f->setup.length)return 0;
     if(!p[0]&&p[1]==0x30&&f->port.super&&f->port.address&&
@@ -309,6 +310,7 @@ static inline int usb_request(UsbFunction *f,uint8_t *data){
     if(!p->control||(s->type&0x60)==0x60||(!(s->type&128)&&n>d->caps.max_control))return -1;
     unsigned cap=n<d->caps.max_control?n:d->caps.max_control;
     int result=p->control(p->context,s,data,cap);
+    if(result==USB_CONTROL_DEFER&&d->reply&&r!=0x0c82)return result;
     if(r==0x0c82&&(result!=2||usb_word(data)>2047))return -1;
     return result<0||(unsigned)result>cap||(!(s->type&128)&&result)?-1:result;
 }

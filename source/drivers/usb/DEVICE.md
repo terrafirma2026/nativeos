@@ -12,12 +12,15 @@ The [external driver](external/controller.h) binds a vendor interface with the
 `XUDC` signature. Version 1 negotiates the remote endpoint masks and transfer
 types before publishing a port. The host path identifies the attachment. Two
 controllers with the same product ID get independent ports and queues.
-The upstream transport uses a bulk pair. The remote port currently accepts one
-fixed full-speed configuration with bulk and interrupt packets up to 64 bytes,
-one outstanding transfer per direction and endpoint. It does not support ISO,
-alternate settings or forwarding arbitrary EP0 callbacks. The frame value is
-the last completion sample. Check `caps.fixed_config` and `caps.max_config`
-before building a configuration tree. A zero size limit allows streaming EP0.
+The upstream transport uses a bulk pair. The remote port accepts one full-speed
+configuration (90 descriptor bytes), 64-byte packets and one outstanding transfer
+per endpoint direction. The frame value is the last completion sample.
+
+The optional final HELLO byte advertises `XU_CAP_CONTROL` for live EP0 requests
+and `XU_CAP_ALT` for alternate settings. Check `port->reply`, `caps.fixed_config`
+and the transfer type mask separately. A peer with the original ten-byte
+response retains fixed bulk and interrupt support. ISO needs an advertised
+ISO type and a streaming alternate. Drain that interface before switching.
 
 The [relay](device/relay.h) takes borrowed pipes from the selected controller.
 Use a zeroed `UsbRelay` for each route. Call `usb_relay_start` for one read
@@ -54,10 +57,22 @@ The target profile supplies its own identity, descriptors and control policy.
    before releasing storage or reconnecting. Disconnect the port separately
    if its other functions should also go away.
 
-Both endpoints must agree on direction, bulk or interrupt type, and payload
-size. A reset, halt, configuration or alternate change ends the selection.
-Register again and match the new live endpoints. ISO scheduling, arbitrary
-control forwarding and descriptor cloning are outside this packet API.
+Both endpoints must agree on direction, transfer type and payload size.
+ISO also requires matching service intervals. On controllers with queues,
+repeat an ISO pair with a separate 64-byte aligned `iso_data` region and
+`iso_bytes` capacity for each outstanding interval. The two buses have
+independent clocks. The relay does not resample or replay missed intervals.
+A reset, halt, configuration or alternate change ends the selection.
+Register again and match the new live endpoints.
+
+The profile's control callback can return
+`usb_routes_control(&session, driver, port, *setup, data, capacity)` for a
+selected descriptor read or class/vendor request. The source must already
+be bound. EP0 works before configuration, but endpoint recipients require
+an active map. The driver translates endpoint addresses, preserves interface
+numbers and rejects requests exceeding the callback capacity. Addressing,
+configuration and endpoint state stay local. The source completion answers
+only the matching SETUP on the same port generation. No reply cache is used.
 
 The [four-guest simulation](../../tests/usb/sim) binds a separate virtual
 source to the test profile. The simulated S3 images are test fixtures only.
@@ -131,7 +146,7 @@ Use `cancel(address)` to request an asynchronous stop. Wait for the event before
 
 ## Control transfers and limits
 
-The shared engine answers standard requests. The profile's `control` callback supplies strings, class descriptors and class or vendor requests. For IN, write at most `capacity` bytes and return the count. For OUT, consume the complete payload and return zero. Return a negative value to stall. The scratch buffer is valid only inside the callback.
+The shared engine answers standard requests. The profile's `control` callback supplies strings, class descriptors and class or vendor requests. For IN, write at most `capacity` bytes and return the count. For OUT, consume the complete payload and return zero. Return `-1` to stall. On ports with `reply`, the route helper can return `USB_CONTROL_DEFER` while the host job is in flight. The scratch buffer is valid only inside the callback.
 
 Optional `SET_DESCRIPTOR` writes are passed to the function. Accept only descriptors you support updating. For `SYNCH_FRAME`, return the two-byte little-endian frame where the active isochronous pattern began. The port's `frame()` reads the current 11-bit frame number. A function without implicit synchronization should stall this request. High-speed `TEST_MODE` starts only after successful completion of the IN status stage.
 

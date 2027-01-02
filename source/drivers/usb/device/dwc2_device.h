@@ -68,8 +68,16 @@ static void dwc_apply(void){
     udc.action=0;
     dwc_reply(0);
 }
+static void dwc_deferred(UsbDevicePort *p,const uint8_t *data,int n){
+    if(!p->connected||usb.phase!=DWC_READY)return;
+    if(n<0||(unsigned)n>p->caps.max_control){dwc_stall();return;}
+    if(n)memcpy(packet+128,data,n);
+    udc.reply=packet+128;
+    dwc_reply(n);
+}
 static void dwc_request(void){
     int n=usb_request(&udc,packet+128);
+    if(n==USB_CONTROL_DEFER)return;
     if(n<0){dwc_stall();return;}
     if(udc.action){
         // Hold EP0 status until the affected DMA and IN FIFO flushes finish.
@@ -149,7 +157,7 @@ static void dwc_device_start(void){
 static void dwc_ready(void){
     usb_write(DWC_CTL,DWC_DISCONNECT);
     usb_write(DWC_AHB,1u<<5);
-    udc.port=(UsbDevicePort){.caps=dwc_caps(),.configure=dwc_configure,.connect=dwc_connect,
+    udc.port=(UsbDevicePort){.caps=dwc_caps(),.configure=dwc_configure,.connect=dwc_connect,.reply=dwc_deferred,
         .endpoint=dwc_endpoint,.submit=dwc_submit,.enqueue=dwc_enqueue,.frame=dwc_frame,.cancel=dwc_cancel,.halt=dwc_halt,.wake=dwc_wake};
     if(!usb_device_register(&udc.port))return;
     usb.phase=DWC_READY;

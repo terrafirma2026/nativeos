@@ -11,7 +11,7 @@ enum {
     D3_CONFIG=1,D3_RESOURCE=2,D3_STALL=4,D3_CLEAR=5,D3_START=6,D3_UPDATE=7,D3_END=8,D3_NEW=9,
     D3_IOC=256,D3_ACTIVE=1024,D3_FORCE=2048,D3_RING=1024,
     D3_IDLE=0,D3_RESETTING,D3_BOOT,D3_LIVE,D3_STOPPING,D3_FAULT,
-    D3_SETUP=2,D3_STATUS2,D3_STATUS3,D3_DATA,D3_WAIT,D3_REJECT
+    D3_SETUP=2,D3_STATUS2,D3_STATUS3,D3_DATA,D3_WAIT,D3_REJECT,D3_DEFER
 };
 typedef struct {uint32_t lo,hi,size,control;} D3Trb;
 typedef struct {
@@ -50,6 +50,7 @@ static unsigned d3_read(unsigned r){return read32(d3_port.base+r);}
 static void d3_write(unsigned r,unsigned v){write32(d3_port.base+r,v);}
 static unsigned d3_phys(unsigned i){return usb_dci(usb_address(i));}
 static unsigned d3_slot(unsigned n){return usb_slot(usb_address_from_dci(n));}
+static void d3_deferred(UsbDevicePort *,const uint8_t *,int);
 static unsigned d3_frame(UsbDevicePort *self __attribute__((unused))){return d3_read(D3_STATUS)>>((d3f.port.high||d3f.port.super)?6:3)&2047;}
 static const UsbDeviceEndpoint *d3_endpoint(UsbDevicePort *self __attribute__((unused)),unsigned a){
     unsigned i=usb_slot(a);
@@ -205,7 +206,7 @@ static void d3_attach(void){
                .high_speed=1,.super_speed=d3_port.super,.reconnect=watch,.remote_wake=1,.transactions=1,.max_control=sizeof d3.page->control,
                .max_config=sizeof d3.page->control,.iso_transactions=3,.iso_interval=14,.max_bytes=0xffffff,.max_packets=0x1fffff,
                .types=(1<<USB_PIPE_BULK)|(1<<USB_PIPE_INTERRUPT)|(1<<USB_PIPE_ISO)},
-        .configure=d3_configure,.connect=d3_connect,.endpoint=d3_endpoint,
+        .configure=d3_configure,.connect=d3_connect,.endpoint=d3_endpoint,.reply=d3_deferred,
         .submit=d3_submit,.enqueue=d3_enqueue,.cancel=d3_cancel,.halt=d3_halt,.frame=d3_frame,.wake=d3_wake};
     if(!usb_device_register(&d3f.port))goto release;
     arm_device[d3_port.slot].driver="DWC3 device";

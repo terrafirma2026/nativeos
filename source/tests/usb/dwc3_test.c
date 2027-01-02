@@ -127,7 +127,9 @@ static void done(UsbTransfer *r,enum UsbDeviceEvent result,unsigned bytes){
     if(result==USB_DEV_CANCELLED)cancelled++;
     else{assert(result==USB_DEV_COMPLETE);received+=bytes;}
 }
+#include "relay_check.h"
 static int control(void *ctx,const UsbSetup *s,uint8_t *p,unsigned cap){
+    if(s->request==0x61)return forward_control(s,p,cap);
     if(s->type==0x40&&cap==7)return p[6]==55?0:-1;
     if(s->type==0xc0&&cap>64){memset(p,42,64);return 64;}
     return -1;
@@ -309,6 +311,13 @@ static void check_iso(UsbDevicePort *p,UsbDeviceProfile profile){
     for(unsigned j=0;j<6;j++)interval(5,q+j,0,0);
     pump();assert(returned==base+6156&&!d3.index[5]);
     puts("PASS DWC3 6144 duplex intervals, batched IRQs, continuous refill and independent stop");
+    route_begin_kind(p,0,USB_PIPE_ISO,NULL);token(4,5);pump();
+    interval(4,&path.relay.packet,3072-9,0);pump();route_host_return();
+    assert(usb_routes_idle(&routes)&&routes.result==USB_DEV_COMPLETE);
+    route_begin_kind(p,1,USB_PIPE_ISO,pool+16384);route_pair_ready();token(5,5);pump();
+    interval(5,&lanes[0].relay.packet,0,0);interval(5,&lanes[1].relay.packet,0,0);pump();
+    route_pair_finished();
+    puts("PASS DWC3 ISO two in-flight IN buffers, short OUT and incompatible intervals");
     assert(p->enqueue(p,130,q));token(5,5);pump();
     setup(1,11,0,0,0);status(1);
     assert(aborted==10&&!q->queued&&!p->endpoint(p,130)&&p->endpoint(p,129));
@@ -419,7 +428,6 @@ static void super_test(UsbDevicePort *p,UsbDeviceProfile profile){
     assert(p->connect(p,0));now=d3.due;d3_service();
     puts("PASS SuperSpeed to high/full reconnect, qualifier policy and endpoint resizing");
 }
-#include "relay_check.h"
 int main(void){
     uint8_t id[]={18,1,0,2,0,0,0,64,1,0,1,0,0,1,0,0,0,1};
     uint8_t fs[]={9,2,48,0,1,1,0,160,0,9,4,0,0,2,255,0,0,0,
@@ -476,6 +484,16 @@ int main(void){
     d3_trb(1)[1].control&=~1u;finish(1,0);status(0);
     setup(0,5,250,0,0);assert(d3.stage==D3_SETUP);
     puts("PASS DWC3 registry, role, arena, high-speed EP0, class OUT, chained IN and stall");
+    test_ep0_open();
+    setup(0xc0,0x61,0,0,12);assert(d3.stage==D3_DEFER);test_ep0_return();pump();
+    assert(d3_trb(1)->size==5&&!memcmp(d3.page->control,"reply",5));
+    finish(1,0);status(0);
+    setup(0x40,0x61,0,0,12);memcpy(d3.page->control,"source write",12);finish(0,52);
+    assert(d3.stage==D3_DEFER);
+    event((2<<12)|(3<<6)|2);pump();test_ep0_return();pump();
+    assert(d3.stage==D3_STATUS3);finish(1,0);
+    usb_class_unregister(&relay_source);
+    puts("PASS DWC3 deferred EP0 IN/OUT and early status token");
     UsbPipe out=usb_device_pipe(p,1),in=usb_device_pipe(p,129);
     assert(out.payload==512&&in.payload==512);
     test_relay_begin(p);pump();
